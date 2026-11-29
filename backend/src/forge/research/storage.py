@@ -25,7 +25,7 @@ from forge.research.models import (
 
 logger = logging.getLogger("forge.research.storage")
 
-CURRENT_SCHEMA_VERSION = 1
+CURRENT_SCHEMA_VERSION = 2
 
 SENSITIVE_URL_PARAMS = {
     "api_key",
@@ -239,6 +239,16 @@ def init_store_schema(conn: sqlite3.Connection) -> None:
 
     if current_version < 1:
         _apply_migration_v1(conn)
+    if current_version < 2:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(research_sources)")}
+        if "retrieval_http_status" not in columns:
+            conn.execute("ALTER TABLE research_sources ADD COLUMN retrieval_http_status INTEGER;")
+        if "retrieval_failure_category" not in columns:
+            conn.execute("ALTER TABLE research_sources ADD COLUMN retrieval_failure_category TEXT;")
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (2, ?);",
+            (datetime.now(UTC).isoformat(),),
+        )
 
     # Ensure start_offset and end_offset exist in citations table
     try:
@@ -424,8 +434,8 @@ class ResearchStore:
                         (id, canonical_url, original_url, page_title, domain, publication_date,
                          retrieval_timestamp, content_type, extracted_text, content_hash,
                          retrieval_status, search_rank, relevance_score, source_type,
-                         extraction_warnings, ranking_signals)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         extraction_warnings, ranking_signals, retrieval_http_status, retrieval_failure_category)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(id) DO UPDATE SET
                           canonical_url=excluded.canonical_url, original_url=excluded.original_url,
                           page_title=excluded.page_title, domain=excluded.domain,
@@ -434,7 +444,9 @@ class ResearchStore:
                           content_hash=excluded.content_hash, retrieval_status=excluded.retrieval_status,
                           search_rank=excluded.search_rank, relevance_score=excluded.relevance_score,
                           source_type=excluded.source_type, extraction_warnings=excluded.extraction_warnings,
-                          ranking_signals=excluded.ranking_signals;
+                          ranking_signals=excluded.ranking_signals,
+                          retrieval_http_status=excluded.retrieval_http_status,
+                          retrieval_failure_category=excluded.retrieval_failure_category;
                         """,
                         (
                             f"{report.research_id}:{s.source_id}",
@@ -453,6 +465,8 @@ class ResearchStore:
                             s.source_type,
                             json.dumps(s.extraction_warnings),
                             json.dumps(s.ranking_signals),
+                            s.retrieval_http_status,
+                            s.retrieval_failure_category.value if s.retrieval_failure_category else None,
                         ),
                     )
                     conn.execute(
@@ -608,6 +622,7 @@ class ResearchStore:
                        s.publication_date, s.retrieval_timestamp, s.content_type, s.extracted_text,
                        s.content_hash, s.retrieval_status, s.search_rank, s.relevance_score,
                        s.source_type, s.extraction_warnings, s.ranking_signals,
+                       s.retrieval_http_status, s.retrieval_failure_category,
                        qs.requested_version, qs.detected_version, qs.version_status,
                        qs.version_evidence, qs.version_unpinned
                 FROM research_sources s
@@ -637,9 +652,10 @@ class ResearchStore:
                         source_type=s_row[13],
                         extraction_warnings=json.loads(s_row[14]),
                         ranking_signals=json.loads(s_row[15]),
-                        requested_version=s_row[16], detected_version=s_row[17],
-                        version_status=s_row[18], version_evidence=s_row[19],
-                        version_unpinned=bool(s_row[20]),
+                        retrieval_http_status=s_row[16], retrieval_failure_category=s_row[17],
+                        requested_version=s_row[18], detected_version=s_row[19],
+                        version_status=s_row[20], version_evidence=s_row[21],
+                        version_unpinned=bool(s_row[22]),
                     )
                 )
 

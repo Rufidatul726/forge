@@ -201,11 +201,11 @@ def test_search_provider_factory():
     assert isinstance(get_search_provider(s_tavily), TavilySearchProvider)
 
     # SearXNG settings
-    s_searx = ForgeSettings(searxng_url="https://searx.internal")
+    s_searx = ForgeSettings(searxng_url="https://searx.internal", tavily_api_key=None)
     assert isinstance(get_search_provider(s_searx), SearXNGSearchProvider)
 
     # Unconfigured settings
-    s_unconfigured = ForgeSettings()
+    s_unconfigured = ForgeSettings(tavily_api_key=None)
     assert isinstance(get_search_provider(s_unconfigured), UnconfiguredSearchProvider)
 
 

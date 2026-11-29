@@ -17,6 +17,21 @@ class ResearchStatus(str, Enum):
     PARTIAL = "partial"
 
 
+class RetrievalFailureCategory(str, Enum):
+    """Public, non-sensitive reasons why a document could not be used."""
+
+    ACCESS_FORBIDDEN = "access_forbidden"
+    PAGE_NOT_FOUND = "page_not_found"
+    RATE_LIMITED = "rate_limited"
+    REMOTE_SERVER_FAILURE = "remote_server_failure"
+    TIMEOUT = "timeout"
+    CONNECTION_FAILURE = "connection_failure"
+    UNSUPPORTED_CONTENT_TYPE = "unsupported_content_type"
+    CONTENT_SIZE_LIMIT_EXCEEDED = "content_size_limit_exceeded"
+    EXTRACTION_FAILURE = "extraction_failure"
+    REQUEST_FAILURE = "request_failure"
+
+
 class FindingKind(str, Enum):
     VERIFIED_FACT = "verified_fact"
     INFERENCE = "inference"
@@ -97,6 +112,8 @@ class ResearchSource(BaseModel):
     extracted_text: str
     content_hash: str
     retrieval_status: str = "success"
+    retrieval_http_status: int | None = None
+    retrieval_failure_category: RetrievalFailureCategory | None = None
     search_rank: int | None = None
     relevance_score: float = 0.0
     source_type: str = "documentation"

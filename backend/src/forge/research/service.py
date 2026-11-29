@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from datetime import UTC, datetime
@@ -14,7 +15,7 @@ from forge.research.citations import (
     extract_evidence_excerpts,
 )
 from forge.research.extraction import extract_content
-from forge.research.fetcher import SafeDocumentFetcher
+from forge.research.fetcher import FetcherError, SafeDocumentFetcher
 from forge.research.models import (
     Citation,
     EvidenceExcerpt,
@@ -22,6 +23,7 @@ from forge.research.models import (
     ResearchReport,
     ResearchSource,
     ResearchStatus,
+    RetrievalFailureCategory,
     RetrievedDocument,
 )
 from forge.research.protocols import SearchProvider
@@ -66,7 +68,15 @@ class ResearchService:
         logger.info("Research document cache miss")
 
         final_url, content_type, raw_text = await self.fetcher.fetch(url)
-        extracted = extract_content(raw_text, content_type, base_url=final_url)
+        try:
+            extracted = extract_content(raw_text, content_type, base_url=final_url)
+        except Exception as exc:
+            logger.warning("Document extraction failed for retrieved content")
+            raise FetcherError(
+                "Document extraction failed",
+                public_message="Document content could not be extracted",
+                category=RetrievalFailureCategory.EXTRACTION_FAILURE,
+            ) from exc
 
         domain = urlsplit(final_url).netloc.lower()
         doc = RetrievedDocument(
@@ -114,17 +124,19 @@ class ResearchService:
         # 2. Retrieve documents for search hits
         raw_sources: list[ResearchSource] = []
         for rank_idx, item in enumerate(search_results[:query.limit], start=1):
+            # This identity is assigned before ranking and deliberately survives sorting.
             source_id = f"src_{rank_idx}"
             try:
                 doc = await self.fetch_url(item.url)
                 if not doc.extracted_text.strip():
-                    report.warnings.append(f"Search result {rank_idx} returned no extractable text.")
+                    report.warnings.append(f"{source_id} ({doc.domain or item.domain}): extraction failed (no extractable text).")
                     raw_sources.append(ResearchSource(
                         source_id=source_id, canonical_url=sanitize_url_credentials(doc.canonical_url), original_url=sanitize_url_credentials(doc.original_url),
                         page_title=doc.title or item.title, domain=doc.domain or item.domain,
                         retrieval_timestamp=doc.retrieval_timestamp, content_type=doc.content_type,
                         extracted_text="", content_hash="", retrieval_status="extraction_failed",
                         search_rank=item.rank, source_type=item.source_type,
+                        retrieval_failure_category=RetrievalFailureCategory.EXTRACTION_FAILURE,
                     ))
                     continue
                 raw_sources.append(
@@ -145,10 +157,13 @@ class ResearchService:
                         extraction_warnings=doc.extraction_warnings,
                     )
                 )
-            except Exception:
+            except asyncio.CancelledError:
+                raise
+            except FetcherError as exc:
                 logger.warning("Failed retrieving search result %s", rank_idx)
-                public_error = "Document retrieval failed."
-                report.warnings.append(f"Could not retrieve search result {rank_idx}: {public_error}")
+                public_error = exc.public_message
+                domain = item.domain or urlsplit(item.url).netloc.lower()
+                report.warnings.append(f"{source_id} ({domain}): {public_error} [{exc.category.value}].")
                 # Keep a failed source record without treating snippets as evidence.
                 raw_sources.append(
                     ResearchSource(
@@ -156,24 +171,34 @@ class ResearchService:
                         canonical_url=sanitize_url_credentials(item.url),
                         original_url=sanitize_url_credentials(item.url),
                         page_title=item.title,
-                        domain=item.domain,
+                        domain=domain,
                         retrieval_timestamp=datetime.now(UTC).isoformat(),
                         content_type="text/plain",
                         extracted_text="",
                         content_hash="",
                         retrieval_status="failed",
+                        retrieval_http_status=exc.http_status,
+                        retrieval_failure_category=exc.category,
                         search_rank=item.rank,
                         source_type=item.source_type,
                         extraction_warnings=[public_error],
                     )
                 )
+            except Exception:
+                logger.warning("Failed retrieving search result %s", rank_idx)
+                domain = item.domain or urlsplit(item.url).netloc.lower()
+                public_error = "Document retrieval failed."
+                report.warnings.append(f"{source_id} ({domain}): {public_error} [request_failure].")
+                raw_sources.append(ResearchSource(
+                    source_id=source_id, canonical_url=sanitize_url_credentials(item.url), original_url=sanitize_url_credentials(item.url),
+                    page_title=item.title, domain=domain, retrieval_timestamp=datetime.now(UTC).isoformat(),
+                    content_type="text/plain", extracted_text="", content_hash="", retrieval_status="failed",
+                    retrieval_failure_category=RetrievalFailureCategory.REQUEST_FAILURE,
+                    search_rank=item.rank, source_type=item.source_type, extraction_warnings=[public_error],
+                ))
 
         # 3. Deduplicate and Rank
         ranked_sources = rank_and_deduplicate_sources(raw_sources, query)
-        # Re-index stable source IDs [src_1, src_2...] in ranked order
-        for idx, src in enumerate(ranked_sources, start=1):
-            src.source_id = f"src_{idx}"
-
         report.sources = ranked_sources
 
         # 4. Extract evidence excerpts and build citations

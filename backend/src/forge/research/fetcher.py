@@ -20,7 +20,7 @@ from httpcore import (
     ConnectTimeout,
 )
 
-from forge.research.models import RetrievedDocument
+from forge.research.models import RetrievedDocument, RetrievalFailureCategory
 
 logger = logging.getLogger("forge.research.fetcher")
 
@@ -85,9 +85,18 @@ SENSITIVE_HEADERS = {
 class FetcherError(Exception):
     """Base error for URL retrieval."""
 
-    def __init__(self, message: str, public_message: str | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        public_message: str | None = None,
+        *,
+        category: RetrievalFailureCategory = RetrievalFailureCategory.REQUEST_FAILURE,
+        http_status: int | None = None,
+    ) -> None:
         super().__init__(message)
         self.public_message = public_message or message
+        self.category = category
+        self.http_status = http_status
 
 
 class SSRFSecurityError(FetcherError):
@@ -107,6 +116,7 @@ class ContentTooLargeError(FetcherError):
         super().__init__(
             f"Content length {size} exceeds limit of {limit} bytes",
             public_message=f"Document exceeds maximum size limit of {limit // 1024} KB",
+            category=RetrievalFailureCategory.CONTENT_SIZE_LIMIT_EXCEEDED,
         )
 
 
@@ -117,6 +127,7 @@ class UnsupportedContentTypeError(FetcherError):
         super().__init__(
             f"Unsupported content type: {content_type}",
             public_message=f"Unsupported document content type: {content_type}",
+            category=RetrievalFailureCategory.UNSUPPORTED_CONTENT_TYPE,
         )
 
 
@@ -643,6 +654,7 @@ class SafeDocumentFetcher:
                     raise FetcherError(
                         f"Request timed out connecting to {host}",
                         public_message="Connection timed out",
+                        category=RetrievalFailureCategory.TIMEOUT,
                     ) from exc
                 except (httpx.ConnectError, ConnectError) as exc:
                     # Check for SSL/TLS verification failure
@@ -655,6 +667,7 @@ class SafeDocumentFetcher:
                     raise FetcherError(
                         f"Connection failed to {host}: {exc}",
                         public_message="Could not establish secure connection",
+                        category=RetrievalFailureCategory.CONNECTION_FAILURE,
                     ) from exc
                 except httpx.HTTPError as exc:
                     raise FetcherError(
@@ -692,9 +705,25 @@ class SafeDocumentFetcher:
                     # 2. Not a redirect - validate status
                     if response.status_code >= 400:
                         await response.aclose()
+                        category = (
+                            RetrievalFailureCategory.ACCESS_FORBIDDEN if response.status_code == 403
+                            else RetrievalFailureCategory.PAGE_NOT_FOUND if response.status_code == 404
+                            else RetrievalFailureCategory.RATE_LIMITED if response.status_code == 429
+                            else RetrievalFailureCategory.REMOTE_SERVER_FAILURE if response.status_code >= 500
+                            else RetrievalFailureCategory.REQUEST_FAILURE
+                        )
+                        public_message = (
+                            "Access forbidden by the remote site" if response.status_code == 403
+                            else "Page not found" if response.status_code == 404
+                            else "Remote site rate limited this request" if response.status_code == 429
+                            else "Remote server failure" if response.status_code >= 500
+                            else f"Document retrieval failed with status {response.status_code}"
+                        )
                         raise FetcherError(
                             f"Server returned HTTP error status {response.status_code}",
-                            public_message=f"Document retrieval failed with status {response.status_code}",
+                            public_message=public_message,
+                            category=category,
+                            http_status=response.status_code,
                         )
 
                     # 3. Validate content type BEFORE reading body
@@ -726,11 +755,19 @@ class SafeDocumentFetcher:
                                 await response.aclose()
                                 raise ContentTooLargeError(total_bytes, self.max_response_bytes)
                             chunks.append(chunk)
-                    except (httpx.ReadTimeout, httpx.ReadError) as exc:
+                    except httpx.ReadTimeout as exc:
+                        await response.aclose()
+                        raise FetcherError(
+                            f"Document download timed out from {host}: {exc}",
+                            public_message="Document download timed out",
+                            category=RetrievalFailureCategory.TIMEOUT,
+                        ) from exc
+                    except httpx.ReadError as exc:
                         await response.aclose()
                         raise FetcherError(
                             f"Connection interrupted while reading from {host}: {exc}",
                             public_message="Connection interrupted while downloading document",
+                            category=RetrievalFailureCategory.CONNECTION_FAILURE,
                         ) from exc
 
                     body_bytes = b"".join(chunks)

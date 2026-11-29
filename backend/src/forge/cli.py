@@ -953,12 +953,17 @@ def research_query_command(
 
     for src in report.sources:
         status_style = "green" if src.retrieval_status == "success" else "red"
+        detail = src.retrieval_status
+        if src.retrieval_failure_category:
+            detail = src.retrieval_failure_category.value.replace("_", " ")
+            if src.retrieval_http_status:
+                detail += f" (HTTP {src.retrieval_http_status})"
         table.add_row(
             src.source_id,
             src.page_title[:45],
             src.domain,
             f"{src.relevance_score:.1f}",
-            f"[{status_style}]{src.retrieval_status}[/{status_style}]",
+            f"[{status_style}]{detail}[/{status_style}]",
         )
     console.print(table)
 
@@ -1031,7 +1036,12 @@ def research_fetch_command(
         doc = asyncio.run(service.fetch_url(url))
     except (FetcherError, ValueError) as exc:
         msg = getattr(exc, "public_message", str(exc))
-        console.print(f"[red]Fetch failed:[/] {msg}")
+        category = getattr(exc, "category", None)
+        status = getattr(exc, "http_status", None)
+        diagnostic = category.value.replace("_", " ") if category else "request failure"
+        if status:
+            diagnostic += f" (HTTP {status})"
+        console.print(f"[red]Fetch failed:[/] {diagnostic}: {msg}")
         raise typer.Exit(code=1) from exc
 
     table = Table(title="Retrieved Document Metadata")
@@ -1109,6 +1119,7 @@ def research_sources_command(
     table.add_column("URL", style="green")
     table.add_column("Type", style="dim")
     table.add_column("Score", style="yellow")
+    table.add_column("Status", style="dim")
     for src in report.sources:
         table.add_row(
             src.source_id,
@@ -1116,6 +1127,7 @@ def research_sources_command(
             src.canonical_url,
             src.source_type,
             f"{src.relevance_score:.1f}",
+            src.retrieval_failure_category.value if src.retrieval_failure_category else src.retrieval_status,
         )
     console.print(table)
 

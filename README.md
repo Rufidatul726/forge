@@ -162,6 +162,7 @@ uv run --project backend forge research doctor --live
 ```
 
 - **Security & SSRF defense**: `SafeDocumentFetcher` enforces strict network boundaries: HTTP/HTTPS only, rejects private/loopback/link-local/multicast/reserved IPv4 & IPv6 destinations, eliminates DNS rebinding by pinning pre-validated IPs, limits redirects, validates content types, and bounds response streams (2 MiB limit).
+- **Retrieval diagnostics**: Failed sources retain a safe category and, when available, the original HTTP status. The CLI distinguishes access forbidden (403), page missing (404), rate limiting (429), remote server failures (5xx), timeouts, connection failures, unsupported types, size limits, and extraction failures. Forge never treats search snippets as a substitute for inaccessible page content.
 - **Prompt-injection isolation**: External retrieved content is treated as untrusted data. External instructions cannot alter execution policies, system rules, or authorize writes/commands. Citations are strictly validated against verified source text.
 - **Agent tools**: `web_search`, `fetch_url`, `search_documentation`, and `inspect_research` are available in `ToolRegistry` as read-only tools across normal, plan, and autonomous policies.
 

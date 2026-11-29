@@ -18,6 +18,7 @@ from forge.research.models import (
     ResearchReport,
     ResearchSource,
     ResearchStatus,
+    RetrievalFailureCategory,
     RetrievedDocument,
     SearchResult,
 )
@@ -40,6 +41,7 @@ __all__ = [
     "ResearchReport",
     "ResearchSource",
     "ResearchStatus",
+    "RetrievalFailureCategory",
     "RetrievedDocument",
     "SearchResult",
     "DocumentFetcher",
