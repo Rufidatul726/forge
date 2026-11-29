@@ -135,6 +135,10 @@ All tool calls are dispatched through `ToolRegistry` and strictly validated agai
 
 Forge provides a provider-neutral research subsystem for technical documentation retrieval, secure bounded fetching, explainable ranking, and evidence grounding:
 
+`SEARCH_PROVIDER=auto` selects configured providers in this deterministic order: Brave, Tavily, then SearXNG. Set it explicitly to prevent fallback. Brave and SearXNG apply domain restrictions through search syntax; Tavily uses its `include_domains` restriction. Recency accepts `day`, `week`, `month`, or `year` where the provider supports it (the SearXNG adapter sends only its documented `day`, `month`, and `year` values, which an instance may still disable).
+
+Citation provenance means Forge confirmed an excerpt and offsets against retrieved source text. It does not establish that a claim is factually correct; source-backed statements remain claim-unverified unless a separate verifier supplies that evidence.
+
 ```powershell
 # Search technical topics across the web or specific documentation domains
 uv run --project backend forge research "FastAPI dependency injection best practices"
@@ -151,6 +155,10 @@ uv run --project backend forge research sources <research-id>
 # Manage the persistent document cache
 uv run --project backend forge research cache --status
 uv run --project backend forge research cache --clear
+
+# Configuration check only; --live makes one quota-consuming request
+uv run --project backend forge research doctor
+uv run --project backend forge research doctor --live
 ```
 
 - **Security & SSRF defense**: `SafeDocumentFetcher` enforces strict network boundaries: HTTP/HTTPS only, rejects private/loopback/link-local/multicast/reserved IPv4 & IPv6 destinations, eliminates DNS rebinding by pinning pre-validated IPs, limits redirects, validates content types, and bounds response streams (2 MiB limit).

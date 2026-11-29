@@ -97,6 +97,58 @@ async def test_tavily_search_provider_normalization():
 
 
 @pytest.mark.anyio
+async def test_tavily_uses_current_auth_contract_and_recency():
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["headers"] = dict(request.headers)
+        captured["payload"] = request.json() if hasattr(request, "json") else None
+        # httpx Request intentionally has no json() method.
+        import json
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(200, json={"results": []})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    provider = TavilySearchProvider(api_key="test-tavily-key", client=client)
+    await provider.search(ResearchQuery(
+        query="React release notes", limit=2, recency="week", domain_restrictions=["react.dev"]
+    ))
+
+    headers = captured["headers"]
+    payload = captured["payload"]
+    assert headers["authorization"] == "Bearer test-tavily-key"
+    assert "api_key" not in payload
+    assert payload["time_range"] == "week"
+    assert payload["include_domains"] == ["react.dev"]
+    assert payload["include_domains_mode"] == "restrict"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("provider_cls, kwargs", [
+    (BraveSearchProvider, {"api_key": "key"}),
+    (TavilySearchProvider, {"api_key": "key"}),
+    (SearXNGSearchProvider, {"base_url": "https://searx.example"}),
+])
+async def test_providers_skip_malformed_and_duplicate_results(provider_cls, kwargs):
+    payload = {"web": {"results": [
+        {"url": "javascript:alert(1)", "title": "bad"},
+        {"url": "https://example.com/a#fragment", "title": "First"},
+        {"url": "https://example.com/a", "title": "Duplicate"},
+        {"url": "https://example.com/b", "content": "No title"},
+    ]}} if provider_cls is BraveSearchProvider else {"results": [
+        {"url": "javascript:alert(1)", "title": "bad"},
+        {"url": "https://example.com/a#fragment", "title": "First"},
+        {"url": "https://example.com/a", "title": "Duplicate"},
+        {"url": "https://example.com/b", "content": "No title"},
+    ]}
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload)))
+    provider = provider_cls(client=client, **kwargs)
+    results = await provider.search(ResearchQuery(query="test", limit=5))
+    assert [r.url for r in results] == ["https://example.com/a", "https://example.com/b"]
+    assert results[1].title == "example.com"
+
+
+@pytest.mark.anyio
 async def test_searxng_search_provider_normalization():
     payload = {
         "results": [
@@ -155,3 +207,69 @@ def test_search_provider_factory():
     # Unconfigured settings
     s_unconfigured = ForgeSettings()
     assert isinstance(get_search_provider(s_unconfigured), UnconfiguredSearchProvider)
+
+
+def test_mock_provider_is_rejected_in_production():
+    with pytest.raises(ValueError, match="not allowed in production"):
+        ForgeSettings(environment="production", search_provider="mock", forge_api_key="a" * 32)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("provider_cls, kwargs, payload", [
+    (BraveSearchProvider, {"api_key": "secret"}, {"web": {"results": []}}),
+    (TavilySearchProvider, {"api_key": "secret"}, {"results": []}),
+    (SearXNGSearchProvider, {"base_url": "https://search.example/base"}, {"results": []}),
+])
+async def test_provider_request_and_sanitized_failures(provider_cls, kwargs, payload):
+    requests = []
+    def handle(request):
+        requests.append(request)
+        return httpx.Response(200, json=payload)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    provider = provider_cls(client=client, timeout_seconds=3, **kwargs)
+    await provider.search(ResearchQuery(query="test query", limit=2, domain_restrictions=["example.com"], recency="day"))
+    request = requests[0]
+    assert request.extensions["timeout"]["read"] == 3
+    if provider_cls is BraveSearchProvider:
+        assert request.headers["x-subscription-token"] == "secret"
+        assert request.url.params["count"] == "2"
+        assert request.url.params["freshness"] == "pd"
+        assert "site:example.com" in request.url.params["q"]
+    elif provider_cls is SearXNGSearchProvider:
+        assert request.url.path == "/base/search"
+        assert request.url.params["time_range"] == "day"
+        assert "site:example.com" in request.url.params["q"]
+
+    for response in (httpx.Response(500, text="secret response"), httpx.Response(200, text="not json"), httpx.Response(200, json=[])):
+        failing_client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: response))
+        failing_provider = provider_cls(client=failing_client, **kwargs)
+        with pytest.raises(SearchError) as error:
+            await failing_provider.search(ResearchQuery(query="test"))
+        assert "secret response" not in str(error.value)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("provider_cls, kwargs", [
+    (BraveSearchProvider, {"api_key": "secret"}),
+    (TavilySearchProvider, {"api_key": "secret"}),
+    (SearXNGSearchProvider, {"base_url": "https://search.example"}),
+])
+async def test_provider_timeout_and_rate_limit(provider_cls, kwargs):
+    def timeout(request):
+        raise httpx.ReadTimeout("private diagnostic", request=request)
+    for handler, expected in [(timeout, SearchTimeoutError), (lambda _: httpx.Response(429), SearchRateLimitError)]:
+        provider = provider_cls(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)), **kwargs)
+        with pytest.raises(expected):
+            await provider.search(ResearchQuery(query="test"))
+
+
+@pytest.mark.anyio
+async def test_domain_filter_rejects_provider_fallback_and_lookalike_domains():
+    payload = {"results": [
+        {"url": "https://example.com.attacker.test/x", "title": "lookalike"},
+        {"url": "https://docs.example.com/x", "title": "allowed"},
+    ]}
+    provider = SearXNGSearchProvider("https://search.example", client=httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))))
+    results = await provider.search(ResearchQuery(query="test", domain_restrictions=["example.com"]))
+    assert [result.domain for result in results] == ["docs.example.com"]

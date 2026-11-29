@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-from urllib.parse import urlsplit
 
 import httpx
 
@@ -9,7 +8,10 @@ from forge.research.models import ResearchQuery, SearchResult
 from forge.research.providers.base import (
     SearchError,
     SearchRateLimitError,
+    SearchResponseError,
     SearchTimeoutError,
+    normalize_results,
+    require_json_object,
 )
 
 logger = logging.getLogger("forge.research.providers.brave")
@@ -55,7 +57,9 @@ class BraveSearchProvider:
         if query.recency:
             # Map recency if specified
             recency_map = {"day": "pd", "week": "pw", "month": "pm", "year": "py"}
-            params["freshness"] = recency_map.get(query.recency.lower(), query.recency)
+            if query.recency.lower() not in recency_map:
+                raise SearchError("Unsupported Brave recency", public_message="Brave supports recency values: day, week, month, or year.")
+            params["freshness"] = recency_map[query.recency.lower()]
 
         headers = {
             "Accept": "application/json",
@@ -68,7 +72,7 @@ class BraveSearchProvider:
             headers=headers,
         )
         try:
-            response = await client.get(self._endpoint, params=params)
+            response = await client.get(self._endpoint, params=params, headers=headers, timeout=self._timeout_seconds)
             if response.status_code == 429:
                 raise SearchRateLimitError("brave")
             if response.status_code == 401 or response.status_code == 403:
@@ -78,38 +82,22 @@ class BraveSearchProvider:
                 )
             if response.status_code != 200:
                 raise SearchError(
-                    f"Brave Search API returned HTTP error {response.status_code}: {response.text}",
+                    f"Brave Search API returned HTTP error {response.status_code}",
                     public_message=f"Brave Search returned error status {response.status_code}.",
                 )
 
-            data = response.json()
-            web_results = data.get("web", {}).get("results", [])
-            normalized: list[SearchResult] = []
-
-            for rank, item in enumerate(web_results[:query.limit], start=1):
-                url = item.get("url", "").strip()
-                title = item.get("title", "").strip()
-                snippet = item.get("description", "").strip()
-                if not url or not title:
-                    continue
-                domain = urlsplit(url).netloc.lower()
-                normalized.append(
-                    SearchResult(
-                        url=url,
-                        title=title,
-                        snippet=snippet,
-                        rank=rank,
-                        domain=domain,
-                        source_type="web",
-                    )
-                )
-
-            return normalized
+            data = require_json_object(response, provider=self.name)
+            web = data.get("web", {"results": []})
+            if not isinstance(web, dict):
+                raise SearchResponseError(self.name)
+            return normalize_results(
+                web.get("results"), provider=self.name, snippet_field="description", limit=query.limit, domains=query.domain_restrictions
+            )
 
         except httpx.TimeoutException as exc:
             raise SearchTimeoutError("brave") from exc
         except httpx.HTTPError as exc:
-            raise SearchError(f"Network error querying Brave Search: {exc}", public_message="Could not reach search provider") from exc
+            raise SearchError("Network error querying Brave Search", public_message="Could not reach search provider") from exc
         finally:
             if self._custom_client is None:
                 await client.aclose()

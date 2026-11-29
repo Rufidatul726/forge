@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from enum import Enum
 from typing import Any, Literal
 from uuid import uuid4
+import re
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -46,9 +47,12 @@ class ResearchQuery(BaseModel):
     def clean_domains(cls, value: object) -> list[str]:
         if isinstance(value, str):
             domains = [d.strip().lower() for d in value.split(",") if d.strip()]
-            return domains
+            value = domains
         if isinstance(value, list):
-            return [str(d).strip().lower() for d in value if str(d).strip()]
+            domains = [str(d).strip().lower() for d in value if str(d).strip()]
+            if any(len(d) > 253 or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", d) or ".." in d for d in domains):
+                raise ValueError("Domain restrictions must be hostnames")
+            return domains
         return []
 
 
@@ -98,6 +102,11 @@ class ResearchSource(BaseModel):
     source_type: str = "documentation"
     extraction_warnings: list[str] = Field(default_factory=list)
     ranking_signals: dict[str, float] = Field(default_factory=dict)
+    requested_version: str | None = None
+    detected_version: str | None = None
+    version_status: Literal["match", "mismatch", "unknown", "unversioned"] = "unknown"
+    version_evidence: str | None = None
+    version_unpinned: bool = False
 
 
 class EvidenceExcerpt(BaseModel):
@@ -123,6 +132,12 @@ class Citation(BaseModel):
     section_heading: str | None = None
     start_offset: int | None = None
     end_offset: int | None = None
+    # Provenance establishes that this is exact text from this retrieved source.
+    # It deliberately says nothing about whether the text proves a claim.
+    provenance_verified: bool = False
+    claim_support: Literal["unverified", "source_backed"] = "unverified"
+    # Backwards-compatible claim-verification flag. Forge does not set it from
+    # excerpt matching alone.
     is_verified: bool = False
 
 

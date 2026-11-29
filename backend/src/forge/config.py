@@ -32,6 +32,7 @@ class ForgeSettings(BaseSettings):
     research_cache_ttl_days: int = 7
     research_max_cache_documents: int = 500
     research_max_cache_bytes: int = 50 * 1024 * 1024
+    research_search_timeout_seconds: float = 10.0
     ollama_host: str = "http://127.0.0.1:11434"
     default_model: str = "ollama"
     agent_workspace_root: Path | None = None
@@ -61,6 +62,21 @@ class ForgeSettings(BaseSettings):
     @classmethod
     def empty_api_key_is_unset(cls, value: object) -> object:
         return None if value == "" else value
+
+    @field_validator("searxng_url")
+    @classmethod
+    def validate_searxng_url(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        value = value.strip().rstrip("/")
+        try:
+            parsed = urlsplit(value)
+            port = parsed.port
+        except ValueError as exc:
+            raise ValueError("SEARXNG_URL must be a valid HTTP(S) base URL") from exc
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise ValueError("SEARXNG_URL must be a valid HTTP(S) base URL without credentials or query")
+        return value
 
     @field_validator("ollama_host")
     @classmethod
@@ -98,6 +114,10 @@ class ForgeSettings(BaseSettings):
             raise ValueError("RATE_LIMIT_REQUESTS must be at least 1")
         if self.rate_limit_window_seconds < 1:
             raise ValueError("RATE_LIMIT_WINDOW_SECONDS must be at least 1")
+        if not 0 < self.research_search_timeout_seconds <= 60:
+            raise ValueError("RESEARCH_SEARCH_TIMEOUT_SECONDS must be between 0 and 60")
+        if self.environment == "production" and self.search_provider == "mock":
+            raise ValueError("SEARCH_PROVIDER=mock is not allowed in production")
         if self.auth_mode in {"oidc", "api_key_or_oidc"}:
             if not self.oidc_issuer or not self.oidc_audience:
                 raise ValueError("OIDC auth requires OIDC_ISSUER and OIDC_AUDIENCE")

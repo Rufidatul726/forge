@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -17,19 +18,16 @@ from forge.research.fetcher import SafeDocumentFetcher
 from forge.research.models import (
     Citation,
     EvidenceExcerpt,
-    FindingKind,
-    ResearchFinding,
     ResearchQuery,
     ResearchReport,
     ResearchSource,
     ResearchStatus,
     RetrievedDocument,
-    SearchResult,
 )
 from forge.research.protocols import SearchProvider
 from forge.research.providers import get_search_provider
 from forge.research.ranking import rank_and_deduplicate_sources
-from forge.research.storage import ResearchStore
+from forge.research.storage import ResearchStore, sanitize_url_credentials
 
 logger = logging.getLogger("forge.research.service")
 
@@ -63,7 +61,9 @@ class ResearchService:
         """Retrieve and extract a single document, consulting the persistent cache first."""
         cached = self.cache.get(url)
         if cached is not None:
+            logger.info("Research document cache hit")
             return cached
+        logger.info("Research document cache miss")
 
         final_url, content_type, raw_text = await self.fetcher.fetch(url)
         extracted = extract_content(raw_text, content_type, base_url=final_url)
@@ -91,13 +91,14 @@ class ResearchService:
     async def research(self, query: ResearchQuery) -> ResearchReport:
         """Perform end-to-end web research, content retrieval, ranking, and evidence generation."""
         report = ResearchReport(query=query, status=ResearchStatus.RETRIEVING)
+        started = time.monotonic()
 
         # 1. Search external provider
         try:
             search_results = await self.search_provider.search(query)
-        except Exception as exc:
+        except Exception:
             report.status = ResearchStatus.FAILED
-            report.warnings.append(f"Search provider error: {exc}")
+            report.warnings.append("Search provider request failed.")
             self.store.save_report(report)
             raise
 
@@ -105,19 +106,32 @@ class ResearchService:
             report.status = ResearchStatus.COMPLETED
             report.summary = f"No search results found for query: {query.query!r}"
             self.store.save_report(report)
+            logger.info("Research provider=%s returned no results in %.2fs", self.search_provider.name, time.monotonic() - started)
             return report
+
+        logger.info("Research provider=%s returned %d results in %.2fs", self.search_provider.name, len(search_results), time.monotonic() - started)
 
         # 2. Retrieve documents for search hits
         raw_sources: list[ResearchSource] = []
-        for rank_idx, item in enumerate(search_results, start=1):
+        for rank_idx, item in enumerate(search_results[:query.limit], start=1):
             source_id = f"src_{rank_idx}"
             try:
                 doc = await self.fetch_url(item.url)
+                if not doc.extracted_text.strip():
+                    report.warnings.append(f"Search result {rank_idx} returned no extractable text.")
+                    raw_sources.append(ResearchSource(
+                        source_id=source_id, canonical_url=sanitize_url_credentials(doc.canonical_url), original_url=sanitize_url_credentials(doc.original_url),
+                        page_title=doc.title or item.title, domain=doc.domain or item.domain,
+                        retrieval_timestamp=doc.retrieval_timestamp, content_type=doc.content_type,
+                        extracted_text="", content_hash="", retrieval_status="extraction_failed",
+                        search_rank=item.rank, source_type=item.source_type,
+                    ))
+                    continue
                 raw_sources.append(
                     ResearchSource(
                         source_id=source_id,
-                        canonical_url=doc.canonical_url,
-                        original_url=doc.original_url,
+                        canonical_url=sanitize_url_credentials(doc.canonical_url),
+                        original_url=sanitize_url_credentials(doc.original_url),
                         page_title=doc.title or item.title,
                         domain=doc.domain or item.domain,
                         publication_or_modification_date=doc.publication_date or doc.modification_date,
@@ -131,25 +145,26 @@ class ResearchService:
                         extraction_warnings=doc.extraction_warnings,
                     )
                 )
-            except Exception as exc:
-                logger.warning("Failed retrieving %s: %s", item.url, exc)
-                report.warnings.append(f"Could not retrieve {item.url}: {exc}")
-                # Keep source record with failed status and snippet
+            except Exception:
+                logger.warning("Failed retrieving search result %s", rank_idx)
+                public_error = "Document retrieval failed."
+                report.warnings.append(f"Could not retrieve search result {rank_idx}: {public_error}")
+                # Keep a failed source record without treating snippets as evidence.
                 raw_sources.append(
                     ResearchSource(
                         source_id=source_id,
-                        canonical_url=item.url,
-                        original_url=item.url,
+                        canonical_url=sanitize_url_credentials(item.url),
+                        original_url=sanitize_url_credentials(item.url),
                         page_title=item.title,
                         domain=item.domain,
                         retrieval_timestamp=datetime.now(UTC).isoformat(),
                         content_type="text/plain",
-                        extracted_text=item.snippet,
+                        extracted_text="",
                         content_hash="",
-                        retrieval_status=f"failed: {exc}",
+                        retrieval_status="failed",
                         search_rank=item.rank,
                         source_type=item.source_type,
-                        extraction_warnings=[str(exc)],
+                        extraction_warnings=[public_error],
                     )
                 )
 
@@ -197,8 +212,17 @@ class ResearchService:
         # 5. Analyze findings and conflicts
         self._synthesize_report_findings(report)
 
-        report.status = ResearchStatus.COMPLETED
+        successful_retrievals = sum(s.retrieval_status == "success" for s in raw_sources)
+        if successful_retrievals == 0:
+            report.status = ResearchStatus.FAILED
+            report.warnings.append("All document retrievals failed; no source text could be evaluated.")
+        elif successful_retrievals < len(raw_sources):
+            report.status = ResearchStatus.PARTIAL
+            report.warnings.append("Research is partial because one or more documents could not be retrieved.")
+        else:
+            report.status = ResearchStatus.COMPLETED
         self.store.save_report(report)
+        logger.info("Research provider=%s retrieved=%d failed=%d duration=%.2fs", self.search_provider.name, successful_retrievals, len(raw_sources) - successful_retrievals, time.monotonic() - started)
         return report
 
     def _synthesize_report_findings(self, report: ResearchReport) -> None:
@@ -212,32 +236,15 @@ class ResearchService:
         # Distinguish verified facts vs source-backed inferences vs unverified assumptions
         for cit in report.citations[:5]:
             heading_ctx = f" (in {cit.section_heading})" if cit.section_heading else ""
-            if cit.is_verified:
-                fact = f"Verified in {cit.source_title} [{cit.source_id}]{heading_ctx}: {cit.relevant_excerpt[:200]}..."
-                verified_facts.append(fact)
-            else:
-                inf = f"Extracted statement from {cit.source_title} [{cit.source_id}]{heading_ctx}: {cit.relevant_excerpt[:200]}..."
-                inferences.append(inf)
-                unverified_assumptions.append(
-                    f"Claim support for [{cit.source_id}] is unverified without independent evaluation."
-                )
+            inf = f"Source-backed statement from {cit.source_title} [{cit.source_id}]{heading_ctx}: {cit.relevant_excerpt[:200]}..."
+            inferences.append(inf)
+            unverified_assumptions.append(
+                f"Claim support for [{cit.source_id}] is unverified; provenance only confirms the excerpt came from the source."
+            )
 
         report.verified_facts = verified_facts
         report.inferences = inferences
         report.unverified_assumptions = unverified_assumptions
-
-        # Detect potential version conflicts among sources
-        versions_seen: dict[str, list[str]] = {}
-        for src in report.sources:
-            for v_match in src.extracted_text[:1000].split():
-                if v_match.startswith("v") and len(v_match) > 1 and v_match[1].isdigit():
-                    versions_seen.setdefault(v_match, []).append(src.source_id)
-
-        if len(versions_seen) > 1:
-            conflicts.append({
-                "issue": "Multiple versions referenced across retrieved documentation",
-                "versions": {v: s_ids for v, s_ids in versions_seen.items() if len(s_ids) >= 1},
-            })
 
         # Detect potential deprecation / removal discrepancies
         dep_sources = [
@@ -253,8 +260,9 @@ class ResearchService:
         report.conflicting_sources = conflicts
 
         # Formulate recommendations & assumptions
-        if report.sources:
-            top_src = report.sources[0]
+        usable_sources = [src for src in report.sources if src.retrieval_status == "success" and src.extracted_text]
+        if usable_sources:
+            top_src = usable_sources[0]
             report.recommendations.append(
                 f"Refer to {top_src.page_title} ({top_src.canonical_url}) for primary implementation guidance."
             )
@@ -264,7 +272,7 @@ class ResearchService:
             )
 
         report.summary = (
-            f"Retrieved {len(report.sources)} sources with {len(report.evidence_excerpts)} evidence excerpts "
+            f"Retrieved {len(usable_sources)} sources with {len(report.evidence_excerpts)} evidence excerpts "
             f"for query: {query_text!r}."
         )
 

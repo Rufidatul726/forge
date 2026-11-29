@@ -38,6 +38,7 @@ from forge.research import (
     ResearchService,
 )
 from forge.research.providers.base import SearchError
+from forge.research.providers import get_search_provider
 
 from typer.core import TyperGroup
 
@@ -316,6 +317,7 @@ def list_sessions(
     for session in sessions:
         table.add_row(session.id, session.title, str(session.turn_count), session.updated_at)
     console.print(table)
+
 
 
 @sessions_app.command("show")
@@ -960,10 +962,14 @@ def research_query_command(
         )
     console.print(table)
 
+    console.print(f"Research status: {report.status.value}")
+    for warning in report.warnings:
+        console.print(Text(warning, style="yellow"))
+
     if report.verified_facts:
         facts_panel = Panel(
             "\n".join(f"• {f}" for f in report.verified_facts),
-            title="Verified Evidence Facts",
+            title="Reported Facts (claim verification not available)",
             border_style="green",
         )
         console.print(facts_panel)
@@ -973,6 +979,43 @@ def research_query_command(
         console.print(Panel(conflicts_text, title="Identified Conflicts", border_style="yellow"))
 
     console.print(f"[dim]Research ID: {report.research_id}[/]")
+
+
+@research_app.command("doctor")
+def research_doctor_command(
+    live: bool = typer.Option(False, "--live", help="Perform one live provider request; may consume quota."),
+) -> None:
+    """Check research-provider configuration without exposing credentials."""
+    settings = ForgeSettings()
+    configured = {
+        "brave": settings.brave_search_api_key is not None,
+        "tavily": settings.tavily_api_key is not None,
+        "searxng": bool(settings.searxng_url),
+    }
+    table = Table(title="Research Provider Doctor")
+    table.add_column("Provider", style="bold cyan")
+    table.add_column("Configuration", style="green")
+    for name, present in configured.items():
+        table.add_row(name, "configured" if present else "not configured")
+    table.add_row("selection", settings.search_provider)
+    console.print(table)
+
+    if not live:
+        console.print("[dim]Configuration only. Use --live to make one bounded provider request (may consume quota).[/]")
+        return
+
+    try:
+        provider = get_search_provider(settings.model_copy(update={"research_search_timeout_seconds": min(settings.research_search_timeout_seconds, 5.0)}))
+        if provider.name in {"mock", "unconfigured"}:
+            raise SearchError(
+                "No live provider is selected",
+                public_message="Select a configured Brave, Tavily, or SearXNG provider before using --live.",
+            )
+        results = asyncio.run(provider.search(ResearchQuery(query="Forge provider connectivity check", limit=1)))
+        console.print(f"[green]Live test succeeded:[/] {provider.name} returned {len(results)} normalized result(s).")
+    except SearchError as exc:
+        console.print(f"[red]Live test failed:[/] {exc.public_message}")
+        raise typer.Exit(code=1) from exc
 
 
 @research_app.command("fetch")

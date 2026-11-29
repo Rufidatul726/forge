@@ -116,6 +116,27 @@ def test_extract_evidence_excerpts_preserves_traceable_offsets_when_truncated():
     assert sliced_from_source == exc.exact_text
 
 
+def test_repeated_paragraph_offsets_match_their_sections():
+    text = "# First\n\n  shared keyword\n\n\n# Second\n\n  shared keyword"
+    source = make_source(text=text)
+    excerpts = extract_evidence_excerpts(source, ResearchQuery(query="shared keyword"))
+    assert len(excerpts) == 2
+    assert [e.section_heading for e in excerpts] == ["First", "Second"]
+    assert excerpts[0].start_offset != excerpts[1].start_offset
+    for excerpt in excerpts:
+        assert text[excerpt.start_offset:excerpt.end_offset] == excerpt.exact_text
+
+
+def test_provenance_requires_exact_offsets():
+    source = make_source(text="alpha  beta")
+    citation = Citation(source_id=source.source_id, source_title=source.page_title,
+        canonical_url=source.canonical_url, domain=source.domain,
+        retrieval_date=source.retrieval_timestamp, relevant_excerpt="alpha beta",
+        start_offset=0, end_offset=11)
+    with pytest.raises(CitationValidationError):
+        CitationValidator.validate_citation(citation, {source.source_id: source})
+
+
 def test_duplicate_sources_and_canonical_urls_deduplicated():
     """Sources with identical canonical URLs or identical content hashes are deduplicated."""
     src1 = ResearchSource(

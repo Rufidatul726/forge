@@ -73,12 +73,14 @@ This document is the implementation checklist and handoff point for the project.
   - [x] Robust structural prompt-injection defenses: escaping raw angles and tags, defanging chat role markers (`<|im_start|>`, `[INST]`), tool call spoofing (`<forge_tool_call>`), and metadata sanitization.
   - [x] Traceable evidence excerpts with exact character slice offsets (`start_offset:end_offset`) preserved across truncation.
   - [x] Citation validation with offset verification; unverified keyword matches explicitly marked `is_verified=False`.
-  - [x] Multi-source conflict detection identifying version divergences and deprecation warnings.
+  - [x] Surface deprecation wording for manual review; automatic semantic conflict detection is not provided.
   - [x] Persistent cache hardening preventing storage of failed, errored, or empty retrievals.
   - [x] Automatic stripping of API keys and credentials from URLs prior to database and cache storage.
   - [x] Transactional database rollback preventing partial report persistence.
   - [x] Safe SQLite database recovery requiring `PRAGMA integrity_check` verification and protecting M3 repository index data.
 - [x] Research networking and persistence follow-up (Forge M4.1.1).
+- [x] M4.2 provider contract hardening: provider response validation/deduplication, Tavily Bearer authentication and recency mapping, configurable search timeout, and opt-in `forge research doctor --live` validation.
+- [x] Citation provenance is persisted separately from claim-support status; excerpt matching does not mark a factual claim verified.
   - [x] Use public HTTPX and httpcore transport interfaces, with explicit test-only injection.
   - [x] Exercise DNS pinning, HTTP Host, SNI, certificate rejection, and redirect validation with deterministic fixtures.
   - [x] Escape and bound source metadata in agent tool output, including misleading citation labels.

@@ -268,7 +268,7 @@ Extracts clean technical documentation while stripping page boilerplate:
 
 Provider-neutral web search interface (`SearchProvider` protocol):
 - **Brave Search adapter (`brave.py`)**: Official stable REST API supporting query submission, result limits, freshness/recency filters, domain restrictions via `site:<domain>`, and error normalization (rate limits, timeouts, authentication errors).
-- **Tavily adapter (`tavily.py`)**: Developer REST API adapter supporting query limits and domain filtering.
+- **Tavily adapter (`tavily.py`)**: Developer REST API adapter using Bearer authentication, query limits, restrictive domain filtering, and `day`/`week`/`month`/`year` time ranges.
 - **SearXNG adapter (`searxng.py`)**: Self-hosted or public SearXNG instance integration via `SEARXNG_URL`.
 - **Mock adapter (`mock.py`)**: Deterministic search adapter for automated test suites without live network dependencies.
 - **Graceful degradation (`factory.py`)**: When no search provider is configured, `UnconfiguredSearchProvider` returns an actionable message explaining how to configure credentials, while direct URL fetching (`fetch_url`) remains fully functional.
@@ -282,10 +282,10 @@ Provider-neutral web search interface (`SearchProvider` protocol):
 
 ### 5. Ranking, deduplication, and evidence grounding (`ranking.py`, `citations.py`)
 
-- **Deterministic ranking**: Explainable multi-signal scoring: title keyword match (30%), heading keyword match (25%), content keyword density (20%), domain preference (25%), official documentation boost (15%), version matching (20% boost / -10% mismatch penalty), and reciprocal search rank.
+- **Deterministic ranking**: Explainable multi-signal scoring uses title, heading, and content keyword matches, domain preference, documentation heuristics, explicit version mentions, and search rank. Documentation heuristics do not prove a source is official; a version mention does not establish compatibility.
 - **Deduplication**: Prunes duplicate sources using canonical URLs, normalized URL queries (stripping tracking parameters like `utm_*` and credentials), and SHA-256 content hashes.
 - **Verifiable citations & exact offsets**: Associates claims with stable identifiers (`src_1`, `src_2` / `[S1]`, `[S2]`). Excerpts are traceable to exact character offsets (`start_offset:end_offset`) within the source text, maintained accurately even when excerpts are bounded or truncated. Citations are verified against retrieved sources; offset mismatches and nonexistent excerpts are rejected.
-- **Structured findings**: Distinguishes verified facts from unverified source-backed statements (`inferences`), recommendations, and unverified assumptions. Without an LLM entailment verification step, claim support is explicitly marked unverified (`is_verified=False`). Detects conflicting versions and deprecation discrepancies across retrieved sources.
+- **Structured findings**: Source-backed statements are unverified for claim support. Citation provenance only checks source text and offsets. Deprecation wording is flagged for review; it does not establish a conflict or compatibility.
 - **Prompt-injection defense & structural boundaries**: Treats all retrieved web content as untrusted passive data. `escape_untrusted_content` applies structural escaping: escapes `<` and `>`, defangs fake closing delimiter tags (`</untrusted_evidence>`), chat template role markers (`<system>`, `<developer>`, `<|im_start|>`, `[INST]`, `<<SYS>>`), and spoofed tool calls (`<forge_tool_call>`). Sanitizes all metadata attributes (titles, URLs, headings).
 - **Limitations**: Prompt-injection defenses reduce risk through structural containment and delimiter escaping; they do not make an LLM immune to indirect prompt injection or adversarial content.
 
@@ -293,6 +293,7 @@ Provider-neutral web search interface (`SearchProvider` protocol):
 
 - **Tool registry integration**: `web_search`, `fetch_url`, `search_documentation`, and `inspect_research` are registered with strict Pydantic argument schemas and marked `read_only=True`. They operate seamlessly across `plan`, `normal`, and `autonomous` execution policies without requiring write/command approvals.
 - **CLI interface**: `forge research <query>`, `forge research fetch <url>`, `forge research show <id>`, `forge research sources <id>`, and `forge research cache (--status | --clear)`.
+- **Evidence qualification**: Provenance verification proves a citation’s source identity, URL, exact excerpt, and offsets. It is stored independently from claim support and must not be interpreted as semantic fact verification.
 
 ## Configuration and trust boundaries
 

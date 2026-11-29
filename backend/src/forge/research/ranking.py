@@ -10,7 +10,7 @@ KNOWN_OFFICIAL_DOC_PATTERNS = [
     re.compile(r"^docs?\.", re.IGNORECASE),
     re.compile(r"\.readthedocs\.io$", re.IGNORECASE),
     re.compile(r"\.github\.io$", re.IGNORECASE),
-    re.compile(r"(python\.org|pydantic\.dev|tiangolo\.com|fastapi|pytest\.org|djangoproject\.com|react\.dev|vuejs\.org|angular\.dev)", re.IGNORECASE),
+    re.compile(r"(?:^|\.)(python\.org|pydantic\.dev|tiangolo\.com|pytest\.org|djangoproject\.com|react\.dev|vuejs\.org|angular\.dev)$", re.IGNORECASE),
 ]
 
 IGNORED_QUERY_PARAMS = {
@@ -33,6 +33,31 @@ IGNORED_QUERY_PARAMS = {
 }
 
 
+def classify_version(source: ResearchSource, query: ResearchQuery) -> None:
+    """Classify explicit documentation versions, without inferring compatibility."""
+    source.requested_version = query.version
+    path = urlsplit(source.canonical_url).path
+    source.version_unpinned = bool(re.search(r"(?:^|/)(?:latest|stable|current)(?:/|$)", path, re.I))
+    # Only a v-prefixed path segment or explicitly labelled title is evidence.
+    candidates = []
+    for match in re.finditer(r"(?:^|/)(v\d+(?:\.\d+){0,2})(?=/|$)", path, re.I):
+        candidates.append((match.group(1), "URL path: " + match.group(1)))
+    for match in re.finditer(r"\b(?:version\s+|v)(\d+(?:\.\d+){0,2})\b", source.page_title, re.I):
+        candidates.append((match.group(1), "Title: " + match.group(0)))
+    versions = {v.lower().lstrip("v") for v, _ in candidates}
+    source.detected_version = next(iter(versions)) if len(versions) == 1 else None
+    source.version_evidence = candidates[0][1] if source.detected_version else None
+    source.version_status = "unversioned" if source.version_unpinned and not versions else "unknown"
+    if source.detected_version and query.version:
+        requested = query.version.strip().lower().removeprefix("v")
+        if re.fullmatch(r"\d+(?:\.\d+){0,2}", requested):
+            actual_parts, requested_parts = source.detected_version.split("."), requested.split(".")
+            if len(actual_parts) >= len(requested_parts):
+                source.version_status = "match" if actual_parts[:len(requested_parts)] == requested_parts else "mismatch"
+            elif actual_parts != requested_parts[:len(actual_parts)]:
+                source.version_status = "mismatch"
+
+
 def normalize_url(url: str) -> str:
     """Normalize URL by lowercasing scheme and host, stripping tracking params and fragment."""
     parsed = urlsplit(url.strip())
@@ -51,7 +76,7 @@ def classify_source_type(domain: str, url: str) -> str:
     domain_lower = domain.lower()
     if any(p.search(domain_lower) for p in KNOWN_OFFICIAL_DOC_PATTERNS):
         return "official_doc"
-    if "github.com" in domain_lower or "gitlab.com" in domain_lower:
+    if any(domain_lower == d or domain_lower.endswith("." + d) for d in ("github.com", "gitlab.com")):
         return "repository"
     if any(k in domain_lower for k in ["stackoverflow.com", "reddit.com", "medium.com", "dev.to"]):
         return "community"
@@ -92,8 +117,6 @@ def compute_ranking_signals(source: ResearchSource, query: ResearchQuery) -> dic
 
     # 2. Heading keyword matches
     heading_hits = 0
-    for h in source.extraction_warnings:  # headings stored or checked
-        pass
     # Check headings directly from text lines starting with #
     heading_lines = [line.lower() for line in source.extracted_text.splitlines() if line.startswith("#")]
     heading_text = " ".join(heading_lines)
@@ -110,7 +133,7 @@ def compute_ranking_signals(source: ResearchSource, query: ResearchQuery) -> dic
 
     # 4. Domain restriction match or preference
     if query.domain_restrictions:
-        if any(d in source.domain.lower() for d in query.domain_restrictions):
+        if any(source.domain.lower() == d or source.domain.lower().endswith("." + d) for d in query.domain_restrictions):
             signals["domain_preference"] = 25.0
     elif any(p.search(source.domain) for p in KNOWN_OFFICIAL_DOC_PATTERNS):
         signals["official_doc_preference"] = 15.0
@@ -124,13 +147,8 @@ def compute_ranking_signals(source: ResearchSource, query: ResearchQuery) -> dic
         signals["source_type_weight"] = 5.0
 
     # 6. Version matching
-    if query.version:
-        v_clean = query.version.lower().strip()
-        if v_clean in title_lower or v_clean in url_lower or v_clean in heading_text:
-            signals["version_match"] = 20.0
-        elif re.search(r"v?\d+(\.\d+)+", url_lower):
-            # Mismatch version in URL
-            signals["version_mismatch_penalty"] = -10.0
+    if source.version_status == "match":
+        signals["version_match"] = 20.0
 
     # 7. Search rank reciprocal signal
     if source.search_rank and source.search_rank > 0:
@@ -148,7 +166,8 @@ def rank_and_deduplicate_sources(
     seen_hashes: set[str] = set()
     deduped: list[ResearchSource] = []
 
-    for src in sources:
+    for src in sorted(sources, key=lambda source: source.retrieval_status != "success"):
+        classify_version(src, query)
         norm_canonical = normalize_url(src.canonical_url or src.original_url)
         norm_orig = normalize_url(src.original_url)
 

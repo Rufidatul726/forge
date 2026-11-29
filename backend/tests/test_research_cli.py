@@ -1,5 +1,6 @@
 from pathlib import Path
 from typer.testing import CliRunner
+from forge.config import ForgeSettings
 
 from forge.cli import app
 from forge.research.models import (
@@ -122,3 +123,30 @@ def test_research_cli_cache_commands(tmp_path: Path, monkeypatch):
     res_clear = runner.invoke(app, ["research", "cache", "--clear"])
     assert res_clear.exit_code == 0
     assert "Cleared 5 document(s)" in res_clear.stdout
+
+
+def test_doctor_configuration_does_not_make_network_request(monkeypatch):
+    monkeypatch.setattr("forge.cli.ForgeSettings", lambda: ForgeSettings(search_provider="auto", brave_search_api_key="private-key", tavily_api_key=None, searxng_url=None))
+    monkeypatch.setattr("forge.cli.get_search_provider", lambda _: (_ for _ in ()).throw(AssertionError("unexpected live call")))
+    result = CliRunner().invoke(app, ["research", "doctor"])
+    assert result.exit_code == 0
+    assert "configured" in result.stdout
+    assert "private-key" not in result.stdout
+    assert "Configuration only" in result.stdout
+
+
+def test_doctor_live_failure_never_falls_back_or_displays_secret(monkeypatch):
+    from forge.research.providers.base import SearchError
+    calls = []
+    class BrokenProvider:
+        name = "brave"
+        async def search(self, query):
+            calls.append(query)
+            raise SearchError("private-key", public_message="Authentication failed")
+    monkeypatch.setattr("forge.cli.ForgeSettings", lambda: ForgeSettings(search_provider="brave", brave_search_api_key="private-key"))
+    monkeypatch.setattr("forge.cli.get_search_provider", lambda _: BrokenProvider())
+    result = CliRunner().invoke(app, ["research", "doctor", "--live"])
+    assert result.exit_code == 1
+    assert len(calls) == 1 and calls[0].limit == 1
+    assert "private-key" not in result.stdout
+    assert "Authentication failed" in result.stdout

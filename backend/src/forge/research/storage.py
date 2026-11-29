@@ -209,6 +209,8 @@ def _apply_migration_v1(conn: sqlite3.Connection) -> None:
             relevant_excerpt TEXT NOT NULL,
             section_heading TEXT,
             is_verified INTEGER NOT NULL,
+            provenance_verified INTEGER NOT NULL DEFAULT 0,
+            claim_support TEXT NOT NULL DEFAULT 'unverified',
             start_offset INTEGER,
             end_offset INTEGER,
             FOREIGN KEY (report_id) REFERENCES research_reports(id) ON DELETE CASCADE
@@ -247,6 +249,22 @@ def init_store_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE citations ADD COLUMN end_offset INTEGER;")
     except sqlite3.OperationalError:
         pass
+    try:
+        conn.execute("ALTER TABLE citations ADD COLUMN provenance_verified INTEGER NOT NULL DEFAULT 0;")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        conn.execute("ALTER TABLE citations ADD COLUMN claim_support TEXT NOT NULL DEFAULT 'unverified';")
+    except sqlite3.OperationalError:
+        pass
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(research_query_sources)")}
+    for name, declaration in (
+        ("requested_version", "TEXT"), ("detected_version", "TEXT"),
+        ("version_status", "TEXT NOT NULL DEFAULT 'unknown'"),
+        ("version_evidence", "TEXT"), ("version_unpinned", "INTEGER NOT NULL DEFAULT 0"),
+    ):
+        if name not in columns:
+            conn.execute(f"ALTER TABLE research_query_sources ADD COLUMN {name} {declaration}")
 
 
 def init_cache_schema(conn: sqlite3.Connection) -> None:
@@ -402,15 +420,24 @@ class ResearchStore:
                     clean_s_original = sanitize_url_credentials(s.original_url)
                     conn.execute(
                         """
-                        INSERT OR REPLACE INTO research_sources
+                        INSERT INTO research_sources
                         (id, canonical_url, original_url, page_title, domain, publication_date,
                          retrieval_timestamp, content_type, extracted_text, content_hash,
                          retrieval_status, search_rank, relevance_score, source_type,
                          extraction_warnings, ranking_signals)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                          canonical_url=excluded.canonical_url, original_url=excluded.original_url,
+                          page_title=excluded.page_title, domain=excluded.domain,
+                          publication_date=excluded.publication_date, retrieval_timestamp=excluded.retrieval_timestamp,
+                          content_type=excluded.content_type, extracted_text=excluded.extracted_text,
+                          content_hash=excluded.content_hash, retrieval_status=excluded.retrieval_status,
+                          search_rank=excluded.search_rank, relevance_score=excluded.relevance_score,
+                          source_type=excluded.source_type, extraction_warnings=excluded.extraction_warnings,
+                          ranking_signals=excluded.ranking_signals;
                         """,
                         (
-                            s.source_id,
+                            f"{report.research_id}:{s.source_id}",
                             clean_s_canonical,
                             clean_s_original,
                             s.page_title,
@@ -431,10 +458,12 @@ class ResearchStore:
                     conn.execute(
                         """
                         INSERT OR REPLACE INTO research_query_sources
-                        (query_id, source_id, rank_order)
-                        VALUES (?, ?, ?);
+                        (query_id, source_id, rank_order, requested_version, detected_version,
+                         version_status, version_evidence, version_unpinned)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?);
                         """,
-                        (query_id, s.source_id, rank_idx),
+                        (query_id, f"{report.research_id}:{s.source_id}", rank_idx, s.requested_version, s.detected_version,
+                         s.version_status, s.version_evidence, int(s.version_unpinned)),
                     )
 
                 # 3. Save Report
@@ -492,8 +521,8 @@ class ResearchStore:
                         INSERT OR REPLACE INTO citations
                         (id, report_id, source_id, source_title, canonical_url, domain,
                          retrieval_date, relevant_excerpt, section_heading, is_verified,
-                         start_offset, end_offset)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                         provenance_verified, claim_support, start_offset, end_offset)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                         """,
                         (
                             cit.citation_id,
@@ -506,6 +535,8 @@ class ResearchStore:
                             cit.relevant_excerpt,
                             cit.section_heading,
                             1 if cit.is_verified else 0,
+                            1 if cit.provenance_verified else 0,
+                            cit.claim_support,
                             cit.start_offset,
                             cit.end_offset,
                         ),
@@ -576,7 +607,9 @@ class ResearchStore:
                 SELECT s.id, s.canonical_url, s.original_url, s.page_title, s.domain,
                        s.publication_date, s.retrieval_timestamp, s.content_type, s.extracted_text,
                        s.content_hash, s.retrieval_status, s.search_rank, s.relevance_score,
-                       s.source_type, s.extraction_warnings, s.ranking_signals
+                       s.source_type, s.extraction_warnings, s.ranking_signals,
+                       qs.requested_version, qs.detected_version, qs.version_status,
+                       qs.version_evidence, qs.version_unpinned
                 FROM research_sources s
                 JOIN research_query_sources qs ON s.id = qs.source_id
                 WHERE qs.query_id = ?
@@ -588,7 +621,7 @@ class ResearchStore:
             for s_row in s_cursor.fetchall():
                 sources.append(
                     ResearchSource(
-                        source_id=s_row[0],
+                        source_id=s_row[0].removeprefix(f"{r_id}:"),
                         canonical_url=s_row[1],
                         original_url=s_row[2],
                         page_title=s_row[3],
@@ -604,6 +637,9 @@ class ResearchStore:
                         source_type=s_row[13],
                         extraction_warnings=json.loads(s_row[14]),
                         ranking_signals=json.loads(s_row[15]),
+                        requested_version=s_row[16], detected_version=s_row[17],
+                        version_status=s_row[18], version_evidence=s_row[19],
+                        version_unpinned=bool(s_row[20]),
                     )
                 )
 
@@ -637,7 +673,8 @@ class ResearchStore:
             cit_cursor = conn.execute(
                 """
                 SELECT id, source_id, source_title, canonical_url, domain, retrieval_date,
-                       relevant_excerpt, section_heading, is_verified, start_offset, end_offset
+                       relevant_excerpt, section_heading, is_verified, provenance_verified, claim_support,
+                       start_offset, end_offset
                 FROM citations
                 WHERE report_id = ?;
                 """,
@@ -656,8 +693,10 @@ class ResearchStore:
                         relevant_excerpt=cit_row[6],
                         section_heading=cit_row[7],
                         is_verified=bool(cit_row[8]),
-                        start_offset=cit_row[9] if len(cit_row) > 9 else None,
-                        end_offset=cit_row[10] if len(cit_row) > 10 else None,
+                        provenance_verified=bool(cit_row[9]),
+                        claim_support=cit_row[10],
+                        start_offset=cit_row[11],
+                        end_offset=cit_row[12],
                     )
                 )
 

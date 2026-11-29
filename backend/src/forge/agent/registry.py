@@ -235,10 +235,12 @@ async def _handle_web_search(args: WebSearchArgs, ctx: ToolExecutionContext) -> 
         summary = (
             f"Research report ID: {report.research_id}\n"
             f"Query: {escape_metadata_field(report.query.query)}\n"
-            f"Sources retrieved: {len(report.sources)}\n\n"
+            f"Status: {report.status.value}\n"
+            f"Sources retrieved: {sum(s.retrieval_status == 'success' for s in report.sources)}\n"
+            f"Warnings: {escape_metadata_field('; '.join(report.warnings)) or 'none'}\n\n"
             f"{evidence_text}"
         )
-        return ToolResult(name="web_search", ok=True, content=summary)
+        return ToolResult(name="web_search", ok=report.status.value != "failed", content=summary)
     except (SearchError, FetcherError, ValueError) as error:
         return ToolResult(
             name="web_search",
@@ -298,10 +300,12 @@ async def _handle_search_documentation(args: SearchDocumentationArgs, ctx: ToolE
         summary = (
             f"Documentation research report ID: {report.research_id}\n"
             f"Query: {escape_metadata_field(q_text)}\n"
-            f"Sources retrieved: {len(report.sources)}\n\n"
+            f"Status: {report.status.value}\n"
+            f"Sources retrieved: {sum(s.retrieval_status == 'success' for s in report.sources)}\n"
+            f"Warnings: {escape_metadata_field('; '.join(report.warnings)) or 'none'}\n\n"
             f"{evidence_text}"
         )
-        return ToolResult(name="search_documentation", ok=True, content=summary)
+        return ToolResult(name="search_documentation", ok=report.status.value != "failed", content=summary)
     except (SearchError, FetcherError, ValueError) as error:
         return ToolResult(
             name="search_documentation",
@@ -328,12 +332,12 @@ async def _handle_inspect_research(args: InspectResearchArgs, ctx: ToolExecution
             excerpts = [e for e in excerpts if e.source_id == args.source_id]
 
         evidence_text = format_evidence_for_prompt(sources, excerpts)
-        return ToolResult(name="inspect_research", ok=True, content=evidence_text)
+        return ToolResult(name="inspect_research", ok=report.status.value != "failed", content=f"Status: {report.status.value}\n{evidence_text}")
     except Exception as error:
         return ToolResult(
             name="inspect_research",
             ok=False,
-            content=str(error),
+            content="Could not inspect research report.",
         )
 
 

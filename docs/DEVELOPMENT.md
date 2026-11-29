@@ -43,6 +43,7 @@ Backend environment variables:
 | `RESEARCH_CACHE_TTL_DAYS` | `7` | Cache expiration time in days for retrieved documentation |
 | `RESEARCH_MAX_CACHE_DOCUMENTS` | `500` | Maximum number of documents retained in `.forge/research.sqlite3` |
 | `RESEARCH_MAX_CACHE_BYTES` | `52428800` | Maximum byte capacity (default 50 MiB) for the research cache before eviction |
+| `RESEARCH_SEARCH_TIMEOUT_SECONDS` | `10` | Bound for a provider search request (greater than 0 and at most 60) |
 
 Frontend environment variables:
 
@@ -115,13 +116,20 @@ Workspace file operations reject absolute paths, parent traversal, escaped symli
 `forge references <symbol>` lists references to a symbol across the repository, distinguishing resolved symbol targets from unresolved/textual references.
 
 `forge research` provides web research, documentation retrieval, and evidence grounding:
-- `forge research "query"`: Submits a query to the configured search provider, retrieves and extracts documentation pages, deterministically ranks them, and displays verified facts, excerpts, and citations.
+- `forge research "query"`: Submits a query to the configured search provider, retrieves and extracts documentation pages, deterministically ranks them, and displays source-backed excerpts and citations. Provenance validation does not verify a claim semantically.
 - `forge research "query" --domain <domain>`: Restricts search to specified documentation domain(s).
 - `forge research fetch <url>`: Safely fetches and parses a documentation URL using bounded HTTP retrieval with SSRF and DNS rebinding protections.
 - `forge research show <id>`: Displays full details of a persisted research report.
 - `forge research sources <id>`: Lists ranked sources and explainable scoring signals for a research report.
 - `forge research cache --status`: Reports persistent document cache metrics, document counts, and capacity.
 - `forge research cache --clear`: Prunes all cached documentation entries.
+- `forge research doctor`: Checks provider configuration without network traffic or credential output. `forge research doctor --live` makes one bounded search against the selected provider and can consume provider quota; it never falls back after a failure.
+
+With `SEARCH_PROVIDER=auto`, provider priority is Brave, Tavily, then SearXNG. Use an explicit provider selection to avoid automatic selection. Brave and SearXNG encode domain restrictions in the query syntax; Tavily sends a restrictive domain allowlist. The SearXNG adapter sends its documented `day`, `month`, and `year` recency values; JSON output and recency filtering can still be disabled by the individual instance.
+
+An empty search is reported separately from failed retrieval. If some documents fail, the report is partial; if all fail or yield no extractable text, it fails. Documents are fetched sequentially through the secure fetcher. Search snippets are not document evidence. Ranking is heuristic: an apparent documentation domain or a version mention does not prove authority or compatibility, and no semantic claim verification is performed.
+
+Sources record the requested version, any version explicitly detected in a `v`-prefixed URL path segment or version-labelled title, and the evidence used. The status is `match`, `mismatch`, `unknown`, or `unversioned`; a separate unpinned flag records `latest`, `stable`, or `current` URL paths even when the title states a version. A match compares version numbers only and does not establish compatibility. Ambiguous or less-specific evidence remains unknown.
 
 `forge explain <path>` explains a file by listing its defined symbols, imports, incoming caller references, and associated test files.
 

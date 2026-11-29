@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-from urllib.parse import urlsplit
 
 import httpx
 
@@ -9,7 +8,10 @@ from forge.research.models import ResearchQuery, SearchResult
 from forge.research.providers.base import (
     SearchError,
     SearchRateLimitError,
+    SearchResponseError,
     SearchTimeoutError,
+    normalize_results,
+    require_json_object,
 )
 
 logger = logging.getLogger("forge.research.providers.searxng")
@@ -46,51 +48,40 @@ class SearXNGSearchProvider:
             "format": "json",
         }
         if query.recency:
-            time_range_map = {"day": "day", "week": "week", "month": "month", "year": "year"}
-            if query.recency.lower() in time_range_map:
-                params["time_range"] = time_range_map[query.recency.lower()]
+            # SearXNG instances decide whether a time range is enabled for an
+            # engine. The public JSON API documents day/month/year; do not send
+            # an arbitrary string and pretend the filter was applied.
+            time_range_map = {"day": "day", "month": "month", "year": "year"}
+            recency = query.recency.lower()
+            if recency not in time_range_map:
+                raise SearchError(
+                    f"Unsupported SearXNG recency value: {query.recency}",
+                    public_message="This SearXNG adapter supports recency values: day, month, or year; the instance may still not enable them.",
+                )
+            params["time_range"] = time_range_map[recency]
 
         client = self._custom_client or httpx.AsyncClient(
             timeout=httpx.Timeout(self._timeout_seconds),
         )
         try:
-            response = await client.get(self._endpoint, params=params)
+            response = await client.get(self._endpoint, params=params, timeout=self._timeout_seconds)
             if response.status_code == 429:
                 raise SearchRateLimitError("searxng")
             if response.status_code != 200:
                 raise SearchError(
-                    f"SearXNG returned HTTP {response.status_code}: {response.text}",
+                    f"SearXNG returned HTTP {response.status_code}",
                     public_message=f"SearXNG returned error status {response.status_code}.",
                 )
 
-            data = response.json()
-            raw_results = data.get("results", [])
-            normalized: list[SearchResult] = []
-
-            for rank, item in enumerate(raw_results[:query.limit], start=1):
-                url = item.get("url", "").strip()
-                title = item.get("title", "").strip()
-                snippet = item.get("content", "").strip()
-                if not url or not title:
-                    continue
-                domain = urlsplit(url).netloc.lower()
-                normalized.append(
-                    SearchResult(
-                        url=url,
-                        title=title,
-                        snippet=snippet,
-                        rank=rank,
-                        domain=domain,
-                        source_type="web",
-                    )
-                )
-
-            return normalized
+            data = require_json_object(response, provider=self.name)
+            return normalize_results(
+                data.get("results"), provider=self.name, snippet_field="content", limit=query.limit, domains=query.domain_restrictions
+            )
 
         except httpx.TimeoutException as exc:
             raise SearchTimeoutError("searxng") from exc
         except httpx.HTTPError as exc:
-            raise SearchError(f"Network error querying SearXNG: {exc}", public_message="Could not reach search provider") from exc
+            raise SearchError("Network error querying SearXNG", public_message="Could not reach search provider") from exc
         finally:
             if self._custom_client is None:
                 await client.aclose()
