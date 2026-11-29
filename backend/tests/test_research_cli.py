@@ -58,6 +58,7 @@ def test_research_cli_query_with_mock_service(tmp_path: Path, monkeypatch):
     assert "Retrieved & Ranked Sources" in result.stdout
     assert "Pydantic" in result.stdout
     assert "Overview" in result.stdout
+    assert "Type" in result.stdout
     assert "Version" in result.stdout and "relevance" in result.stdout
     assert "rep_cli_test" in result.stdout
 
