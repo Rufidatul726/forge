@@ -120,3 +120,60 @@ def test_rank_and_deduplicate_sources():
     assert ranked[0].relevance_score > ranked[1].relevance_score
     assert "title_relevance" in ranked[0].ranking_signals
     assert "version_match" in ranked[0].ranking_signals
+
+
+def test_version_aware_evidence_classification_and_ranking():
+    query = ResearchQuery(query="FastAPI dependency injection in version 0.115", limit=4)
+
+    def source(source_id, title, text, url, rank):
+        return ResearchSource(source_id=source_id, canonical_url=url, original_url=url,
+            page_title=title, domain=url.split("/")[2], retrieval_timestamp="2026-01-01",
+            content_type="text/html", extracted_text=text, content_hash=source_id, search_rank=rank)
+
+    specific = source("src_1", "FastAPI 0.115 dependency changes",
+        "FastAPI 0.115 documents dependency injection.", "https://community.example/fastapi-0115", 4)
+    official = source("src_2", "FastAPI Dependencies",
+        "FastAPI dependencies use dependency injection.", "https://fastapi.tiangolo.com/tutorial/dependencies/", 1)
+    general = source("src_3", "Dependency injection tutorial",
+        "This dependency injection tutorial explains the concept.", "https://example.com/di", 2)
+    outdated = source("src_4", "FastAPI 0.110 dependencies",
+        "FastAPI 0.110 dependency injection behavior.", "https://example.com/old", 3)
+
+    ranked = rank_and_deduplicate_sources([official, general, outdated, specific], query)
+    by_id = {item.source_id: item for item in ranked}
+    assert by_id["src_1"].version_relevance == "version_specific"
+    assert by_id["src_2"].version_relevance == "feature_relevant"
+    assert by_id["src_3"].version_relevance == "general_background"
+    assert by_id["src_4"].version_relevance == "version_mismatch"
+    assert ranked[0].source_id == "src_1"
+    assert ranked[-1].source_id == "src_4"
+    assert [item.source_id for item in ranked] == [item.source_id for item in rank_and_deduplicate_sources([official, general, outdated, specific], query)]
+
+
+def test_unversioned_query_keeps_ranking_and_evidence_neutral():
+    query = ResearchQuery(query="FastAPI dependency injection")
+    source = ResearchSource(source_id="src_1", canonical_url="https://example.com/guide",
+        original_url="https://example.com/guide", page_title="FastAPI dependency injection",
+        domain="example.com", retrieval_timestamp="2026-01-01", content_type="text/html",
+        extracted_text="FastAPI dependency injection", content_hash="h", search_rank=1)
+    ranked = rank_and_deduplicate_sources([source], query)
+    assert ranked[0].version_relevance == "unknown"
+    assert not any(key.startswith("version_") or key == "general_background" for key in ranked[0].ranking_signals)
+
+
+def test_version_relevance_persists_with_existing_report_format(tmp_path):
+    from forge.research.models import ResearchReport
+    from forge.research.storage import ResearchStore
+    query = ResearchQuery(query="FastAPI dependency injection version 0.115")
+    source = ResearchSource(source_id="src_1", canonical_url="https://example.com/post",
+        original_url="https://example.com/post", page_title="FastAPI 0.115 dependencies",
+        domain="example.com", retrieval_timestamp="2026-01-01", content_type="text/html",
+        extracted_text="FastAPI 0.115 dependency injection", content_hash="h")
+    classify_version(source, query)
+    report = ResearchReport(query=query, sources=[source])
+    store = ResearchStore(tmp_path)
+    store.save_report(report)
+    loaded = store.get_report(report.research_id)
+    assert loaded is not None
+    assert loaded.sources[0].source_id == "src_1"
+    assert loaded.sources[0].version_relevance == "version_specific"

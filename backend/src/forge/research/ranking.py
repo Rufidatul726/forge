@@ -13,6 +13,9 @@ KNOWN_OFFICIAL_DOC_PATTERNS = [
     re.compile(r"(?:^|\.)(python\.org|pydantic\.dev|tiangolo\.com|pytest\.org|djangoproject\.com|react\.dev|vuejs\.org|angular\.dev)$", re.IGNORECASE),
 ]
 
+_VERSION_PATTERN = re.compile(r"\b(?:version\s+|v)(\d+(?:\.\d+){0,2})\b", re.I)
+_NAMED_VERSION_PATTERN = re.compile(r"\b[a-z][a-z0-9_.-]*\s+v?(\d+(?:\.\d+){0,2})\b", re.I)
+
 IGNORED_QUERY_PARAMS = {
     "utm_source",
     "utm_medium",
@@ -34,28 +37,72 @@ IGNORED_QUERY_PARAMS = {
 
 
 def classify_version(source: ResearchSource, query: ResearchQuery) -> None:
-    """Classify explicit documentation versions, without inferring compatibility."""
-    source.requested_version = query.version
+    """Assess explicit version evidence without inferring compatibility."""
+    requested = _requested_version(query)
+    source.requested_version = requested
     path = urlsplit(source.canonical_url).path
     source.version_unpinned = bool(re.search(r"(?:^|/)(?:latest|stable|current)(?:/|$)", path, re.I))
-    # Only a v-prefixed path segment or explicitly labelled title is evidence.
-    candidates = []
-    for match in re.finditer(r"(?:^|/)(v\d+(?:\.\d+){0,2})(?=/|$)", path, re.I):
-        candidates.append((match.group(1), "URL path: " + match.group(1)))
-    for match in re.finditer(r"\b(?:version\s+|v)(\d+(?:\.\d+){0,2})\b", source.page_title, re.I):
-        candidates.append((match.group(1), "Title: " + match.group(0)))
+    candidates = [(m.group(1), "URL path: " + m.group(1))
+                  for m in re.finditer(r"(?:^|/)(v\d+(?:\.\d+){0,2})(?=/|$)", path, re.I)]
+    for label, value in (("Title", source.page_title), ("Retrieved text", source.extracted_text)):
+        for pattern in (_VERSION_PATTERN, _NAMED_VERSION_PATTERN):
+            candidates.extend((m.group(1), f"{label}: {m.group(0)}") for m in pattern.finditer(value))
     versions = {v.lower().lstrip("v") for v, _ in candidates}
     source.detected_version = next(iter(versions)) if len(versions) == 1 else None
     source.version_evidence = candidates[0][1] if source.detected_version else None
     source.version_status = "unversioned" if source.version_unpinned and not versions else "unknown"
-    if source.detected_version and query.version:
-        requested = query.version.strip().lower().removeprefix("v")
-        if re.fullmatch(r"\d+(?:\.\d+){0,2}", requested):
-            actual_parts, requested_parts = source.detected_version.split("."), requested.split(".")
-            if len(actual_parts) >= len(requested_parts):
-                source.version_status = "match" if actual_parts[:len(requested_parts)] == requested_parts else "mismatch"
-            elif actual_parts != requested_parts[:len(actual_parts)]:
-                source.version_status = "mismatch"
+    source.version_relevance = "unknown"
+    if not requested:
+        return
+    if source.detected_version:
+        actual, expected = source.detected_version.split("."), requested.split(".")
+        # A broad source label (for example v2) cannot establish behavior for
+        # the more specific requested release (for example 2.3).
+        if len(actual) < len(expected):
+            source.version_relevance = _feature_relevance(source, query, requested)
+            return
+        if actual[:len(expected)] == expected:
+            source.version_status = "match"
+            source.version_relevance = "version_specific"
+        else:
+            source.version_status = "mismatch"
+            source.version_relevance = "version_mismatch"
+        return
+    source.version_relevance = _feature_relevance(source, query, requested)
+
+
+def _requested_version(query: ResearchQuery) -> str | None:
+    supplied = query.version or ""
+    if not supplied:
+        match = _VERSION_PATTERN.search(query.query)
+        supplied = match.group(1) if match else ""
+    value = supplied.strip().lower().removeprefix("v")
+    return value if re.fullmatch(r"\d+(?:\.\d+){0,2}", value) else None
+
+
+def _stem(token: str) -> str:
+    if token.endswith("ies"):
+        return token[:-3] + "y"
+    if token.endswith("ing") and len(token) > 5:
+        return token[:-3]
+    return token[:-1] if token.endswith("s") and len(token) > 3 else token
+
+
+def _feature_relevance(source: ResearchSource, query: ResearchQuery, requested: str) -> str:
+    terms = [_stem(term) for term in extract_keywords(query.query)
+             if term not in {requested, "version"} and not re.fullmatch(r"v?\d+(?:\.\d+){0,2}", term)]
+    if not terms:
+        return "unknown"
+    framework = [_stem(term) for term in extract_keywords(query.package or "")]
+    if not framework:
+        ordered_terms = [_stem(term.lower().strip("._-")) for term in re.findall(r"[a-zA-Z0-9_.-]+", query.query)]
+        framework = next((term for term in ordered_terms if term in terms), terms[0])
+        framework = [framework]
+    features = [term for term in terms if term not in framework]
+    text = {_stem(term.lower()) for term in re.findall(r"[a-zA-Z0-9_-]+", f"{source.page_title} {source.extracted_text}")}
+    if not any(term in text for term in features):
+        return "unknown"
+    return "feature_relevant" if any(term in text for term in framework) else "general_background"
 
 
 def normalize_url(url: str) -> str:
@@ -146,9 +193,13 @@ def compute_ranking_signals(source: ResearchSource, query: ResearchQuery) -> dic
     elif source.source_type == "repository":
         signals["source_type_weight"] = 5.0
 
-    # 6. Version matching
-    if source.version_status == "match":
-        signals["version_match"] = 20.0
+    # 6. Apply version quality only when a version was explicitly requested.
+    if source.version_relevance == "version_specific":
+        signals["version_match"] = 35.0
+    elif source.version_relevance == "general_background":
+        signals["general_background"] = -10.0
+    elif source.version_relevance == "version_mismatch":
+        signals["version_mismatch"] = -35.0
 
     # 7. Search rank reciprocal signal
     if source.search_rank and source.search_rank > 0:

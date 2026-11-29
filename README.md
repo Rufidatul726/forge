@@ -139,10 +139,13 @@ Forge provides a provider-neutral research subsystem for technical documentation
 
 Citation provenance means Forge confirmed an excerpt and offsets against retrieved source text. It does not establish that a claim is factually correct; source-backed statements remain claim-unverified unless a separate verifier supplies that evidence.
 
+For version-constrained queries, source results include a version relevance label alongside retrieval status: `version_specific`, `feature_relevant`, `general_background`, `version_mismatch`, or `unknown`. Forge uses deterministic text and URL heuristics to assess explicit version mentions and feature overlap, and adjusts ranking accordingly. Successful retrieval and a version match do not prove that a source supports a particular claim or establishes compatibility. Results without a version constraint retain the existing ranking behavior.
+
 ```powershell
 # Search technical topics across the web or specific documentation domains
 uv run --project backend forge research "FastAPI dependency injection best practices"
 uv run --project backend forge research "Pydantic v2 migration" --domain docs.pydantic.dev
+uv run --project backend forge research "FastAPI dependency injection in version 0.115"
 uv run --project backend forge research "React Router loaders" --limit 5
 
 # Safely retrieve and extract structured content from a documentation page

@@ -25,7 +25,7 @@ from forge.research.models import (
 
 logger = logging.getLogger("forge.research.storage")
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 
 SENSITIVE_URL_PARAMS = {
     "api_key",
@@ -249,6 +249,15 @@ def init_store_schema(conn: sqlite3.Connection) -> None:
             "INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (2, ?);",
             (datetime.now(UTC).isoformat(),),
         )
+        current_version = 2
+    if current_version < 3:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(research_query_sources)")}
+        if "version_relevance" not in columns:
+            conn.execute("ALTER TABLE research_query_sources ADD COLUMN version_relevance TEXT NOT NULL DEFAULT 'unknown';")
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (3, ?);",
+            (datetime.now(UTC).isoformat(),),
+        )
 
     # Ensure start_offset and end_offset exist in citations table
     try:
@@ -271,6 +280,7 @@ def init_store_schema(conn: sqlite3.Connection) -> None:
     for name, declaration in (
         ("requested_version", "TEXT"), ("detected_version", "TEXT"),
         ("version_status", "TEXT NOT NULL DEFAULT 'unknown'"),
+        ("version_relevance", "TEXT NOT NULL DEFAULT 'unknown'"),
         ("version_evidence", "TEXT"), ("version_unpinned", "INTEGER NOT NULL DEFAULT 0"),
     ):
         if name not in columns:
@@ -473,11 +483,11 @@ class ResearchStore:
                         """
                         INSERT OR REPLACE INTO research_query_sources
                         (query_id, source_id, rank_order, requested_version, detected_version,
-                         version_status, version_evidence, version_unpinned)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+                         version_status, version_relevance, version_evidence, version_unpinned)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
                         """,
                         (query_id, f"{report.research_id}:{s.source_id}", rank_idx, s.requested_version, s.detected_version,
-                         s.version_status, s.version_evidence, int(s.version_unpinned)),
+                         s.version_status, s.version_relevance, s.version_evidence, int(s.version_unpinned)),
                     )
 
                 # 3. Save Report
@@ -624,7 +634,7 @@ class ResearchStore:
                        s.source_type, s.extraction_warnings, s.ranking_signals,
                        s.retrieval_http_status, s.retrieval_failure_category,
                        qs.requested_version, qs.detected_version, qs.version_status,
-                       qs.version_evidence, qs.version_unpinned
+                       qs.version_relevance, qs.version_evidence, qs.version_unpinned
                 FROM research_sources s
                 JOIN research_query_sources qs ON s.id = qs.source_id
                 WHERE qs.query_id = ?
@@ -654,8 +664,8 @@ class ResearchStore:
                         ranking_signals=json.loads(s_row[15]),
                         retrieval_http_status=s_row[16], retrieval_failure_category=s_row[17],
                         requested_version=s_row[18], detected_version=s_row[19],
-                        version_status=s_row[20], version_evidence=s_row[21],
-                        version_unpinned=bool(s_row[22]),
+                        version_status=s_row[20], version_relevance=s_row[21], version_evidence=s_row[22],
+                        version_unpinned=bool(s_row[23]),
                     )
                 )
 

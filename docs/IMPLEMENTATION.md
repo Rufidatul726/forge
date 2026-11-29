@@ -81,6 +81,7 @@ This document is the implementation checklist and handoff point for the project.
 - [x] Research networking and persistence follow-up (Forge M4.1.1).
 - [x] M4.2 provider contract hardening: provider response validation/deduplication, Tavily Bearer authentication and recency mapping, configurable search timeout, and opt-in `forge research doctor --live` validation.
 - [x] Citation provenance is persisted separately from claim-support status; excerpt matching does not mark a factual claim verified.
+- [x] M4.2.2 deterministic version relevance labels, ranking signals, per-report persistence, and CLI source visibility. Cross-platform CI verification remains pending.
   - [x] Use public HTTPX and httpcore transport interfaces, with explicit test-only injection.
   - [x] Exercise DNS pinning, HTTP Host, SNI, certificate rejection, and redirect validation with deterministic fixtures.
   - [x] Escape and bound source metadata in agent tool output, including misleading citation labels.

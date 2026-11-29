@@ -122,6 +122,10 @@ class ResearchSource(BaseModel):
     requested_version: str | None = None
     detected_version: str | None = None
     version_status: Literal["match", "mismatch", "unknown", "unversioned"] = "unknown"
+    # Evidence quality for this query; it makes no compatibility assertion.
+    version_relevance: Literal[
+        "version_specific", "feature_relevant", "general_background", "version_mismatch", "unknown"
+    ] = "unknown"
     version_evidence: str | None = None
     version_unpinned: bool = False
 

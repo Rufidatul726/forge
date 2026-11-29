@@ -948,6 +948,7 @@ def research_query_command(
     table.add_column("ID", style="bold cyan")
     table.add_column("Title", style="bold")
     table.add_column("Domain", style="green")
+    table.add_column("Version relevance", style="magenta")
     table.add_column("Score", style="yellow")
     table.add_column("Status", style="dim")
 
@@ -962,6 +963,7 @@ def research_query_command(
             src.source_id,
             src.page_title[:45],
             src.domain,
+            src.version_relevance.replace("_", " "),
             f"{src.relevance_score:.1f}",
             f"[{status_style}]{detail}[/{status_style}]",
         )
@@ -1118,6 +1120,7 @@ def research_sources_command(
     table.add_column("Title", style="bold")
     table.add_column("URL", style="green")
     table.add_column("Type", style="dim")
+    table.add_column("Version relevance", style="magenta")
     table.add_column("Score", style="yellow")
     table.add_column("Status", style="dim")
     for src in report.sources:
@@ -1126,6 +1129,7 @@ def research_sources_command(
             src.page_title[:40],
             src.canonical_url,
             src.source_type,
+            src.version_relevance.replace("_", " "),
             f"{src.relevance_score:.1f}",
             src.retrieval_failure_category.value if src.retrieval_failure_category else src.retrieval_status,
         )
