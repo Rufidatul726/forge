@@ -134,10 +134,10 @@ async def test_fetcher_success_mock_client():
             headers={"Content-Type": "text/html; charset=utf-8"},
         )
     )
-    client = httpx.AsyncClient(transport=mock_transport)
+    transport = mock_transport
     fetcher = SafeDocumentFetcher(
         dns_resolver=lambda host, port: ["93.184.216.34"],
-        client=client,
+        test_transport=transport,
     )
 
     final_url, content_type, text = await fetcher.fetch("https://example.com/docs")
@@ -154,14 +154,14 @@ async def test_fetcher_rejects_redirect_to_private_ip():
         return httpx.Response(200, text="Admin secret")
 
     mock_transport = httpx.MockTransport(handler)
-    client = httpx.AsyncClient(transport=mock_transport)
+    transport = mock_transport
 
     def resolver(host, port):
         if host in {"127.0.0.1", "localhost"}:
             raise SSRFSecurityError("Destination address is prohibited")
         return ["93.184.216.34"]
 
-    fetcher = SafeDocumentFetcher(dns_resolver=resolver, client=client)
+    fetcher = SafeDocumentFetcher(dns_resolver=resolver, test_transport=transport)
 
     with pytest.raises(SSRFSecurityError):
         await fetcher.fetch("https://example.com/docs")
@@ -172,11 +172,11 @@ async def test_fetcher_excessive_redirects():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(302, headers={"Location": "https://example.com/redirect-loop"})
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    transport = httpx.MockTransport(handler)
     fetcher = SafeDocumentFetcher(
         max_redirects=3,
         dns_resolver=lambda host, port: ["93.184.216.34"],
-        client=client,
+        test_transport=transport,
     )
 
     with pytest.raises(TooManyRedirectsError):
@@ -193,11 +193,11 @@ async def test_fetcher_content_size_limit():
             headers={"Content-Type": "text/plain", "Content-Length": "5000"},
         )
     )
-    client = httpx.AsyncClient(transport=mock_transport)
+    transport = mock_transport
     fetcher = SafeDocumentFetcher(
         max_response_bytes=1000,
         dns_resolver=lambda host, port: ["93.184.216.34"],
-        client=client,
+        test_transport=transport,
     )
 
     with pytest.raises(ContentTooLargeError):
@@ -213,10 +213,10 @@ async def test_fetcher_rejects_unsupported_content_type():
             headers={"Content-Type": "image/png"},
         )
     )
-    client = httpx.AsyncClient(transport=mock_transport)
+    transport = mock_transport
     fetcher = SafeDocumentFetcher(
         dns_resolver=lambda host, port: ["93.184.216.34"],
-        client=client,
+        test_transport=transport,
     )
 
     with pytest.raises(UnsupportedContentTypeError):

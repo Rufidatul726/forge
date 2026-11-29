@@ -3,11 +3,13 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from uuid import uuid4
 
 from forge.config import forge_directory
 from forge.research.models import (
@@ -54,6 +56,288 @@ class ResearchStorageError(Exception):
     """Base error for research storage operations."""
 
 
+def is_database_corrupted(db_path: Path) -> bool:
+    """Check whether a SQLite database file is corrupted via PRAGMA integrity_check."""
+    if not db_path.exists():
+        return False
+    # SQLite may rebuild SHM even in read-only mode. A malformed header
+    # already confirms corruption without touching either sidecar.
+    with db_path.open("rb") as database:
+        header = database.read(16)
+    if header and header != b"SQLite format 3\x00":
+        return True
+    try:
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)
+        try:
+            cur = conn.execute("PRAGMA integrity_check;")
+            row = cur.fetchone()
+            return not (row and row[0] == "ok")
+        finally:
+            conn.close()
+    except sqlite3.DatabaseError as exc:
+        if _corruption_error(exc):
+            return True
+        raise
+
+
+def _corruption_error(exc: sqlite3.DatabaseError) -> bool:
+    # Extended SQLite result codes preserve the primary code in the low byte.
+    return (getattr(exc, "sqlite_errorcode", 0) & 0xFF) in {
+        sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB,
+    }
+
+
+@contextmanager
+def _database_guard(db_path: Path, *, timeout: float = 30.0) -> Iterator[None]:
+    """Serialize Forge connections and recovery across threads and processes."""
+    lock_path = db_path.with_name(f"{db_path.name}.lock.sqlite3")
+    lock = sqlite3.connect(lock_path, timeout=timeout, isolation_level=None)
+    try:
+        lock.execute("BEGIN IMMEDIATE")
+        yield
+    finally:
+        lock.close()
+
+
+@contextmanager
+def research_connection(db_path: Path) -> Iterator[sqlite3.Connection]:
+    with _database_guard(db_path):
+        conn = sqlite3.connect(db_path, timeout=30.0, isolation_level=None)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA busy_timeout=15000;")
+            conn.execute("PRAGMA foreign_keys=ON;")
+            yield conn
+        finally:
+            conn.close()
+
+
+def _apply_migration_v1(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS research_queries (
+            id TEXT PRIMARY KEY,
+            query_text TEXT NOT NULL,
+            limit_val INTEGER NOT NULL,
+            domain_restrictions TEXT NOT NULL,
+            recency TEXT,
+            package TEXT,
+            version TEXT,
+            created_at TEXT NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS research_sources (
+            id TEXT PRIMARY KEY,
+            canonical_url TEXT NOT NULL,
+            original_url TEXT NOT NULL,
+            page_title TEXT NOT NULL,
+            domain TEXT NOT NULL,
+            publication_date TEXT,
+            retrieval_timestamp TEXT NOT NULL,
+            content_type TEXT NOT NULL,
+            extracted_text TEXT NOT NULL,
+            content_hash TEXT NOT NULL,
+            retrieval_status TEXT NOT NULL,
+            search_rank INTEGER,
+            relevance_score REAL NOT NULL,
+            source_type TEXT NOT NULL,
+            extraction_warnings TEXT NOT NULL,
+            ranking_signals TEXT NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS research_query_sources (
+            query_id TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            rank_order INTEGER NOT NULL,
+            PRIMARY KEY (query_id, source_id),
+            FOREIGN KEY (query_id) REFERENCES research_queries(id) ON DELETE CASCADE,
+            FOREIGN KEY (source_id) REFERENCES research_sources(id) ON DELETE CASCADE
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS evidence_excerpts (
+            id TEXT PRIMARY KEY,
+            report_id TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            exact_text TEXT NOT NULL,
+            section_heading TEXT,
+            start_offset INTEGER,
+            end_offset INTEGER,
+            relevance_score REAL NOT NULL,
+            relevance_reasons TEXT NOT NULL,
+            supporting_claim TEXT
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS research_reports (
+            id TEXT PRIMARY KEY,
+            query_id TEXT NOT NULL,
+            status TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            verified_facts TEXT NOT NULL,
+            inferences TEXT NOT NULL,
+            recommendations TEXT NOT NULL,
+            unverified_assumptions TEXT NOT NULL,
+            unresolved_questions TEXT NOT NULL,
+            conflicting_sources TEXT NOT NULL,
+            warnings TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (query_id) REFERENCES research_queries(id) ON DELETE CASCADE
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS citations (
+            id TEXT PRIMARY KEY,
+            report_id TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            source_title TEXT NOT NULL,
+            canonical_url TEXT NOT NULL,
+            domain TEXT NOT NULL,
+            retrieval_date TEXT NOT NULL,
+            relevant_excerpt TEXT NOT NULL,
+            section_heading TEXT,
+            is_verified INTEGER NOT NULL,
+            start_offset INTEGER,
+            end_offset INTEGER,
+            FOREIGN KEY (report_id) REFERENCES research_reports(id) ON DELETE CASCADE
+        );
+        """
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (1, ?);",
+        (datetime.now(UTC).isoformat(),),
+    )
+
+
+def init_store_schema(conn: sqlite3.Connection) -> None:
+    """Apply ResearchStore schema migrations."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INTEGER PRIMARY KEY,
+            applied_at TEXT NOT NULL
+        );
+        """
+    )
+    cursor = conn.execute("SELECT MAX(version) FROM schema_migrations;")
+    row = cursor.fetchone()
+    current_version = row[0] if (row and row[0] is not None) else 0
+
+    if current_version < 1:
+        _apply_migration_v1(conn)
+
+    # Ensure start_offset and end_offset exist in citations table
+    try:
+        conn.execute("ALTER TABLE citations ADD COLUMN start_offset INTEGER;")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        conn.execute("ALTER TABLE citations ADD COLUMN end_offset INTEGER;")
+    except sqlite3.OperationalError:
+        pass
+
+
+def init_cache_schema(conn: sqlite3.Connection) -> None:
+    """Apply ResearchCache schema."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS cached_documents (
+            url_hash TEXT PRIMARY KEY,
+            canonical_url TEXT NOT NULL,
+            original_url TEXT NOT NULL,
+            domain TEXT NOT NULL,
+            title TEXT NOT NULL,
+            content_type TEXT NOT NULL,
+            extracted_text TEXT NOT NULL,
+            headings TEXT NOT NULL,
+            code_blocks TEXT NOT NULL,
+            content_hash TEXT NOT NULL,
+            retrieval_timestamp TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            publication_date TEXT,
+            modification_date TEXT,
+            extraction_warnings TEXT NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_cached_docs_expires ON cached_documents(expires_at);"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_cached_docs_timestamp ON cached_documents(retrieval_timestamp);"
+    )
+
+
+def _quarantine_and_recover_database(
+    db_path: Path,
+    extra_initializers: Iterable[Callable[[sqlite3.Connection], None]] | None = None,
+) -> None:
+    timestamp = f"{datetime.now(UTC):%Y%m%d%H%M%S}.{uuid4().hex}"
+    wal_path = Path(str(db_path) + "-wal")
+    shm_path = Path(str(db_path) + "-shm")
+
+    moved: list[tuple[Path, Path]] = []
+    try:
+        for path in (db_path, wal_path, shm_path):
+            if path.exists():
+                backup = path.with_name(f"{path.name}.corrupt.{timestamp}")
+                path.rename(backup)
+                moved.append((path, backup))
+    except OSError:
+        for path, backup in reversed(moved):
+            backup.rename(path)
+        raise
+
+    # 4. Initialize fresh database with store and cache schemas
+    conn = sqlite3.connect(str(db_path), timeout=30.0, isolation_level=None)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA busy_timeout=15000;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        conn.execute("BEGIN IMMEDIATE;")
+        try:
+            init_store_schema(conn)
+            init_cache_schema(conn)
+            if extra_initializers:
+                for fn in extra_initializers:
+                    fn(conn)
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+    finally:
+        conn.close()
+
+    logger.error("Corrupted database at %s safely quarantined with sidecars and recovered fresh database.", db_path.name)
+
+
+def quarantine_and_recover_database(
+    db_path: Path,
+    extra_initializers: Iterable[Callable[[sqlite3.Connection], None]] | None = None,
+    *,
+    lock_timeout: float = 30.0,
+) -> bool:
+    """Recheck corruption under the same lock used by all Forge research connections."""
+    with _database_guard(db_path, timeout=lock_timeout):
+        if not is_database_corrupted(db_path):
+            return False
+        _quarantine_and_recover_database(db_path, extra_initializers)
+        return True
+
+
 class ResearchStore:
     """SQLite-backed transactional persistence for research queries, sources, and reports."""
 
@@ -64,212 +348,27 @@ class ResearchStore:
         self.db_path = forge_dir / "research.sqlite3"
         self._initialize()
 
-    @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(
-            str(self.db_path),
-            timeout=30.0,
-            isolation_level=None,  # Autocommit mode, we manage transactions explicitly
-        )
-        try:
-            conn.execute("PRAGMA journal_mode=WAL;")
-            conn.execute("PRAGMA busy_timeout=15000;")
-            conn.execute("PRAGMA foreign_keys=ON;")
-            yield conn
-        finally:
-            conn.close()
-
-    def _is_database_corrupted(self) -> bool:
-        if not self.db_path.exists():
-            return False
-        try:
-            conn = sqlite3.connect(str(self.db_path), timeout=5.0)
-            try:
-                cur = conn.execute("PRAGMA integrity_check;")
-                row = cur.fetchone()
-                return not (row and row[0] == "ok")
-            finally:
-                conn.close()
-        except sqlite3.DatabaseError:
-            return True
-        except Exception:
-            return False
+    def _connect(self):
+        return research_connection(self.db_path)
 
     def _initialize(self) -> None:
         try:
             with self._connect() as conn:
                 conn.execute("BEGIN IMMEDIATE;")
                 try:
-                    conn.execute(
-                        """
-                        CREATE TABLE IF NOT EXISTS schema_migrations (
-                            version INTEGER PRIMARY KEY,
-                            applied_at TEXT NOT NULL
-                        );
-                        """
-                    )
-                    cursor = conn.execute("SELECT MAX(version) FROM schema_migrations;")
-                    row = cursor.fetchone()
-                    current_version = row[0] if (row and row[0] is not None) else 0
-
-                    if current_version < 1:
-                        self._apply_migration_v1(conn)
-
-                    # Ensure start_offset and end_offset exist in citations table
-                    try:
-                        conn.execute("ALTER TABLE citations ADD COLUMN start_offset INTEGER;")
-                    except sqlite3.OperationalError:
-                        pass
-                    try:
-                        conn.execute("ALTER TABLE citations ADD COLUMN end_offset INTEGER;")
-                    except sqlite3.OperationalError:
-                        pass
-
+                    init_store_schema(conn)
                     conn.execute("COMMIT;")
                 except Exception:
                     conn.execute("ROLLBACK;")
                     raise
         except sqlite3.DatabaseError as exc:
-            if self._is_database_corrupted():
-                logger.error("Corrupted research database detected by integrity check, attempting recovery: %s", exc)
-                self._recover_corrupted_database()
-            else:
-                logger.warning("Database error during init (not corrupt): %s", exc)
+            if not _corruption_error(exc):
                 raise
+            quarantine_and_recover_database(self.db_path)
+            # Another worker may have recovered between the failure and the guarded check.
+            with self._connect() as conn:
+                conn.execute("SELECT version FROM schema_migrations")
 
-    def _recover_corrupted_database(self) -> None:
-        if self.db_path.exists():
-            backup_path = self.db_path.with_name(
-                f"{self.db_path.name}.corrupt.{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}"
-            )
-            try:
-                self.db_path.rename(backup_path)
-            except OSError as exc:
-                logger.warning("Could not rename corrupted database: %s", exc)
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS schema_migrations (
-                        version INTEGER PRIMARY KEY,
-                        applied_at TEXT NOT NULL
-                    );
-                    """
-                )
-                self._apply_migration_v1(conn)
-                conn.execute("COMMIT;")
-            except Exception:
-                conn.execute("ROLLBACK;")
-                raise
-
-    def _apply_migration_v1(self, conn: sqlite3.Connection) -> None:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS research_queries (
-                id TEXT PRIMARY KEY,
-                query_text TEXT NOT NULL,
-                limit_val INTEGER NOT NULL,
-                domain_restrictions TEXT NOT NULL,
-                recency TEXT,
-                package TEXT,
-                version TEXT,
-                created_at TEXT NOT NULL
-            );
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS research_sources (
-                id TEXT PRIMARY KEY,
-                canonical_url TEXT NOT NULL,
-                original_url TEXT NOT NULL,
-                page_title TEXT NOT NULL,
-                domain TEXT NOT NULL,
-                publication_date TEXT,
-                retrieval_timestamp TEXT NOT NULL,
-                content_type TEXT NOT NULL,
-                extracted_text TEXT NOT NULL,
-                content_hash TEXT NOT NULL,
-                retrieval_status TEXT NOT NULL,
-                search_rank INTEGER,
-                relevance_score REAL NOT NULL,
-                source_type TEXT NOT NULL,
-                extraction_warnings TEXT NOT NULL,
-                ranking_signals TEXT NOT NULL
-            );
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS research_query_sources (
-                query_id TEXT NOT NULL,
-                source_id TEXT NOT NULL,
-                rank_order INTEGER NOT NULL,
-                PRIMARY KEY (query_id, source_id),
-                FOREIGN KEY (query_id) REFERENCES research_queries(id) ON DELETE CASCADE,
-                FOREIGN KEY (source_id) REFERENCES research_sources(id) ON DELETE CASCADE
-            );
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS evidence_excerpts (
-                id TEXT PRIMARY KEY,
-                report_id TEXT NOT NULL,
-                source_id TEXT NOT NULL,
-                exact_text TEXT NOT NULL,
-                section_heading TEXT,
-                start_offset INTEGER,
-                end_offset INTEGER,
-                relevance_score REAL NOT NULL,
-                relevance_reasons TEXT NOT NULL,
-                supporting_claim TEXT
-            );
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS research_reports (
-                id TEXT PRIMARY KEY,
-                query_id TEXT NOT NULL,
-                status TEXT NOT NULL,
-                summary TEXT NOT NULL,
-                verified_facts TEXT NOT NULL,
-                inferences TEXT NOT NULL,
-                recommendations TEXT NOT NULL,
-                unverified_assumptions TEXT NOT NULL,
-                unresolved_questions TEXT NOT NULL,
-                conflicting_sources TEXT NOT NULL,
-                warnings TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                FOREIGN KEY (query_id) REFERENCES research_queries(id) ON DELETE CASCADE
-            );
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS citations (
-                id TEXT PRIMARY KEY,
-                report_id TEXT NOT NULL,
-                source_id TEXT NOT NULL,
-                source_title TEXT NOT NULL,
-                canonical_url TEXT NOT NULL,
-                domain TEXT NOT NULL,
-                retrieval_date TEXT NOT NULL,
-                relevant_excerpt TEXT NOT NULL,
-                section_heading TEXT,
-                is_verified INTEGER NOT NULL,
-                start_offset INTEGER,
-                end_offset INTEGER,
-                FOREIGN KEY (report_id) REFERENCES research_reports(id) ON DELETE CASCADE
-            );
-            """
-        )
-        conn.execute(
-            "INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (1, ?);",
-            (datetime.now(UTC).isoformat(),),
-        )
 
     def save_report(self, report: ResearchReport) -> None:
         """Persist a complete research report, query, sources, excerpts, and citations atomically."""

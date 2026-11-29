@@ -53,7 +53,7 @@ async def test_fetcher_response_smaller_than_limit():
     fetcher = SafeDocumentFetcher(
         max_response_bytes=1000,
         dns_resolver=lambda h, p: ["93.184.216.34"],
-        client=httpx.AsyncClient(transport=transport),
+        test_transport=transport,
     )
     final_url, ctype, text = await fetcher.fetch("https://example.com/small")
     assert text == "Small response text"
@@ -70,7 +70,7 @@ async def test_fetcher_response_exactly_at_limit():
     fetcher = SafeDocumentFetcher(
         max_response_bytes=500,
         dns_resolver=lambda h, p: ["93.184.216.34"],
-        client=httpx.AsyncClient(transport=transport),
+        test_transport=transport,
     )
     _, _, text = await fetcher.fetch("https://example.com/exact")
     assert len(text) == 500
@@ -86,7 +86,7 @@ async def test_fetcher_response_exceeding_limit():
     fetcher = SafeDocumentFetcher(
         max_response_bytes=500,
         dns_resolver=lambda h, p: ["93.184.216.34"],
-        client=httpx.AsyncClient(transport=transport),
+        test_transport=transport,
     )
     with pytest.raises(ContentTooLargeError) as exc_info:
         await fetcher.fetch("https://example.com/large")
@@ -104,11 +104,10 @@ async def test_fetcher_missing_content_length():
             stream=stream_mock,
         )
     )
-    client = httpx.AsyncClient(transport=transport)
     fetcher = SafeDocumentFetcher(
         max_response_bytes=500,
         dns_resolver=lambda h, p: ["93.184.216.34"],
-        client=client,
+        test_transport=transport,
     )
     with pytest.raises(ContentTooLargeError):
         await fetcher.fetch("https://example.com/stream-missing-cl")
@@ -126,11 +125,10 @@ async def test_fetcher_incorrect_content_length_underreporting():
             stream=stream_mock,
         )
     )
-    client = httpx.AsyncClient(transport=transport)
     fetcher = SafeDocumentFetcher(
         max_response_bytes=500,
         dns_resolver=lambda h, p: ["93.184.216.34"],
-        client=client,
+        test_transport=transport,
     )
     with pytest.raises(ContentTooLargeError):
         await fetcher.fetch("https://example.com/deceptive-cl")
@@ -150,7 +148,7 @@ async def test_fetcher_incorrect_content_length_overreporting():
     fetcher = SafeDocumentFetcher(
         max_response_bytes=500,
         dns_resolver=lambda h, p: ["93.184.216.34"],
-        client=httpx.AsyncClient(transport=transport),
+        test_transport=transport,
     )
     with pytest.raises(ContentTooLargeError):
         await fetcher.fetch("https://example.com/overreported-cl")
@@ -170,7 +168,7 @@ async def test_fetcher_chunked_response():
     fetcher = SafeDocumentFetcher(
         max_response_bytes=1000,
         dns_resolver=lambda h, p: ["93.184.216.34"],
-        client=httpx.AsyncClient(transport=transport),
+        test_transport=transport,
     )
     _, _, text = await fetcher.fetch("https://example.com/chunked")
     assert text == "chunk1 chunk2 chunk3"
@@ -198,7 +196,7 @@ async def test_fetcher_compressed_response_expanding_beyond_limit():
     fetcher = SafeDocumentFetcher(
         max_response_bytes=1000,  # limit on uncompressed bytes delivered to application
         dns_resolver=lambda h, p: ["93.184.216.34"],
-        client=httpx.AsyncClient(transport=transport),
+        test_transport=transport,
     )
     with pytest.raises(ContentTooLargeError):
         await fetcher.fetch("https://example.com/gzip-bomb")
@@ -220,7 +218,7 @@ async def test_fetcher_connection_interruption():
     )
     fetcher = SafeDocumentFetcher(
         dns_resolver=lambda h, p: ["93.184.216.34"],
-        client=httpx.AsyncClient(transport=transport),
+        test_transport=transport,
     )
     with pytest.raises(FetcherError) as exc_info:
         await fetcher.fetch("https://example.com/faulty")
@@ -237,7 +235,7 @@ async def test_fetcher_timeout_and_cancellation():
 
     fetcher = SafeDocumentFetcher(
         dns_resolver=lambda h, p: ["93.184.216.34"],
-        client=httpx.AsyncClient(transport=TimeoutTransport()),
+        test_transport=TimeoutTransport(),
     )
     with pytest.raises(FetcherError) as exc_info:
         await fetcher.fetch("https://example.com/timeout")
@@ -379,8 +377,8 @@ async def test_redirect_to_forbidden_private_destination():
             return httpx.Response(302, headers={"Location": "http://169.254.169.254/latest/meta-data/"})
         return httpx.Response(200, text="Secret")
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    fetcher = SafeDocumentFetcher(client=client)
+    transport = httpx.MockTransport(handler)
+    fetcher = SafeDocumentFetcher(test_transport=transport, dns_resolver=lambda host, port: [host if host == "169.254.169.254" else "93.184.216.34"])
 
     with pytest.raises(SSRFSecurityError):
         await fetcher.fetch("https://example.com/start")
@@ -394,13 +392,13 @@ async def test_cross_origin_redirect_strips_sensitive_headers():
     def handler(request: httpx.Request) -> httpx.Response:
         seen_headers.append(dict(request.headers))
         if request.url.host == "auth.example.com":
-            return httpx.Response(302, headers={"Location": "https://public-cdn.example.org/doc"})
+            return httpx.Response(302, headers={"Location": "https://public-cdn.example.com/doc", "Set-Cookie": "session=secret; Domain=example.com; Path=/"})
         return httpx.Response(200, text="CDN content", headers={"Content-Type": "text/plain"})
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    transport = httpx.MockTransport(handler)
     fetcher = SafeDocumentFetcher(
         dns_resolver=lambda h, p: ["93.184.216.34"],
-        client=client,
+        test_transport=transport,
     )
 
     _, _, text = await fetcher.fetch("https://auth.example.com/start")
@@ -420,10 +418,10 @@ async def test_redirect_loop_detected():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(302, headers={"Location": "https://example.com/loop"})
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    transport = httpx.MockTransport(handler)
     fetcher = SafeDocumentFetcher(
         dns_resolver=lambda h, p: ["93.184.216.34"],
-        client=client,
+        test_transport=transport,
     )
 
     with pytest.raises(TooManyRedirectsError):
@@ -439,7 +437,7 @@ async def test_tls_verification_failure():
 
     fetcher = SafeDocumentFetcher(
         dns_resolver=lambda h, p: ["93.184.216.34"],
-        client=httpx.AsyncClient(transport=TLSFailTransport()),
+        test_transport=TLSFailTransport(),
     )
 
     with pytest.raises(FetcherError) as exc_info:

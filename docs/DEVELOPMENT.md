@@ -169,9 +169,13 @@ npm run build
 The CI workflow runs the same backend tests/build and frontend tests/lint/build
 on pushes and pull requests.
 
-## Research security and verification (Forge M4.1)
+## Research security and verification (Forge M4.1.1)
 
-The research test suite exercises bounded streaming, SSRF prevention, DNS pinning, prompt-injection defenses, and persistence hardening with 100% mocked network interactions:
+Research tests use mock transports and a loopback TLS server without public DNS, public websites, or API keys. The TLS test diverts the final socket route to loopback and asserts the numeric IPv4 or IPv6 destination passed to TCP. HTTP, SNI, and certificate checks run through the real transport. Native IPv6 socket connectivity is outside that fixture's coverage.
+
+Use `SafeDocumentFetcher(test_transport=httpx.MockTransport(handler), dns_resolver=fake_resolver)` for mock tests. Use `allow_unsafe_test_client=True` only when a test needs control of an entire client.
+
+The backend workflow targets Linux and Windows with Python 3.12. macOS is unverified.
 
 ```powershell
 # Run the complete research test suite
@@ -179,6 +183,7 @@ uv run --project backend --extra dev pytest backend\tests -k research
 
 # Run dedicated security and reliability hardening tests
 uv run --project backend --extra dev pytest backend\tests\test_research_security_fetcher.py
+uv run --project backend --extra dev pytest backend\tests\test_research_connection_security.py
 uv run --project backend --extra dev pytest backend\tests\test_research_security_prompt.py
 uv run --project backend --extra dev pytest backend\tests\test_research_reliability_citations.py
 uv run --project backend --extra dev pytest backend\tests\test_research_persistence_hardening.py
@@ -189,6 +194,7 @@ uv run --project backend --extra dev pytest backend\tests\test_research_persiste
 - **SSRF and IP filtering:** Blocks loopback, private, link-local, multicast, cloud metadata (AWS, Azure, Alibaba), and non-global IP addresses. DNS pinning prevents DNS rebinding between check and connect. *Limitation:* Does not inspect or block requests passing through external, publicly accessible proxy chains or open redirects on remote legitimate third-party services.
 - **Prompt-injection defense:** Applies delimiter armoring, HTML/XML angle bracket escaping, and chat control token defanging to ensure retrieved content remains enclosed passive data. *Limitation:* Prompt-injection boundaries reduce risk and contain structure, but do not provide an absolute mathematical guarantee against indirect semantic injection or LLM manipulation.
 - **Evidence verification:** Character offsets are verified against retrieved sources. *Limitation:* Keyword matching establishes relevance, but claim-level semantic correctness is explicitly unverified without a secondary LLM verification step.
+- **SQLite recovery:** Preserve `research.sqlite3*.corrupt.*` for inspection. These files can contain sensitive research data. Stop external SQLite clients and older Forge processes before handling them. Keep `research.sqlite3.lock.sqlite3` in place while Forge is running so every process coordinates through the same file.
 
 ## Troubleshooting
 

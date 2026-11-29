@@ -4,14 +4,19 @@ import hashlib
 import json
 import logging
 import sqlite3
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from forge.config import forge_directory
 from forge.research.models import RetrievedDocument
+from forge.research.storage import (
+    _corruption_error,
+    init_cache_schema,
+    quarantine_and_recover_database,
+    research_connection,
+)
 
 logger = logging.getLogger("forge.research.cache")
 
@@ -79,106 +84,81 @@ class ResearchCache:
         self.max_cache_bytes = max(1024, max_cache_bytes)
         self._initialize()
 
-    @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(
-            str(self.db_path),
-            timeout=30.0,
-            isolation_level=None,
-        )
-        try:
-            conn.execute("PRAGMA journal_mode=WAL;")
-            conn.execute("PRAGMA busy_timeout=15000;")
-            yield conn
-        finally:
-            conn.close()
+    def _connect(self):
+        return research_connection(self.db_path)
 
     def _initialize(self) -> None:
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS cached_documents (
-                        url_hash TEXT PRIMARY KEY,
-                        canonical_url TEXT NOT NULL,
-                        original_url TEXT NOT NULL,
-                        domain TEXT NOT NULL,
-                        title TEXT NOT NULL,
-                        content_type TEXT NOT NULL,
-                        extracted_text TEXT NOT NULL,
-                        headings TEXT NOT NULL,
-                        code_blocks TEXT NOT NULL,
-                        content_hash TEXT NOT NULL,
-                        retrieval_timestamp TEXT NOT NULL,
-                        expires_at TEXT NOT NULL,
-                        size_bytes INTEGER NOT NULL,
-                        publication_date TEXT,
-                        modification_date TEXT,
-                        extraction_warnings TEXT NOT NULL
-                    );
-                    """
-                )
-                conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_cached_docs_expires ON cached_documents(expires_at);"
-                )
-                conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_cached_docs_timestamp ON cached_documents(retrieval_timestamp);"
-                )
-                conn.execute("COMMIT;")
-            except Exception:
-                conn.execute("ROLLBACK;")
+        try:
+            with self._connect() as conn:
+                conn.execute("BEGIN IMMEDIATE;")
+                try:
+                    init_cache_schema(conn)
+                    conn.execute("COMMIT;")
+                except Exception:
+                    conn.execute("ROLLBACK;")
+                    raise
+        except sqlite3.DatabaseError as exc:
+            if not _corruption_error(exc):
                 raise
+            quarantine_and_recover_database(self.db_path)
+            with self._connect() as conn:
+                conn.execute("SELECT 1 FROM cached_documents LIMIT 1")
 
     def get(self, url: str) -> RetrievedDocument | None:
         """Retrieve a cached document if it exists and has not expired."""
         url_hash = compute_url_hash(url)
         now_iso = datetime.now(UTC).isoformat()
 
-        with self._connect() as conn:
-            cursor = conn.execute(
-                """
-                SELECT canonical_url, original_url, domain, title, content_type,
-                       extracted_text, headings, code_blocks, content_hash,
-                       retrieval_timestamp, expires_at, publication_date,
-                       modification_date, extraction_warnings
-                FROM cached_documents
-                WHERE url_hash = ?;
-                """,
-                (url_hash,),
-            )
-            row = cursor.fetchone()
-            if not row:
-                return None
+        try:
+            with self._connect() as conn:
+                cursor = conn.execute(
+                    """
+                    SELECT canonical_url, original_url, domain, title, content_type,
+                           extracted_text, headings, code_blocks, content_hash,
+                           retrieval_timestamp, expires_at, publication_date,
+                           modification_date, extraction_warnings
+                    FROM cached_documents
+                    WHERE url_hash = ?;
+                    """,
+                    (url_hash,),
+                )
+                row = cursor.fetchone()
+                if not row:
+                    return None
 
-            expires_at = row[10]
-            if expires_at < now_iso:
-                # Expired - remove from cache
-                conn.execute("DELETE FROM cached_documents WHERE url_hash = ?;", (url_hash,))
-                return None
+                expires_at = row[10]
+                if expires_at < now_iso:
+                    # Expired - remove from cache
+                    conn.execute("DELETE FROM cached_documents WHERE url_hash = ?;", (url_hash,))
+                    return None
 
-            return RetrievedDocument(
-                canonical_url=row[0],
-                original_url=row[1],
-                domain=row[2],
-                title=row[3],
-                content_type=row[4],
-                extracted_text=row[5],
-                headings=json.loads(row[6]),
-                code_blocks=json.loads(row[7]),
-                content_hash=row[8],
-                retrieval_timestamp=row[9],
-                status="cached",
-                publication_date=row[11],
-                modification_date=row[12],
-                extraction_warnings=json.loads(row[13]),
-            )
+                return RetrievedDocument(
+                    canonical_url=row[0],
+                    original_url=row[1],
+                    domain=row[2],
+                    title=row[3],
+                    content_type=row[4],
+                    extracted_text=row[5],
+                    headings=json.loads(row[6]),
+                    code_blocks=json.loads(row[7]),
+                    content_hash=row[8],
+                    retrieval_timestamp=row[9],
+                    status="cached",
+                    publication_date=row[11],
+                    modification_date=row[12],
+                    extraction_warnings=json.loads(row[13]),
+                )
+        except sqlite3.DatabaseError as exc:
+            if not _corruption_error(exc):
+                raise
+            quarantine_and_recover_database(self.db_path)
+            return None
 
     def put(self, doc: RetrievedDocument, ttl_days: int | None = None) -> None:
         """Store or update a retrieved document in the cache with expiration and eviction."""
         # Never cache failed, incomplete, or empty documents
         if doc.status != "success" or bool(doc.error_message) or not doc.extracted_text:
-            logger.debug("Refusing to cache failed, errored, or empty document: %s", doc.original_url)
+            logger.debug("Refusing to cache failed, errored, or empty document")
             return
 
         effective_ttl = ttl_days or self.ttl_days
@@ -193,43 +173,48 @@ class ResearchCache:
         doc_json = doc.extracted_text.encode("utf-8")
         size_bytes = len(doc_json)
 
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
-                conn.execute(
-                    """
-                    INSERT OR REPLACE INTO cached_documents
-                    (url_hash, canonical_url, original_url, domain, title, content_type,
-                     extracted_text, headings, code_blocks, content_hash, retrieval_timestamp,
-                     expires_at, size_bytes, publication_date, modification_date, extraction_warnings)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-                    """,
-                    (
-                        url_hash,
-                        clean_canonical,
-                        clean_original,
-                        doc.domain,
-                        doc.title,
-                        doc.content_type,
-                        doc.extracted_text,
-                        json.dumps(doc.headings),
-                        json.dumps(doc.code_blocks),
-                        doc.content_hash,
-                        doc.retrieval_timestamp,
-                        expires_at,
-                        size_bytes,
-                        doc.publication_date,
-                        doc.modification_date,
-                        json.dumps(doc.extraction_warnings),
-                    ),
-                )
+        try:
+            with self._connect() as conn:
+                conn.execute("BEGIN IMMEDIATE;")
+                try:
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO cached_documents
+                        (url_hash, canonical_url, original_url, domain, title, content_type,
+                         extracted_text, headings, code_blocks, content_hash, retrieval_timestamp,
+                         expires_at, size_bytes, publication_date, modification_date, extraction_warnings)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                        """,
+                        (
+                            url_hash,
+                            clean_canonical,
+                            clean_original,
+                            doc.domain,
+                            doc.title,
+                            doc.content_type,
+                            doc.extracted_text,
+                            json.dumps(doc.headings),
+                            json.dumps(doc.code_blocks),
+                            doc.content_hash,
+                            doc.retrieval_timestamp,
+                            expires_at,
+                            size_bytes,
+                            doc.publication_date,
+                            doc.modification_date,
+                            json.dumps(doc.extraction_warnings),
+                        ),
+                    )
 
-                # Check and enforce cache bounds (max documents and max bytes)
-                self._enforce_bounds(conn)
-                conn.execute("COMMIT;")
-            except Exception:
-                conn.execute("ROLLBACK;")
-                raise
+                    # Check and enforce cache bounds (max documents and max bytes)
+                    self._enforce_bounds(conn)
+                    conn.execute("COMMIT;")
+                except Exception:
+                    conn.execute("ROLLBACK;")
+                    raise
+        except sqlite3.DatabaseError as exc:
+            if _corruption_error(exc):
+                quarantine_and_recover_database(self.db_path)
+            raise
 
     def _enforce_bounds(self, conn: sqlite3.Connection) -> None:
         """Evict oldest entries when document count or total bytes exceed limits."""

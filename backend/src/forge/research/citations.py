@@ -247,7 +247,42 @@ def sanitize_external_text(text: str) -> str:
     return escape_untrusted_content(sanitized)
 
 
-def format_evidence_for_prompt(sources: list[ResearchSource], excerpts: list[EvidenceExcerpt]) -> str:
+def escape_metadata_field(val: str | None, max_length: int = 500) -> str:
+    """
+    Safely serialize single-line source metadata (titles, domains, URLs, headings, labels).
+
+    Enforces:
+    - Strips/replaces newline and carriage return characters (\r, \n) with space to prevent line-injection.
+    - Strips non-printable control characters (ASCII < 32).
+    - Neutralizes dangerous chat control tokens (<|im_start|>, [INST], etc.).
+    - Defangs role tags (<system>, <developer>) and delimiter tags (</untrusted_evidence>).
+    - Escapes XML/HTML characters (<, >, &, ", ') using html.escape(quote=True).
+    - Strips leading and trailing whitespace and bounds length.
+    """
+    if not val:
+        return ""
+    # 1. Normalize line breaks and tabs to single spaces to prevent line injection
+    text = " ".join(str(val).split())
+    # 2. Remove non-printable control characters
+    text = "".join(ch for ch in text if ord(ch) >= 32)
+    # 3. Neutralize chat control tokens
+    for tok in DANGEROUS_CHAT_TOKENS:
+        if tok in text:
+            safe_tok = tok.replace("<", "&lt;").replace(">", "&gt;").replace("[", "\\[").replace("]", "\\]")
+            text = text.replace(tok, safe_tok)
+    # 4. Defang role and delimiter tags
+    text = re.sub(r"<\s*/?\s*forge_tool_call\s*>", "[UNTRUSTED_TOOL_CALL_TAG]", text, flags=re.IGNORECASE)
+    text = re.sub(r"<\s*/?\s*(?:system|developer|user|assistant|tool)\s*>", "[UNTRUSTED_ROLE_TAG]", text, flags=re.IGNORECASE)
+    text = re.sub(r"<\s*/?\s*untrusted_[^>]*>", "[UNTRUSTED_DELIMITER_TAG]", text, flags=re.IGNORECASE)
+    # 5. Escape HTML/XML entities including quotes
+    text = html.escape(text, quote=True)
+    text = re.sub(r"\[S\d+\]", lambda match: "&#91;" + match[0][1:], text, flags=re.IGNORECASE)
+    return text[:max_length]
+
+
+def format_evidence_for_prompt(
+    sources: list[ResearchSource], excerpts: list[EvidenceExcerpt], *, max_chars: int = 60_000
+) -> str:
     """
     Format retrieved sources and evidence excerpts with strict security boundaries
     and stable citation identifiers ([S1], [S2]...) for agent consumption.
@@ -270,19 +305,27 @@ def format_evidence_for_prompt(sources: list[ResearchSource], excerpts: list[Evi
     for exc in excerpts:
         excerpts_by_source.setdefault(exc.source_id, []).append(exc)
 
+    sections = ["\n".join(lines)]
+    remaining = max_chars - len(sections[0])
+    closing = "\n</untrusted_evidence>\n"
     for idx, src in enumerate(sources, start=1):
-        clean_title = escape_untrusted_content(src.page_title)
-        clean_url = escape_untrusted_content(src.canonical_url)
-        clean_domain = escape_untrusted_content(src.domain)
-        clean_type = escape_untrusted_content(src.source_type)
+        clean_source_id = escape_metadata_field(src.source_id, max_length=128)
+        clean_label = f"[S{idx}]"
+        clean_title = escape_metadata_field(src.page_title, max_length=500)
+        clean_url = escape_metadata_field(src.canonical_url, max_length=1000)
+        clean_domain = escape_metadata_field(src.domain, max_length=255)
+        clean_type = escape_metadata_field(src.source_type, max_length=64)
 
-        lines.append(f"<untrusted_evidence source_id=\"{src.source_id}\" citation_label=\"[S{idx}]\">")
+        opening = f'\n<untrusted_evidence source_id="{clean_source_id}" citation_label="{clean_label}">\n'
+        if remaining < len(opening) + len(closing):
+            break
+        lines = []
         lines.append(f"Title: {clean_title}")
         lines.append(f"URL: {clean_url}")
         lines.append(f"Domain: {clean_domain}")
         lines.append(f"Source Type: {clean_type}")
         if src.publication_or_modification_date:
-            clean_date = escape_untrusted_content(src.publication_or_modification_date)
+            clean_date = escape_metadata_field(src.publication_or_modification_date, max_length=64)
             lines.append(f"Date: {clean_date}")
 
         src_excerpts = excerpts_by_source.get(src.source_id, [])
@@ -290,17 +333,18 @@ def format_evidence_for_prompt(sources: list[ResearchSource], excerpts: list[Evi
             lines.append("Key Excerpts:")
             for e_idx, exc in enumerate(src_excerpts, start=1):
                 clean_exc = escape_untrusted_content(exc.exact_text)
-                heading_note = (
-                    f" (Section: {escape_untrusted_content(exc.section_heading)})"
-                    if exc.section_heading
-                    else ""
-                )
+                heading_note = ""
+                if exc.section_heading:
+                    clean_heading = escape_metadata_field(exc.section_heading, max_length=255)
+                    heading_note = f" (Section: {clean_heading})"
                 lines.append(f"  Excerpt {e_idx}{heading_note}:\n    {clean_exc}")
         else:
             # Fallback to initial sanitized text
             preview = escape_untrusted_content(src.extracted_text[:600])
             lines.append(f"Preview:\n    {preview}")
 
-        lines.append("</untrusted_evidence>\n")
+        section = opening + "\n".join(lines)[:remaining - len(opening) - len(closing)] + closing
+        sections.append(section)
+        remaining -= len(section)
 
-    return "\n".join(lines)
+    return "".join(sections)

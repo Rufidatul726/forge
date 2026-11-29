@@ -4,19 +4,21 @@ import ipaddress
 import logging
 import socket
 import ssl
-import typing
-from collections.abc import Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
+from contextlib import contextmanager
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import anyio
+import httpcore
 import httpx
 from httpcore import (
     SOCKET_OPTION,
+    AnyIOBackend,
+    AsyncConnectionPool,
     AsyncNetworkStream,
     ConnectError,
     ConnectTimeout,
 )
-from httpcore._backends.anyio import AnyIOBackend, AnyIOStream
 
 from forge.research.models import RetrievedDocument
 
@@ -366,51 +368,132 @@ class SafeNetworkBackend(AnyIOBackend):
         local_address: str | None = None,
         socket_options: Iterable[SOCKET_OPTION] | None = None,
     ) -> AsyncNetworkStream:
-        resolved_ips = self._dns_resolver(host, port)
-        target_ip = resolved_ips[0]
-        if is_prohibited_ip(target_ip):
-            raise SSRFSecurityError("Destination address is prohibited (private, loopback, or reserved IP)")
+        if is_prohibited_hostname(host):
+            raise SSRFSecurityError()
+        deadline = anyio.current_time() + timeout if timeout is not None else None
+        try:
+            with anyio.fail_after(timeout):
+                resolved_ips = await anyio.to_thread.run_sync(
+                    self._dns_resolver, host, port, abandon_on_cancel=True
+                )
+        except TimeoutError as exc:
+            raise ConnectTimeout("DNS resolution timed out") from exc
+        if not resolved_ips:
+            raise FetcherError(
+                f"No IP addresses resolved for {host}",
+                public_message="Could not resolve host name",
+            )
 
-        # Connect directly to pre-validated IP to eliminate DNS rebinding window
-        return await super().connect_tcp(
-            target_ip,
-            port,
-            timeout=timeout,
-            local_address=local_address,
-            socket_options=socket_options,
+        # Enforce SSRF validation across all resolved IP addresses
+        for ip in resolved_ips:
+            if is_prohibited_ip(ip):
+                raise SSRFSecurityError("Destination address is prohibited (private, loopback, or reserved IP)")
+
+        last_exc: Exception | None = None
+        for target_ip in resolved_ips:
+            remaining = deadline - anyio.current_time() if deadline is not None else None
+            if remaining is not None and remaining <= 0:
+                raise ConnectTimeout("Connection timed out")
+            try:
+                # Connect directly to pre-validated IP to eliminate DNS rebinding window
+                return await super().connect_tcp(
+                    target_ip,
+                    port,
+                    timeout=remaining,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (ConnectError, ConnectTimeout, OSError) as exc:
+                last_exc = exc
+                continue
+
+        if last_exc is not None:
+            if isinstance(last_exc, (ConnectError, ConnectTimeout)):
+                raise last_exc
+            raise ConnectError(str(last_exc)) from last_exc
+
+        raise FetcherError(
+            f"Failed to connect to any resolved IP for {host}",
+            public_message="Could not establish secure connection",
         )
 
 
-class SafeHTTPTransport(httpx.AsyncHTTPTransport):
-    """
-    Specialized AsyncHTTPTransport configured with SafeNetworkBackend for DNS pinning
-    and zero keepalive connection pooling to prevent pooled connection reuse to unsafe destinations.
-    Preserves TLS verification and SNI validation.
-    """
+@contextmanager
+def _map_transport_errors() -> Iterator[None]:
+    try:
+        yield
+    except (
+        httpcore.TimeoutException, httpcore.NetworkError, httpcore.ProtocolError,
+        httpcore.UnsupportedProtocol, httpcore.ProxyError,
+    ) as exc:
+        # Both libraries expose the same transport exception hierarchy.
+        error_type = getattr(httpx, type(exc).__name__, httpx.TransportError)
+        raise error_type(str(exc)) from exc
+
+
+class _ResponseStream(httpx.AsyncByteStream):
+    def __init__(self, response: httpcore.Response) -> None:
+        self._response = response
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        with _map_transport_errors():
+            async for chunk in self._response.aiter_stream():
+                yield chunk
+
+    async def aclose(self) -> None:
+        with _map_transport_errors():
+            await self._response.aclose()
+
+
+class SafeHTTPTransport(httpx.AsyncBaseTransport):
+    """Bridge the public HTTPX transport and httpcore connection pool interfaces."""
 
     def __init__(
         self,
         *,
         dns_resolver: Callable[[str, int], list[str]] = safe_resolve_hostname,
-        verify: ssl.SSLContext | str | bool = True,
-        **kwargs: typing.Any,
+        ssl_context: ssl.SSLContext | None = None,
     ) -> None:
-        super().__init__(verify=verify, http2=False, **kwargs)
-        import httpcore
-
-        ssl_context = httpx.create_ssl_context(verify=verify)
-        self._safe_backend = SafeNetworkBackend(dns_resolver=dns_resolver)
+        ssl_context = ssl_context or httpx.create_ssl_context(trust_env=False)
+        if ssl_context.verify_mode != ssl.CERT_REQUIRED or not ssl_context.check_hostname:
+            raise ValueError("Document transport requires TLS certificate and hostname verification")
         # Configure pool with safe network backend and max_keepalive_connections=0
         # so every request connection validates destination IP afresh.
-        self._pool = httpcore.AsyncConnectionPool(
+        self._pool = AsyncConnectionPool(
             ssl_context=ssl_context,
-            network_backend=self._safe_backend,
+            network_backend=SafeNetworkBackend(dns_resolver=dns_resolver),
             max_connections=50,
             max_keepalive_connections=0,
             http1=True,
             http2=False,
             retries=0,
         )
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        core_request = httpcore.Request(
+            method=request.method,
+            url=httpcore.URL(
+                scheme=request.url.raw_scheme,
+                host=request.url.raw_host,
+                port=request.url.port,
+                target=request.url.raw_path,
+            ),
+            headers=request.headers.raw,
+            content=request.stream,
+            extensions={"timeout": request.extensions.get("timeout", {})},
+        )
+        with _map_transport_errors():
+            response = await self._pool.handle_async_request(core_request)
+        return httpx.Response(
+            status_code=response.status,
+            headers=response.headers,
+            stream=_ResponseStream(response),
+            extensions=response.extensions,
+        )
+
+    async def aclose(self) -> None:
+        with _map_transport_errors():
+            await self._pool.aclose()
 
 
 def validate_url(url: str) -> tuple[str, str, int]:
@@ -434,7 +517,7 @@ def validate_url(url: str) -> tuple[str, str, int]:
     if not hostname:
         raise URLValidationError("URL must contain a valid host name.")
 
-    if parsed.username or parsed.password:
+    if parsed.username is not None or parsed.password is not None:
         raise URLValidationError("URLs containing embedded credentials are not allowed.")
 
     try:
@@ -474,6 +557,8 @@ class SafeDocumentFetcher:
         read_timeout: float = DEFAULT_READ_TIMEOUT,
         dns_resolver: Callable[[str, int], list[str]] = safe_resolve_hostname,
         client: httpx.AsyncClient | None = None,
+        test_transport: httpx.AsyncBaseTransport | None = None,
+        allow_unsafe_test_client: bool = False,
     ) -> None:
         self.user_agent = user_agent
         self.max_redirects = max_redirects
@@ -481,15 +566,24 @@ class SafeDocumentFetcher:
         self.connect_timeout = connect_timeout
         self.read_timeout = read_timeout
         self.dns_resolver = dns_resolver
+        self._test_transport = test_transport
+
+        if client is not None and (not allow_unsafe_test_client or test_transport is not None):
+            raise ValueError(
+                "Cannot inject unprotected httpx.AsyncClient without allow_unsafe_test_client=True. "
+                "Use test_transport for transport-only tests."
+            )
+
         self._custom_client = client
 
     def _create_client(self) -> httpx.AsyncClient:
         if self._custom_client is not None:
             return self._custom_client
 
-        transport = SafeHTTPTransport(dns_resolver=self.dns_resolver, verify=True)
         return httpx.AsyncClient(
-            transport=transport,
+            transport=self._test_transport if self._test_transport is not None else SafeHTTPTransport(
+                dns_resolver=self.dns_resolver
+            ),
             timeout=httpx.Timeout(
                 connect=self.connect_timeout,
                 read=self.read_timeout,
@@ -502,8 +596,15 @@ class SafeDocumentFetcher:
                 "Accept-Language": "en-US,en;q=0.9",
             },
             follow_redirects=False,
-            verify=True,
+            trust_env=False,
         )
+
+    async def _validate_test_destination(self, host: str, port: int) -> None:
+        if is_prohibited_hostname(host):
+            raise SSRFSecurityError()
+        ips = await anyio.to_thread.run_sync(self.dns_resolver, host, port)
+        if not ips or any(is_prohibited_ip(ip) for ip in ips):
+            raise SSRFSecurityError()
 
     async def fetch(self, url: str) -> tuple[str, str, str]:
         """
@@ -514,38 +615,30 @@ class SafeDocumentFetcher:
         current_url = url.strip()
         orig_scheme, orig_host, orig_port = validate_url(current_url)
         orig_origin = (orig_scheme, orig_host.lower(), orig_port)
+        previous_origin = orig_origin
 
         redirect_count = 0
         visited_urls: set[str] = {current_url}
         client = self._create_client()
-
-        # Track any custom headers across requests
-        current_headers: dict[str, str] = {}
 
         try:
             while True:
                 scheme, host, port = validate_url(current_url)
                 current_origin = (scheme, host.lower(), port)
 
-                # Verify host against SSRF upfront as fast reject before connection attempt
-                self.dns_resolver(host, port)
-
-                # Cross-origin redirect protection: strip sensitive headers and adjust Referer
-                request_headers = dict(current_headers)
-                if current_origin != orig_origin:
-                    for h_name in list(request_headers.keys()):
-                        if h_name.lower() in SENSITIVE_HEADERS:
-                            del request_headers[h_name]
-
-                    # Referrer policy: no-referrer-when-downgrade and origin-only for cross-origin
-                    if orig_scheme == "https" and scheme == "http":
-                        request_headers.pop("Referer", None)
-                    else:
-                        request_headers["Referer"] = f"{orig_scheme}://{orig_host}/"
+                if self._test_transport is not None or self._custom_client is not None:
+                    await self._validate_test_destination(host, port)
 
                 try:
-                    request = client.build_request("GET", current_url, headers=request_headers)
-                    response = await client.send(request, stream=True)
+                    request = client.build_request("GET", current_url)
+                    if current_origin != orig_origin or current_origin != previous_origin:
+                        for header in SENSITIVE_HEADERS | {"referer"}:
+                            request.headers.pop(header, None)
+                        if (orig_scheme, scheme) != ("https", "http"):
+                            request.headers["Referer"] = str(
+                                httpx.URL(url.strip()).copy_with(path="/", query=None, fragment=None)
+                            )
+                    response = await client.send(request, stream=True, auth=None, follow_redirects=False)
                 except httpx.TimeoutException as exc:
                     raise FetcherError(
                         f"Request timed out connecting to {host}",
@@ -590,9 +683,9 @@ class SafeDocumentFetcher:
                         visited_urls.add(target_url)
 
                         # Validate redirect destination URL & SSRF early
-                        r_scheme, r_host, r_port = validate_url(target_url)
-                        self.dns_resolver(r_host, r_port)
+                        validate_url(target_url)
 
+                        previous_origin = current_origin
                         current_url = target_url
                         continue
 

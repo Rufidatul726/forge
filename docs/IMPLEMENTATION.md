@@ -78,6 +78,12 @@ This document is the implementation checklist and handoff point for the project.
   - [x] Automatic stripping of API keys and credentials from URLs prior to database and cache storage.
   - [x] Transactional database rollback preventing partial report persistence.
   - [x] Safe SQLite database recovery requiring `PRAGMA integrity_check` verification and protecting M3 repository index data.
+- [x] Research networking and persistence follow-up (Forge M4.1.1).
+  - [x] Use public HTTPX and httpcore transport interfaces, with explicit test-only injection.
+  - [x] Exercise DNS pinning, HTTP Host, SNI, certificate rejection, and redirect validation with deterministic fixtures.
+  - [x] Escape and bound source metadata in agent tool output, including misleading citation labels.
+  - [x] Coordinate SQLite recovery and WAL/SHM quarantine with active Forge connections.
+  - [x] Configure backend CI for Linux and Windows. See [Development](DEVELOPMENT.md) for test commands and platform limits.
 
 ### Not implemented yet
 

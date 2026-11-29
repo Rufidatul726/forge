@@ -1,6 +1,7 @@
 from forge.research.cache import ResearchCache
 from forge.research.citations import (
     CitationValidator,
+    escape_metadata_field,
     escape_untrusted_content,
     extract_evidence_excerpts,
     format_evidence_for_prompt,
@@ -24,7 +25,11 @@ from forge.research.protocols import DocumentFetcher, SearchProvider
 from forge.research.providers import get_search_provider
 from forge.research.ranking import rank_and_deduplicate_sources
 from forge.research.service import ResearchService
-from forge.research.storage import ResearchStore
+from forge.research.storage import (
+    ResearchStore,
+    is_database_corrupted,
+    quarantine_and_recover_database,
+)
 
 __all__ = [
     "Citation",
@@ -41,6 +46,7 @@ __all__ = [
     "SearchProvider",
     "ResearchCache",
     "CitationValidator",
+    "escape_metadata_field",
     "escape_untrusted_content",
     "extract_evidence_excerpts",
     "format_evidence_for_prompt",
@@ -52,4 +58,6 @@ __all__ = [
     "rank_and_deduplicate_sources",
     "ResearchStore",
     "ResearchService",
+    "is_database_corrupted",
+    "quarantine_and_recover_database",
 ]
