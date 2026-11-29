@@ -1,0 +1,18 @@
+# Minimal overrides on top of the image defaults.
+use_default_settings: true
+
+general:
+  instance_name: Forge Search
+  enable_metrics: false
+
+server:
+  # Environment variables supply the secret, URL, and Valkey connection.
+  public_instance: false
+  limiter: true
+  image_proxy: true
+
+search:
+  # Forge requests /search?format=json.
+  formats:
+    - html
+    - json

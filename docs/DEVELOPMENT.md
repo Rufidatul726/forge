@@ -38,7 +38,7 @@ Backend environment variables:
 | `RATE_LIMIT_WINDOW_SECONDS` | `60` | Positive length of the process-local rate-limit window in seconds |
 | `BRAVE_SEARCH_API_KEY` | empty | API key for the official Brave Search REST adapter (free tier 2,000 queries/month) |
 | `TAVILY_API_KEY` | empty | API key for the Tavily Search API adapter (free tier 1,000 queries/month) |
-| `SEARXNG_URL` | empty | Base URL of a self-hosted or public SearXNG instance (no API key required) |
+| `SEARXNG_URL` | empty | Base URL of a separately deployed, self-hosted SearXNG instance (no API key required) |
 | `SEARCH_PROVIDER` | `auto` | Search provider choice: `auto`, `brave`, `tavily`, `searxng`, or `mock` |
 | `RESEARCH_CACHE_TTL_DAYS` | `7` | Cache expiration time in days for retrieved documentation |
 | `RESEARCH_MAX_CACHE_DOCUMENTS` | `500` | Maximum number of documents retained in `.forge/research.sqlite3` |
@@ -126,6 +126,17 @@ Workspace file operations reject absolute paths, parent traversal, escaped symli
 - `forge research doctor`: Checks provider configuration without network traffic or credential output. `forge research doctor --live` makes one bounded search against the selected provider and can consume provider quota; it never falls back after a failure.
 
 With `SEARCH_PROVIDER=auto`, provider priority is Brave, Tavily, then SearXNG. Use an explicit provider selection to avoid automatic selection. Brave and SearXNG encode domain restrictions in the query syntax; Tavily sends a restrictive domain allowlist. The SearXNG adapter sends its documented `day`, `month`, and `year` recency values; JSON output and recency filtering can still be disabled by the individual instance.
+
+### Standalone SearXNG service
+
+The repository contains an isolated SearXNG deployment in
+`deploy/searxng`. It runs SearXNG and its Valkey limiter outside the Forge API
+service, enables the JSON format Forge uses, and stores search cache data in
+Docker volumes. Copy `deploy/searxng/.env.example` to its ignored `.env`, set a
+unique `SEARXNG_SECRET`, and run `docker compose up -d` from that directory.
+For a separately hosted production service, terminate TLS at a reverse proxy,
+keep SearXNG private where possible, then set the backend service's
+`SEARXNG_URL` to the HTTPS origin and `SEARCH_PROVIDER=searxng`.
 
 An empty search is reported separately from failed retrieval. If some documents fail, the report is partial; if all fail or yield no extractable text, it fails. Documents are fetched sequentially through the secure fetcher. Search snippets are not document evidence. Ranking is heuristic: an apparent documentation domain or a version mention does not prove authority or compatibility, and no semantic claim verification is performed.
 

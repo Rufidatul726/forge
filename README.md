@@ -139,6 +139,22 @@ Forge provides a provider-neutral research subsystem for technical documentation
 
 Citation provenance means Forge confirmed an excerpt and offsets against retrieved source text. It does not establish that a claim is factually correct; source-backed statements remain claim-unverified unless a separate verifier supplies that evidence.
 
+### Deploy SearXNG as a separate service
+
+The standalone service definition is in [deploy/searxng](deploy/searxng). It
+runs SearXNG separately from Forge, with Valkey for request limiting. Copy its
+`.env.example` file to `.env`, replace `SEARXNG_SECRET`, configure the public
+base URL, and run `docker compose up -d` in that directory. For a separate
+HTTPS deployment, set the Forge backend service to:
+
+```text
+SEARCH_PROVIDER=searxng
+SEARXNG_URL=https://search.example.com
+```
+
+The service enables SearXNG's JSON response format, which Forge requires. Keep
+it behind a TLS reverse proxy and private to Forge when possible.
+
 ```powershell
 # Search technical topics across the web or specific documentation domains
 uv run --project backend forge research "FastAPI dependency injection best practices"
