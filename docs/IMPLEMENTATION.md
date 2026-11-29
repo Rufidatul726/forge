@@ -82,6 +82,7 @@ This document is the implementation checklist and handoff point for the project.
 - [x] M4.2 provider contract hardening: provider response validation/deduplication, Tavily Bearer authentication and recency mapping, configurable search timeout, and opt-in `forge research doctor --live` validation.
 - [x] Citation provenance is persisted separately from claim-support status; excerpt matching does not mark a factual claim verified.
 - [x] M4.2.2 deterministic version relevance labels, ranking signals, per-report persistence, and CLI source visibility. The implementation passed Windows and Ubuntu backend CI in [run 46285364972](https://github.com/Rufidatul726/forge/actions/runs/46285364972).
+  - [x] M4.2.3 contextual version evidence classification: title, versioned URL paths, headings, and feature-local text are assessed without allowing unrelated version mentions to establish feature compatibility. Conflicting feature-context versions remain conservative (`unknown`), and existing report fields remain compatible.
   - [x] Use public HTTPX and httpcore transport interfaces, with explicit test-only injection.
   - [x] Exercise DNS pinning, HTTP Host, SNI, certificate rejection, and redirect validation with deterministic fixtures.
   - [x] Escape and bound source metadata in agent tool output, including misleading citation labels.

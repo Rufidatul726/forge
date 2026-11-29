@@ -15,6 +15,7 @@ KNOWN_OFFICIAL_DOC_PATTERNS = [
 
 _VERSION_PATTERN = re.compile(r"\b(?:version\s+|v)(\d+(?:\.\d+){0,2})\b", re.I)
 _NAMED_VERSION_PATTERN = re.compile(r"\b[a-z][a-z0-9_.-]*\s+v?(\d+(?:\.\d+){0,2})\b", re.I)
+_URL_VERSION_PATTERN = re.compile(r"(?:^|/)(v\d+(?:\.\d+){0,2})(?=/|$)", re.I)
 
 IGNORED_QUERY_PARAMS = {
     "utm_source",
@@ -37,38 +38,158 @@ IGNORED_QUERY_PARAMS = {
 
 
 def classify_version(source: ResearchSource, query: ResearchQuery) -> None:
-    """Assess explicit version evidence without inferring compatibility."""
+    """Assess version evidence in the part of a page that discusses the feature.
+
+    A version elsewhere on a page is deliberately not enough to assert that the
+    requested feature is version-specific.  This remains a retrieval-evidence
+    label, not a compatibility claim.
+    """
     requested = _requested_version(query)
     source.requested_version = requested
     path = urlsplit(source.canonical_url).path
     source.version_unpinned = bool(re.search(r"(?:^|/)(?:latest|stable|current)(?:/|$)", path, re.I))
-    candidates = [(m.group(1), "URL path: " + m.group(1))
-                  for m in re.finditer(r"(?:^|/)(v\d+(?:\.\d+){0,2})(?=/|$)", path, re.I)]
-    for label, value in (("Title", source.page_title), ("Retrieved text", source.extracted_text)):
-        for pattern in (_VERSION_PATTERN, _NAMED_VERSION_PATTERN):
-            candidates.extend((m.group(1), f"{label}: {m.group(0)}") for m in pattern.finditer(value))
-    versions = {v.lower().lstrip("v") for v, _ in candidates}
-    source.detected_version = next(iter(versions)) if len(versions) == 1 else None
-    source.version_evidence = candidates[0][1] if source.detected_version else None
-    source.version_status = "unversioned" if source.version_unpinned and not versions else "unknown"
+    all_candidates = _version_mentions(source.page_title, "Title")
+    all_candidates.extend((m.group(1).lstrip("v"), f"URL path: {m.group(1)}") for m in _URL_VERSION_PATTERN.finditer(path))
+    all_candidates.extend(_version_mentions(source.extracted_text, "Retrieved text"))
+    all_versions = {version for version, _ in all_candidates}
+    source.detected_version = next(iter(all_versions)) if len(all_versions) == 1 else None
+    source.version_evidence = all_candidates[0][1] if source.detected_version else None
+    source.version_status = "unversioned" if source.version_unpinned and not all_versions else "unknown"
     source.version_relevance = "unknown"
     if not requested:
         return
-    if source.detected_version:
-        actual, expected = source.detected_version.split("."), requested.split(".")
-        # A broad source label (for example v2) cannot establish behavior for
-        # the more specific requested release (for example 2.3).
-        if len(actual) < len(expected):
-            source.version_relevance = _feature_relevance(source, query, requested)
-            return
-        if actual[:len(expected)] == expected:
+
+    fallback_relevance = _feature_relevance(source, query, requested)
+    feature_terms = _feature_terms(query, requested)
+    relevant = _contextual_version_mentions(source, feature_terms)
+    # A versioned documentation path supports a feature-relevant page, but it
+    # cannot overrule a section that explicitly describes another version.
+    if fallback_relevance == "feature_relevant":
+        relevant.extend((m.group(1).lstrip("v"), f"URL path: {m.group(1)}") for m in _URL_VERSION_PATTERN.finditer(path))
+
+    relevant_versions = {version for version, _ in relevant}
+    matches = [(version, evidence) for version, evidence in relevant if _version_matches(version, requested)]
+    mismatches = [(version, evidence) for version, evidence in relevant if _is_specific_mismatch(version, requested)]
+
+    if matches and mismatches:
+        source.detected_version = None
+        source.version_status = "unknown"
+        source.version_relevance = "unknown"
+        source.version_evidence = "Conflicting feature-context version evidence"
+    elif matches:
+        version, evidence = matches[0]
+        source.detected_version = version
+        source.version_status = "match"
+        source.version_relevance = "version_specific"
+        source.version_evidence = evidence
+    elif mismatches:
+        version, evidence = mismatches[0]
+        source.detected_version = version
+        source.version_status = "mismatch"
+        source.version_relevance = "version_mismatch"
+        source.version_evidence = evidence
+    else:
+        source.version_relevance = fallback_relevance
+        # Retain old, useful behaviour for simple version-labelled documents,
+        # while refusing an arbitrary choice when a page has several versions.
+        if len(all_versions) == 1 and fallback_relevance != "unknown":
+            version, evidence = all_candidates[0]
+            source.detected_version = version
+            source.version_evidence = evidence
+        if (not feature_terms or relevant_versions) and source.detected_version and _version_matches(source.detected_version, requested):
             source.version_status = "match"
-            source.version_relevance = "version_specific"
-        else:
+        elif (not feature_terms or relevant_versions) and source.detected_version and _is_specific_mismatch(source.detected_version, requested):
             source.version_status = "mismatch"
-            source.version_relevance = "version_mismatch"
-        return
-    source.version_relevance = _feature_relevance(source, query, requested)
+        elif len(all_versions) > 1:
+            source.detected_version = None
+            source.version_evidence = None
+        if not all_versions and source.version_unpinned:
+            source.version_status = "unversioned"
+
+
+def _version_mentions(value: str, label: str) -> list[tuple[str, str]]:
+    mentions: list[tuple[str, str]] = []
+    for pattern in (_VERSION_PATTERN, _NAMED_VERSION_PATTERN):
+        for match in pattern.finditer(value):
+            # A runtime/dependency version is not framework evidence merely
+            # because it occurs near a feature discussion.
+            prefix = value[max(0, match.start() - 24):match.start()]
+            if re.search(r"\b(?:python|node(?:\.js)?|django|npm)\s+$", prefix, re.I):
+                continue
+            mentions.append((match.group(1).lower().lstrip("v"), f"{label}: {match.group(0)}"))
+    return mentions
+
+
+def _feature_terms(query: ResearchQuery, requested: str) -> list[str]:
+    terms = [_stem(term) for term in extract_keywords(query.query)
+             if term not in {requested, "version"} and not re.fullmatch(r"v?\d+(?:\.\d+){0,2}", term)]
+    package_terms = [_stem(term) for term in extract_keywords(query.package or "")]
+    # With no explicit package, the first query term is the same conservative
+    # framework heuristic used by _feature_relevance. Do not let that framework
+    # name alone make an unrelated release-note mention feature-specific.
+    ordered_terms = [
+        _stem(token.lower().strip("._-"))
+        for token in re.findall(r"[a-zA-Z0-9_.-]+", query.query)
+        if token.lower().strip("._-") not in {requested, "version"}
+        and not re.fullmatch(r"v?\d+(?:\.\d+){0,2}", token.lower().strip("._-"))
+    ]
+    framework_terms = set(package_terms or ordered_terms[:1])
+    return sorted(set(term for term in terms if term not in framework_terms))
+
+
+def _contains_feature(value: str, terms: list[str]) -> bool:
+    tokens = {_stem(token.lower()) for token in re.findall(r"[a-zA-Z0-9_-]+", value)}
+    # One feature word (for example "dependency") is enough for a local
+    # window; framework/topic terms provide the surrounding query context.
+    return bool(tokens.intersection(terms))
+
+
+def _contextual_version_mentions(source: ResearchSource, feature_terms: list[str]) -> list[tuple[str, str]]:
+    if not feature_terms:
+        return []
+    candidates: list[tuple[str, str]] = []
+    if _contains_feature(source.page_title, feature_terms):
+        candidates.extend(_version_mentions(source.page_title, "Title"))
+
+    # Markdown headings delimit sections in the extracted representation. A
+    # heading's version is evidence for its following feature-bearing section.
+    lines = source.extracted_text.splitlines()
+    for index, line in enumerate(lines):
+        if not re.match(r"^\s*#{1,6}\s+", line):
+            continue
+        end = next((offset for offset in range(index + 1, len(lines)) if re.match(r"^\s*#{1,6}\s+", lines[offset])), len(lines))
+        section = "\n".join(lines[index:end])
+        if _contains_feature(section, feature_terms):
+            candidates.extend(_version_mentions(section, "Section heading"))
+
+    # Finally inspect bounded windows around feature terms. This prevents an
+    # unrelated changelog entry elsewhere in a long document from deciding it.
+    text = source.extracted_text
+    lowered = text.lower()
+    for term in feature_terms:
+        start = 0
+        while True:
+            position = lowered.find(term.lower(), start)
+            if position < 0:
+                break
+            paragraph_start = text.rfind("\n\n", 0, position) + 2
+            paragraph_end = text.find("\n\n", position)
+            if paragraph_end < 0:
+                paragraph_end = len(text)
+            window = text[paragraph_start:paragraph_end]
+            candidates.extend(_version_mentions(window, "Feature context"))
+            start = position + len(term)
+    return candidates
+
+
+def _version_matches(actual: str, expected: str) -> bool:
+    actual_parts, expected_parts = actual.split("."), expected.split(".")
+    return len(actual_parts) >= len(expected_parts) and actual_parts[:len(expected_parts)] == expected_parts
+
+
+def _is_specific_mismatch(actual: str, expected: str) -> bool:
+    # A broad label such as v2 does not contradict requested version 2.3.
+    return len(actual.split(".")) >= len(expected.split(".")) and not _version_matches(actual, expected)
 
 
 def _requested_version(query: ResearchQuery) -> str | None:

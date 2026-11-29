@@ -177,3 +177,83 @@ def test_version_relevance_persists_with_existing_report_format(tmp_path):
     assert loaded is not None
     assert loaded.sources[0].source_id == "src_1"
     assert loaded.sources[0].version_relevance == "version_specific"
+
+
+def test_multiple_versions_use_the_feature_section_not_document_wide_text():
+    query = ResearchQuery(query="FastAPI dependency injection in version 0.115")
+    source = ResearchSource(
+        source_id="sections", canonical_url="https://example.com/changes", original_url="https://example.com/changes",
+        page_title="FastAPI dependency changes", domain="example.com", retrieval_timestamp="2026-01-01",
+        content_type="text/html", content_hash="sections",
+        extracted_text="# FastAPI 0.115 dependencies\nDependency injection changed here.\n\n# FastAPI 0.110 routing\nRouting changed here.",
+    )
+    classify_version(source, query)
+    assert (source.version_relevance, source.detected_version) == ("version_specific", "0.115")
+    assert source.version_evidence.startswith("Section heading:")
+
+
+def test_unrelated_version_does_not_make_feature_document_version_specific():
+    query = ResearchQuery(query="FastAPI dependency injection in version 0.115")
+    source = ResearchSource(
+        source_id="unrelated", canonical_url="https://example.com/dependencies", original_url="https://example.com/dependencies",
+        page_title="FastAPI Dependencies", domain="example.com", retrieval_timestamp="2026-01-01",
+        content_type="text/html", content_hash="unrelated",
+        extracted_text="Dependency injection is described below.\n\nRelease metadata: FastAPI 0.115 was published.",
+    )
+    classify_version(source, query)
+    assert source.version_relevance == "feature_relevant"
+    assert source.version_status == "unknown"
+
+
+def test_title_heading_and_feature_context_are_independent_version_evidence_locations():
+    query = ResearchQuery(query="FastAPI dependency injection", version="0.115")
+    for title, text, expected_prefix in (
+        ("FastAPI 0.115 dependency injection", "Details.", "Title:"),
+        ("FastAPI Dependencies", "# FastAPI 0.115\nDependency injection details.", "Section heading:"),
+        ("FastAPI Dependencies", "Dependency injection details for FastAPI version 0.115.", "Feature context:"),
+    ):
+        source = ResearchSource(source_id=expected_prefix, canonical_url="https://example.com/docs", original_url="https://example.com/docs",
+            page_title=title, domain="example.com", retrieval_timestamp="2026-01-01", content_type="text/html",
+            extracted_text=text, content_hash=expected_prefix)
+        classify_version(source, query)
+        assert source.version_relevance == "version_specific"
+        assert source.version_evidence.startswith(expected_prefix)
+
+
+def test_relevant_mismatch_conflict_and_versioned_url_are_conservative():
+    query = ResearchQuery(query="FastAPI dependency injection", version="0.115")
+    def make(source_id, url, text):
+        return ResearchSource(source_id=source_id, canonical_url=url, original_url=url, page_title="FastAPI Dependencies",
+            domain="docs.example.com", retrieval_timestamp="2026-01-01", content_type="text/html", extracted_text=text, content_hash=source_id)
+    mismatch = make("mismatch", "https://docs.example.com/deps", "FastAPI 0.110 dependency injection behavior.")
+    conflict = make("conflict", "https://docs.example.com/v0.115/deps", "FastAPI 0.110 dependency injection behavior.")
+    url_match = make("url", "https://docs.example.com/v0.115/deps", "FastAPI dependency injection behavior.")
+    classify_version(mismatch, query)
+    classify_version(conflict, query)
+    classify_version(url_match, query)
+    assert mismatch.version_relevance == "version_mismatch"
+    assert conflict.version_relevance == "unknown"
+    assert conflict.detected_version is None
+    assert url_match.version_relevance == "version_specific"
+    assert url_match.version_evidence.startswith("URL path:")
+
+
+def test_dates_and_python_versions_are_not_framework_version_evidence():
+    query = ResearchQuery(query="FastAPI dependency injection", version="0.115")
+    source = ResearchSource(source_id="numbers", canonical_url="https://example.com/2025/guide", original_url="https://example.com/2025/guide",
+        page_title="FastAPI Dependencies", domain="example.com", retrieval_timestamp="2026-01-01", content_type="text/html",
+        extracted_text="Dependency injection was updated on 2025-06-01 and supports Python version 3.11.", content_hash="numbers")
+    classify_version(source, query)
+    assert source.version_relevance == "feature_relevant"
+    assert source.version_status == "unknown"
+
+
+def test_contextual_version_ranking_is_deterministic():
+    query = ResearchQuery(query="FastAPI dependency injection", version="0.115")
+    sources = [
+        ResearchSource(source_id="a", canonical_url="https://example.com/a", original_url="https://example.com/a", page_title="FastAPI 0.115 dependencies", domain="example.com", retrieval_timestamp="2026-01-01", content_type="text/html", extracted_text="Dependency injection", content_hash="a"),
+        ResearchSource(source_id="b", canonical_url="https://example.com/b", original_url="https://example.com/b", page_title="FastAPI 0.110 dependencies", domain="example.com", retrieval_timestamp="2026-01-01", content_type="text/html", extracted_text="Dependency injection", content_hash="b"),
+    ]
+    first = [(item.source_id, item.relevance_score) for item in rank_and_deduplicate_sources(sources, query)]
+    second = [(item.source_id, item.relevance_score) for item in rank_and_deduplicate_sources(sources, query)]
+    assert first == second

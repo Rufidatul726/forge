@@ -139,7 +139,7 @@ Forge provides a provider-neutral research subsystem for technical documentation
 
 Citation provenance means Forge confirmed an excerpt and offsets against retrieved source text. It does not establish that a claim is factually correct; source-backed statements remain claim-unverified unless a separate verifier supplies that evidence.
 
-For version-constrained queries, source results show source type and a version relevance label alongside retrieval status: `version_specific`, `feature_relevant`, `general_background`, `version_mismatch`, or `unknown`. Forge uses deterministic text and URL heuristics to assess explicit version mentions and feature overlap, and adjusts ranking accordingly. Successful retrieval and a version match do not prove that a source supports a particular claim or establishes compatibility. Results without a version constraint retain the existing ranking behavior.
+For version-constrained queries, source results show source type and a version relevance label alongside retrieval status: `version_specific`, `feature_relevant`, `general_background`, `version_mismatch`, or `unknown`. Forge uses deterministic title, versioned URL, heading, and feature-local text heuristics; unrelated version mentions and conflicting feature-context evidence do not receive a version-specific label. Successful retrieval and a version match do not prove that a source supports a particular claim or establishes compatibility. Results without a version constraint retain the existing ranking behavior.
 
 ```powershell
 # Search technical topics across the web or specific documentation domains
