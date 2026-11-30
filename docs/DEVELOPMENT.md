@@ -125,9 +125,17 @@ Workspace file operations reject absolute paths, parent traversal, escaped symli
 - `forge research cache --status`: Reports persistent document cache metrics, document counts, and capacity.
 - `forge research cache --clear`: Prunes all cached documentation entries.
 - `forge research doctor`: Checks provider configuration without network traffic or credential output. `forge research doctor --live` makes one bounded search against the selected provider and can consume provider quota; it never falls back after a failure.
-- `forge research evaluate`: Runs the version-controlled M4.3 benchmark entirely offline. Use `--case <id>` for a subset, `--output results.json` for stable machine-readable output, and `--baseline results.json` to print comparable metric deltas. It never calls Tavily, SearXNG, or any live URL.
+- `forge research evaluate`: Runs the version-controlled M4.3.1 benchmark entirely offline. Use `--case <id>` for a subset, `--output results.json` for stable machine-readable output, and `--baseline results.json` to print compatible metric deltas. It never calls Tavily, SearXNG, or any live URL.
 
-The M4.3 fixture benchmark has 20 representative framework, API, version, troubleshooting, duplicate, metadata-only, failed, and mixed-retrieval cases. It measures binary Precision@K, Recall@K, MRR, nDCG@K, pre-dedup normalized-URL duplicate rate, version-label accuracy (overall/content-verified/metadata-only), invalid metadata-only citation acceptance, and metadata-only evidence-boundary violations. Retrieval failures remain discovered candidates and are not counted as irrelevant ranking results. The fixed fixtures cannot measure live-provider recall, fresh web availability, or semantic truth of claims; those remain manual assessment areas.
+The M4.3.1 fixture benchmark has 30 representative framework, API, version, troubleshooting, duplicate, metadata-only, failed, mixed-retrieval, no-relevant, and empty-result cases. It measures discovery relevance separately from retrieval outcomes; ranking precision uses `min(K, returned)` so missing slots are not silently treated as errors, and nDCG uses graded labels. It reports retrieval-status accuracy/mismatches, successful and failed retrieval counts, content-evidence eligibility, version-label accuracy (overall/content-verified/metadata-only), invalid metadata-only citation acceptance, and evidence-boundary violations. Retrieval failures remain discovery candidates but never document evidence.
+
+Regenerate the canonical baseline (without a self-comparison field) from PowerShell:
+
+```powershell
+uv run --locked --project backend forge research evaluate --output backend/research-benchmark-baseline-m43.json
+```
+
+To compare a candidate run, pass the saved baseline explicitly: `uv run --locked --project backend forge research evaluate --baseline backend/research-benchmark-baseline-m43.json`. Comparisons reject mismatched dataset versions, configuration/K, and metric definitions. The fixed fixtures do not measure live-provider recall, fresh web availability, or semantic correctness of generated claims; citation provenance is not semantic claim verification.
 
 With `SEARCH_PROVIDER=auto`, provider priority is Brave, Tavily, then SearXNG. Use an explicit provider selection to avoid automatic selection. Brave and SearXNG encode domain restrictions in the query syntax; Tavily sends a restrictive domain allowlist. The SearXNG adapter sends its documented `day`, `month`, and `year` recency values; JSON output and recency filtering can still be disabled by the individual instance.
 

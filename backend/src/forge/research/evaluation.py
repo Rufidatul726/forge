@@ -1,46 +1,53 @@
-"""Offline, deterministic quality evaluation for the research subsystem.
-
-The benchmark deliberately evaluates fixture discovery separately from fixture
-retrieval.  A failed fetch can therefore never turn a relevant discovered URL
-into a ranking false negative.
-"""
+"""Deterministic offline evaluation of research fixture quality."""
 from __future__ import annotations
 
 import json
 import math
-from collections import Counter
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from forge.research.citations import CitationValidationError, CitationValidator, extract_evidence_excerpts
-from forge.research.models import Citation, ResearchQuery, ResearchSource
+from forge.research.models import Citation, ResearchQuery, ResearchSource, has_verified_content
 from forge.research.ranking import normalize_url, rank_and_deduplicate_sources
 
-DATASET_VERSION = "m4.3.0"
+DATASET_VERSION = "m4.3.1"
 DEFAULT_DATASET = Path(__file__).with_name("benchmarks") / "m43.json"
 
 
-def precision_at_k(ranked_ids: list[str], relevant: set[str], k: int) -> float:
-    """Relevant results among the first k slots (missing slots count as misses)."""
-    return sum(item in relevant for item in ranked_ids[:k]) / k
+def _grades(relevance: set[str] | dict[str, int]) -> dict[str, int]:
+    return {source_id: 1 for source_id in relevance} if isinstance(relevance, set) else relevance
 
 
-def recall_at_k(ranked_ids: list[str], relevant: set[str], k: int) -> float | None:
-    """Relevant discovered results / known relevant results; None when no labels exist."""
+def precision_at_k(ranked_ids: list[str], relevance: set[str] | dict[str, int], k: int) -> float | None:
+    """Positive labels among returned top-K results; null for no returned results."""
+    returned = ranked_ids[:k]
+    if not returned:
+        return None
+    grades = _grades(relevance)
+    return sum(grades.get(item, 0) > 0 for item in returned) / len(returned)
+
+
+def recall_at_k(ranked_ids: list[str], relevance: set[str] | dict[str, int], k: int) -> float | None:
+    grades = _grades(relevance)
+    relevant = {source_id for source_id, grade in grades.items() if grade > 0}
     return None if not relevant else sum(item in relevant for item in ranked_ids[:k]) / len(relevant)
 
 
-def reciprocal_rank(ranked_ids: list[str], relevant: set[str]) -> float | None:
-    if not relevant:
+def reciprocal_rank(ranked_ids: list[str], relevance: set[str] | dict[str, int]) -> float | None:
+    grades = _grades(relevance)
+    if not any(grade > 0 for grade in grades.values()):
         return None
-    return next((1 / index for index, item in enumerate(ranked_ids, 1) if item in relevant), 0.0)
+    return next((1 / index for index, item in enumerate(ranked_ids, 1) if grades.get(item, 0) > 0), 0.0)
 
 
-def ndcg_at_k(ranked_ids: list[str], relevant: set[str], k: int) -> float | None:
-    if not relevant:
+def ndcg_at_k(ranked_ids: list[str], relevance: set[str] | dict[str, int], k: int) -> float | None:
+    """Graded nDCG using ``2**grade - 1`` gains."""
+    grades = _grades(relevance)
+    if not any(grade > 0 for grade in grades.values()):
         return None
-    dcg = sum((1 / math.log2(index + 1)) for index, item in enumerate(ranked_ids[:k], 1) if item in relevant)
-    ideal = sum(1 / math.log2(index + 1) for index in range(1, min(k, len(relevant)) + 1))
+    dcg = sum((2 ** grades.get(item, 0) - 1) / math.log2(index + 1) for index, item in enumerate(ranked_ids[:k], 1))
+    ideal = sum((2 ** grade - 1) / math.log2(index + 1) for index, grade in enumerate(sorted(grades.values(), reverse=True)[:k], 1))
     return dcg / ideal if ideal else None
 
 
@@ -49,11 +56,25 @@ def load_benchmark(path: Path | None = None) -> dict[str, Any]:
         dataset = json.load(handle)
     if dataset.get("version") != DATASET_VERSION or not isinstance(dataset.get("cases"), list):
         raise ValueError("Unsupported or malformed research benchmark dataset")
+    if len(dataset["cases"]) < 30:
+        raise ValueError("Research benchmark requires at least 30 cases")
     return dataset
 
 
 def _source(raw: dict[str, Any]) -> ResearchSource:
-    return ResearchSource.model_validate(raw)
+    """Expand compact fixture candidates into the production source model."""
+    if "canonical_url" in raw:
+        return ResearchSource.model_validate(raw)
+    url = raw["url"]
+    status = raw.get("status", "success")
+    text = raw.get("text", raw.get("title", "")) if status == "success" else ""
+    return ResearchSource(
+        source_id=raw["id"], canonical_url=url, original_url=raw.get("original_url", url),
+        page_title=raw.get("title", raw["id"]), domain=urlsplit(url).netloc,
+        retrieval_timestamp="2026-01-01T00:00:00Z", content_type="text/html", extracted_text=text,
+        content_hash=raw.get("content_hash", raw["id"] if text else ""), retrieval_status=status,
+        evidence_basis="content_verified" if status == "success" else "metadata_only", search_rank=raw.get("rank"),
+    )
 
 
 def _mean(values: list[float | None]) -> float | None:
@@ -61,85 +82,86 @@ def _mean(values: list[float | None]) -> float | None:
     return round(sum(usable) / len(usable), 4) if usable else None
 
 
-def _evaluate_case(case: dict[str, Any], k: int) -> dict[str, Any]:
+def _actual_retrieval(sources: list[ResearchSource]) -> str:
+    outcomes = {source.retrieval_status for source in sources}
+    if outcomes == {"success"}:
+        return "success"
+    if outcomes and outcomes <= {"failed", "error"}:
+        return "failed"
+    return "mixed"
+
+
+def _evaluate_case(case: dict[str, Any], k: int, shared_distractors: list[dict[str, Any]]) -> dict[str, Any]:
     query = ResearchQuery.model_validate(case["query"])
     sources = [_source(source) for source in case["sources"]]
-    discovered_relevant = set(case.get("relevant_source_ids", []))
-    # Rank only the fixture result list.  This is not live provider search.
+    if case.get("include_shared_distractors", True):
+        sources.extend(_source(source) for source in shared_distractors)
+    grades = {source_id: int(grade) for source_id, grade in case.get("relevance_grades", {}).items()}
+    if not grades:
+        grades = {source_id: 1 for source_id in case.get("relevant_source_ids", [])}
     ranked = rank_and_deduplicate_sources(sources, query)
     ids = [source.source_id for source in ranked]
     raw_urls = [normalize_url(source.canonical_url or source.original_url) for source in sources]
-    duplicate_rate = (len(raw_urls) - len(set(raw_urls))) / len(raw_urls) if raw_urls else 0.0
-
+    duplicate_rate = (len(raw_urls) - len(set(raw_urls))) / len(raw_urls) if raw_urls else None
+    actual_retrieval = _actual_retrieval(sources)
+    expected_retrieval = case.get("expected_retrieval", actual_retrieval)
     expected_versions = case.get("expected_versions", {})
-    version_checks = [
-        ranked_source.version_status == expected
-        for ranked_source in ranked
-        for source_id, expected in expected_versions.items()
-        if ranked_source.source_id == source_id
-    ]
-    content_checks = [
-        ranked_source.version_status == expected
-        for ranked_source in ranked
-        for source_id, expected in expected_versions.items()
-        if ranked_source.source_id == source_id and ranked_source.evidence_basis == "content_verified"
-    ]
-    metadata_checks = [
-        ranked_source.version_status == expected
-        for ranked_source in ranked
-        for source_id, expected in expected_versions.items()
-        if ranked_source.source_id == source_id and ranked_source.evidence_basis == "metadata_only"
-    ]
-
-    invalid_citation_accepted = 0
-    boundary_violations = 0
-    sources_by_id = {source.source_id: source for source in ranked}
+    source_by_id = {source.source_id: source for source in ranked}
+    version_checks = [source_by_id[sid].version_status == expected for sid, expected in expected_versions.items() if sid in source_by_id]
+    content_checks = [source_by_id[sid].version_status == expected for sid, expected in expected_versions.items() if sid in source_by_id and has_verified_content(source_by_id[sid])]
+    metadata_checks = [source_by_id[sid].version_status == expected for sid, expected in expected_versions.items() if sid in source_by_id and not has_verified_content(source_by_id[sid])]
+    invalid_citation_accepted = boundary_violations = evidence_eligible = 0
     for source in ranked:
-        if source.evidence_basis == "metadata_only":
-            if extract_evidence_excerpts(source, query):
-                boundary_violations += 1
-            try:
-                CitationValidator.validate_citation(Citation(source_id=source.source_id, source_title=source.page_title, canonical_url=source.canonical_url, domain=source.domain, retrieval_date="2026-01-01", relevant_excerpt="invented"), sources_by_id)
-                invalid_citation_accepted += 1
-            except CitationValidationError:
-                pass
+        if has_verified_content(source):
+            evidence_eligible += 1
+            continue
+        if extract_evidence_excerpts(source, query):
+            boundary_violations += 1
+        try:
+            CitationValidator.validate_citation(Citation(source_id=source.source_id, source_title=source.page_title, canonical_url=source.canonical_url, domain=source.domain, retrieval_date="2026-01-01", relevant_excerpt="invented"), source_by_id)
+            invalid_citation_accepted += 1
+        except CitationValidationError:
+            pass
     return {
-        "id": case["id"], "query": query.query, "expected_retrieval": case.get("expected_retrieval", "mixed"),
-        "ranked_source_ids": ids, "relevant_source_ids": sorted(discovered_relevant),
-        "precision_at_k": precision_at_k(ids, discovered_relevant, k),
-        "recall_at_k": recall_at_k(ids, discovered_relevant, k), "reciprocal_rank": reciprocal_rank(ids, discovered_relevant),
-        "ndcg_at_k": ndcg_at_k(ids, discovered_relevant, k), "duplicate_result_rate": round(duplicate_rate, 4),
+        "id": case["id"], "query": query.query, "candidate_count": len(sources), "returned_count": len(ids),
+        "expected_retrieval": expected_retrieval, "actual_retrieval": actual_retrieval, "retrieval_status_matches": actual_retrieval == expected_retrieval,
+        "ranked_source_ids": ids, "relevance_grades": dict(sorted(grades.items())),
+        "precision_at_k": precision_at_k(ids, grades, k), "recall_at_k": recall_at_k(ids, grades, k), "reciprocal_rank": reciprocal_rank(ids, grades), "ndcg_at_k": ndcg_at_k(ids, grades, k),
+        "duplicate_result_rate": round(duplicate_rate, 4) if duplicate_rate is not None else None,
+        "successful_retrieval_count": sum(source.retrieval_status == "success" for source in sources), "failed_retrieval_count": sum(source.retrieval_status != "success" for source in sources), "content_evidence_eligible_count": evidence_eligible,
         "version_checks": version_checks, "content_version_checks": content_checks, "metadata_version_checks": metadata_checks,
-        "invalid_citation_accepted": invalid_citation_accepted, "evidence_boundary_violations": boundary_violations,
-        "invalid_citation_attempts": sum(source.evidence_basis == "metadata_only" for source in ranked),
-        "notes": case.get("notes", ""),
+        "invalid_citation_accepted": invalid_citation_accepted, "invalid_citation_attempts": len(ranked) - evidence_eligible, "evidence_boundary_violations": boundary_violations, "notes": case.get("notes", ""),
     }
 
 
 def evaluate_benchmark(path: Path | None = None, case_ids: set[str] | None = None, k: int = 5) -> dict[str, Any]:
-    """Evaluate version-controlled fixtures with no network or credential use."""
+    """Evaluate version-controlled fixtures with no network or credentials."""
     if k < 1:
         raise ValueError("k must be positive")
     dataset = load_benchmark(path)
-    cases = [case for case in dataset["cases"] if case_ids is None or case["id"] in case_ids]
-    unknown = (case_ids or set()) - {case["id"] for case in dataset["cases"]}
+    known = {case["id"] for case in dataset["cases"]}
+    unknown = (case_ids or set()) - known
     if unknown:
         raise ValueError(f"Unknown benchmark case(s): {', '.join(sorted(unknown))}")
-    results = [_evaluate_case(case, k) for case in cases]
-    all_version = [item for result in results for item in result["version_checks"]]
-    content_version = [item for result in results for item in result["content_version_checks"]]
-    metadata_version = [item for result in results for item in result["metadata_version_checks"]]
-    return {
-        "dataset_version": dataset["version"], "configuration": {"k": k, "offline": True, "ranking": "existing deterministic rank_and_deduplicate_sources"},
-        "metric_definitions": {
-            "precision_at_k": "relevant returned sources divided by K; unfilled slots are misses", "recall_at_k": "relevant returned sources divided by labelled relevant sources", "mrr": "mean reciprocal rank of first labelled relevant source", "ndcg_at_k": "binary relevance discounted cumulative gain normalized by ideal gain", "duplicate_result_rate": "duplicate normalized canonical URLs before deduplication divided by fixture results", "invalid_citation_acceptance_rate": "invalid metadata-only citations accepted divided by attempted invalid citations", "evidence_boundary_violation_count": "metadata-only sources producing document excerpts"},
-        "metrics": {"precision_at_k": _mean([item["precision_at_k"] for item in results]), "recall_at_k": _mean([item["recall_at_k"] for item in results]), "mrr": _mean([item["reciprocal_rank"] for item in results]), "ndcg_at_k": _mean([item["ndcg_at_k"] for item in results]), "duplicate_result_rate": _mean([item["duplicate_result_rate"] for item in results]) or 0.0, "version_classification_accuracy": round(sum(all_version) / len(all_version), 4) if all_version else None, "content_verified_version_accuracy": round(sum(content_version) / len(content_version), 4) if content_version else None, "metadata_only_version_accuracy": round(sum(metadata_version) / len(metadata_version), 4) if metadata_version else None, "invalid_citation_acceptance_rate": (round(sum(item["invalid_citation_accepted"] for item in results) / sum(item["invalid_citation_attempts"] for item in results), 4) if sum(item["invalid_citation_attempts"] for item in results) else None), "evidence_boundary_violation_count": sum(item["evidence_boundary_violations"] for item in results)},
-        "case_count": len(results), "cases": results, "limitations": dataset.get("limitations", []),
+    shared_distractors = dataset.get("shared_distractors", [])
+    results = [_evaluate_case(case, k, shared_distractors) for case in dataset["cases"] if case_ids is None or case["id"] in case_ids]
+    all_version = [check for result in results for check in result["version_checks"]]
+    content_version = [check for result in results for check in result["content_version_checks"]]
+    metadata_version = [check for result in results for check in result["metadata_version_checks"]]
+    attempts, returned = sum(item["invalid_citation_attempts"] for item in results), sum(item["returned_count"] for item in results)
+    definitions = {
+        "precision_at_k": "relevant returned sources divided by min(K, returned result count); null when no result is returned", "recall_at_k": "labelled relevant discovery sources returned in top K divided by all labelled relevant discovery sources; null when none are labelled", "mrr": "mean reciprocal rank of first positively graded discovery source; null when no positive labels exist", "ndcg_at_k": "graded normalized discounted cumulative gain using gain 2^grade - 1; null when no positive labels exist", "duplicate_result_rate": "duplicate normalized URLs before deduplication divided by raw fixture candidates; null for empty candidate sets", "retrieval_status_accuracy": "cases whose expected success, failed, or mixed fixture status matches raw source retrieval statuses divided by evaluated cases", "content_evidence_eligibility_rate": "ranked sources with successful non-empty hashed content divided by ranked sources; null when none are returned", "invalid_citation_acceptance_rate": "invalid metadata-only citations accepted divided by attempted invalid citations; null when no attempts exist", "evidence_boundary_violation_count": "metadata-only sources that yielded document excerpts",
     }
+    return {"dataset_version": dataset["version"], "configuration": {"k": k, "offline": True, "ranking": "existing deterministic rank_and_deduplicate_sources"}, "metric_definitions": definitions, "metrics": {
+        "precision_at_k": _mean([item["precision_at_k"] for item in results]), "recall_at_k": _mean([item["recall_at_k"] for item in results]), "mrr": _mean([item["reciprocal_rank"] for item in results]), "ndcg_at_k": _mean([item["ndcg_at_k"] for item in results]), "duplicate_result_rate": _mean([item["duplicate_result_rate"] for item in results]), "retrieval_status_accuracy": round(sum(item["retrieval_status_matches"] for item in results) / len(results), 4) if results else None, "retrieval_status_mismatch_count": sum(not item["retrieval_status_matches"] for item in results), "successful_retrieval_count": sum(item["successful_retrieval_count"] for item in results), "failed_retrieval_count": sum(item["failed_retrieval_count"] for item in results), "content_evidence_eligibility_rate": round(sum(item["content_evidence_eligible_count"] for item in results) / returned, 4) if returned else None, "version_classification_accuracy": round(sum(all_version) / len(all_version), 4) if all_version else None, "content_verified_version_accuracy": round(sum(content_version) / len(content_version), 4) if content_version else None, "metadata_only_version_accuracy": round(sum(metadata_version) / len(metadata_version), 4) if metadata_version else None, "invalid_citation_acceptance_rate": round(sum(item["invalid_citation_accepted"] for item in results) / attempts, 4) if attempts else None, "evidence_boundary_violation_count": sum(item["evidence_boundary_violations"] for item in results),
+    }, "case_count": len(results), "cases": results, "limitations": dataset.get("limitations", [])}
 
 
 def compare_baseline(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
-    """Return deterministic metric deltas; datasets/configurations must agree."""
-    if current["dataset_version"] != baseline.get("dataset_version") or current["configuration"] != baseline.get("configuration"):
-        raise ValueError("Baseline dataset version or configuration does not match")
-    return {name: (None if value is None or baseline["metrics"].get(name) is None else round(value - baseline["metrics"][name], 4)) for name, value in current["metrics"].items()}
+    """Return deltas only for matching dataset, configuration, and definitions."""
+    for key in ("dataset_version", "configuration", "metric_definitions"):
+        if current.get(key) != baseline.get(key):
+            raise ValueError(f"Baseline {key.replace('_', ' ')} does not match")
+    if "baseline_comparison" in baseline or not isinstance(baseline.get("metrics"), dict):
+        raise ValueError("Baseline must be a canonical evaluation without baseline_comparison")
+    return {name: None if value is None or baseline["metrics"].get(name) is None else round(value - baseline["metrics"][name], 4) for name, value in current["metrics"].items()}

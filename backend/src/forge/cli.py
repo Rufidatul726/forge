@@ -1024,7 +1024,10 @@ def research_evaluate_command(
         console.print(f"[green]JSON results:[/] {output}")
     if "baseline_comparison" in result:
         console.print("Baseline deltas: " + json.dumps(result["baseline_comparison"], sort_keys=True))
-    console.print("[dim]Offline fixtures assess discovery/ranking separately from retrieval; see JSON limitations.[/]")
+    mismatch_count = metrics.get("retrieval_status_mismatch_count", 0)
+    if mismatch_count:
+        console.print(f"[yellow]Fixture retrieval-status mismatches: {mismatch_count}[/]")
+    console.print("[dim]Offline fixtures report discovery/ranking, retrieval, evidence eligibility, version labels, and citation boundaries separately; see JSON limitations.[/]")
 
 
 @research_app.command("doctor")

@@ -90,8 +90,8 @@ This document is the implementation checklist and handoff point for the project.
   - [x] Escape and bound source metadata in agent tool output, including misleading citation labels.
   - [x] Coordinate SQLite recovery and WAL/SHM quarantine with active Forge connections.
   - [x] Configure backend CI for Linux and Windows. See [Development](DEVELOPMENT.md) for test commands and platform limits.
-  - [x] M4.3 deterministic offline research benchmark: 20 version-controlled fixture cases, ranking/retrieval-separated metrics, JSON baseline comparison, and `forge research evaluate`. It establishes a reproducible baseline without provider credentials or live network access; fixture labels do not measure live discovery coverage or semantic claim support.
-    - Baseline (`backend/research-benchmark-baseline-m43.json`, K=5): Precision@5 0.20 (unfilled slots deliberately count as misses), Recall@5/MRR/nDCG@5 1.00 on labelled fixtures, normalized duplicate rate 0.025, version-label accuracy 1.00, invalid citation acceptance 0, and evidence-boundary violations 0. The main observed limitation is sparse fixture result lists, so Precision@5 is not comparable to a live top-five search quality score. No ranking behavior was changed for M4.3.
+  - [x] M4.3.1 deterministic offline research benchmark correction: 30 version-controlled cases with shared distractors, duplicate URL variants, successful/failed/mixed retrievals, graded relevance, metadata-only candidates, and version ambiguity. `forge research evaluate` keeps discovery, ranking, retrieval, evidence eligibility, version classification, and citation-boundary results separate. It does not change production ranking behavior.
+    - Precision@K uses `min(K, returned results)` as its denominator; Recall@K, MRR, and graded nDCG return `null` when there are no positive relevance labels. Retrieval status is checked against the fixture expectation, while failed but relevant discovery results remain in ranking labels and cannot become document evidence. The canonical baseline contains only the evaluation itself; deltas are emitted only with an explicit `--baseline`.
 
 ### Not implemented yet
 
