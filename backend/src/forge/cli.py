@@ -1034,24 +1034,27 @@ def research_evaluate_command(
 @research_app.command("evaluate-live")
 def research_evaluate_live_command(
     output: Path = typer.Option(..., "--output", help="Write live observations and human review template as JSON."),
-    judge_provider: str = typer.Option("openrouter", "--judge-provider", help="Model provider: ollama, gemini, or openrouter."),
-    judge_model: str = typer.Option("qwen/qwen3-coder", "--judge-model", help="Model used for answer generation and judging."),
-    no_judge: bool = typer.Option(False, "--no-judge", help="Collect observations without model calls."),
+    judge: bool = typer.Option(False, "--judge", help="Enable model-assisted answer/judgment calls; may use network and incur model-provider costs."),
+    judge_provider: str = typer.Option("openrouter", "--judge-provider", help="Model provider used only with --judge: ollama, gemini, or openrouter."),
+    judge_model: str = typer.Option("qwen/qwen3-coder", "--judge-model", help="Model used only with --judge for answer generation and judging."),
+    no_judge: bool = typer.Option(False, "--no-judge", help="Deprecated compatibility flag; collect observations without model calls."),
     fresh: bool = typer.Option(False, "--fresh", help="Refetch pages instead of using cached documents."),
     cases_file: Path | None = typer.Option(None, "--cases-file", help="Validated local JSON cases; defaults to Forge's three cases."),
     human_review: Path | None = typer.Option(None, "--human-review", help="Attach human review fields from an existing JSON report."),
 ) -> None:
-    """Run three public queries against the configured provider; uses network and quota."""
+    """Run public search/reference observations; --judge additionally calls a model and may cost money."""
     try:
         service = ResearchService(Path.cwd(), refresh_cache=fresh)
-        provider = None if no_judge else get_provider(judge_provider, service.settings)
+        judging = judge and not no_judge
+        provider = get_provider(judge_provider, service.settings) if judging else None
         cases = load_live_cases(cases_file) if cases_file else None
         result = asyncio.run(evaluate_live(
             service, cases=cases or LIVE_QUERIES,
-            provider=provider, model=None if no_judge else judge_model,
+            provider=provider, model=judge_model if judging else None,
             case_set_id=f"file:{cases_file.name}" if cases_file else "forge-default-v1",
+            refresh_cache=fresh,
         ))
-        result["judge_provider"] = None if no_judge else judge_provider
+        result["judge_provider"] = judge_provider if judging else None
         if human_review:
             previous = json.loads(human_review.read_text(encoding="utf-8"))
             old_cases = {c["id"]: c for c in previous["cases"]}

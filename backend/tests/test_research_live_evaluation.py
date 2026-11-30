@@ -134,3 +134,41 @@ def test_case_file_validation_metrics_and_comparability(tmp_path):
              "evaluation_mode": "observation_only", "judge_provider": None, "judge_model": None, "configuration": {}}
     assert compare_live_runs(first, first)["compatible"] is True
     assert compare_live_runs(first, first | {"case_set_hash": "other"}) == {"compatible": False, "mismatches": ["case_set_hash"]}
+
+
+def test_case_fields_counts_and_invalid_judgments_are_reported_not_silently_skipped():
+    from forge.research.models import RetrievedDocument
+    text = "Verified document quotation that is long enough to validate exactly."
+    class Service:
+        search_provider = SimpleNamespace(name="test")
+        async def research(self, query):
+            return ResearchReport(query=query, raw_result_count=5, selected_result_count=3, deduplicated_source_count=2, sources=[
+                ResearchSource(source_id="src_1", canonical_url="https://docs.example.com/a", original_url="https://docs.example.com/a?utm_source=x", page_title="A", domain="docs.example.com", source_type="official_doc", retrieval_timestamp="2026-01-01", content_type="text/html", extracted_text=text, content_hash="a"),
+                ResearchSource(source_id="src_2", canonical_url="https://example.com/b", original_url="https://example.com/b", page_title="B", domain="example.com", retrieval_timestamp="2026-01-01", content_type="text/html", extracted_text="", content_hash="", retrieval_status="failed", evidence_basis="metadata_only"),
+            ])
+        async def fetch_url(self, url):
+            return RetrievedDocument(canonical_url=url, original_url=url, title="Ref", domain="docs.example.com", content_type="text/html", extracted_text=text)
+    class Provider:
+        calls = 0
+        async def generate(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                return SimpleNamespace(content="answer")
+            return SimpleNamespace(content=json.dumps({"correctness": "correct", "evidence_support": "supported", "confidence": .8, "notes": "x", "reference_quote": text, "support": [{"source_id": "src_2", "quote": text}], "sources": [{"source_id": "missing", "relevance_grade": 1, "confidence": .5, "notes": "x"}]}))
+    from forge.research.live_evaluation import LiveEvaluationCase
+    result = asyncio.run(evaluate_live(Service(), (LiveEvaluationCase(id="x", query="q", reference_url="https://docs.example.com/a", expected_domain="example.com", source_category="official_doc"),), provider=Provider(), model="test"))
+    case = result["cases"][0]
+    assert case["search_observations"] == {"raw_result_count": 5, "selected_result_count": 3, "deduplicated_source_count": 2}
+    assert case["case_field_observations"]["expected_domain"]["match_count"] == 2  # example.com includes docs.example.com
+    assert case["case_field_observations"]["source_category"]["match_count"] == 1
+    assert case["answer_review"]["correctness"] == "inconclusive"
+    assert {d["code"] for d in case["diagnostics"]} >= {"unknown_source_id", "metadata_only_source"}
+    assert result["metrics"]["raw_results_per_successful_search"] == {"numerator": 5, "denominator": 1, "value": 5.0}
+
+
+def test_expected_domain_policy_allows_subdomains_but_not_deceptive_suffixes():
+    from forge.research.live_evaluation import _domain_matches
+    assert _domain_matches("docs.example.com", "example.com") is True
+    assert _domain_matches("example.com", "example.com") is True
+    assert _domain_matches("example.com.evil", "example.com") is False
+    assert _domain_matches(None, "example.com") is False

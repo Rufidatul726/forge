@@ -202,3 +202,8 @@ class ResearchReport(BaseModel):
     created_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
     status: ResearchStatus = ResearchStatus.COMPLETED
     warnings: list[str] = Field(default_factory=list)
+    # Search-stage counts intentionally remain separate from report.sources,
+    # which is the ranked and deduplicated set used as document evidence.
+    raw_result_count: int | None = None
+    selected_result_count: int | None = None
+    deduplicated_source_count: int | None = None

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from typer.testing import CliRunner
 from forge.config import ForgeSettings
@@ -153,3 +154,40 @@ def test_doctor_live_failure_never_falls_back_or_displays_secret(monkeypatch):
     assert len(calls) == 1 and calls[0].limit == 1
     assert "private-key" not in result.stdout
     assert "Authentication failed" in result.stdout
+
+
+def test_live_evaluation_defaults_to_observation_only_and_judge_is_explicit(tmp_path: Path, monkeypatch):
+    """The default command must not even initialize a potentially paid judge."""
+    class FakeResearchService:
+        def __init__(self, root, refresh_cache=False):
+            self.settings = ForgeSettings()
+            self.search_provider = type("Provider", (), {"name": "mock"})()
+
+        async def research(self, query):
+            return ResearchReport(query=query, sources=[])
+
+        async def fetch_url(self, url):
+            return RetrievedDocument(canonical_url=url, original_url=url, title="Reference", domain="example.com", content_type="text/html", extracted_text="Reference text long enough for evaluation.")
+
+    initialized = []
+    class Judge:
+        name = "fake"
+        async def generate(self, request):
+            initialized.append("called")
+            return type("Response", (), {"content": "answer"})()
+
+    monkeypatch.setattr("forge.cli.ResearchService", FakeResearchService)
+    monkeypatch.setattr("forge.cli.get_provider", lambda *args: initialized.append("initialized") or Judge())
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+    output = tmp_path / "live.json"
+    default = runner.invoke(app, ["research", "evaluate-live", "--output", str(output)])
+    assert default.exit_code == 0, default.output
+    assert initialized == []
+    assert json.loads(output.read_text(encoding="utf-8"))["evaluation_mode"] == "observation_only"
+    judged = runner.invoke(app, ["research", "evaluate-live", "--judge", "--output", str(output)])
+    assert judged.exit_code == 0, judged.output
+    assert "initialized" in initialized
+    no_judge = runner.invoke(app, ["research", "evaluate-live", "--judge", "--no-judge", "--output", str(output)])
+    assert no_judge.exit_code == 0, no_judge.output
+    assert json.loads(output.read_text(encoding="utf-8"))["evaluation_mode"] == "observation_only"

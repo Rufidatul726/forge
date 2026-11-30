@@ -58,6 +58,14 @@ def test_normalize_url():
     assert normalize_url(url2) == "http://example.com/PATH"
 
 
+def test_normalize_url_is_conservative_and_deterministic():
+    assert normalize_url("https://EXAMPLE.com/docs?b=2&a=1&utm_source=x#part") == "https://example.com/docs?a=1&b=2"
+    assert normalize_url("https://example.com/docs/") == normalize_url("https://example.com/docs")
+    assert normalize_url("https://example.com/a") != normalize_url("https://example.com/b")
+    assert normalize_url("https://example.com/docs") != normalize_url("https://example.com.evil/docs")
+    assert normalize_url("not a url") == ""
+
+
 def test_classify_source_type():
     assert classify_source_type("docs.pydantic.dev", "https://docs.pydantic.dev") == "official_doc"
     assert classify_source_type("github.com", "https://github.com/owner/repo") == "repository"

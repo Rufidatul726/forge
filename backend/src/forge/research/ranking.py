@@ -241,16 +241,33 @@ def _feature_relevance(source: ResearchSource, query: ResearchQuery, requested: 
 
 
 def normalize_url(url: str) -> str:
-    """Normalize URL by lowercasing scheme and host, stripping tracking params and fragment."""
-    parsed = urlsplit(url.strip())
+    """Return a conservative comparison key, or ``""`` for an invalid URL.
+
+    This only removes known tracking parameters and fragments.  Remaining
+    query pairs are sorted so their order does not create a false mismatch;
+    host/path changes are never collapsed into a match.
+    """
+    try:
+        parsed = urlsplit(url.strip())
+        hostname = parsed.hostname
+    except (TypeError, ValueError):
+        return ""
+    if parsed.scheme.lower() not in {"http", "https"} or not hostname or parsed.username or parsed.password:
+        return ""
     # Filter tracking params
     filtered_params = [
         (k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True)
         if k.lower() not in IGNORED_QUERY_PARAMS
     ]
-    new_query = urlencode(filtered_params)
+    new_query = urlencode(sorted(filtered_params))
     path = parsed.path.rstrip("/") if parsed.path != "/" else "/"
-    return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), path, new_query, ""))
+    try:
+        host = hostname.encode("idna").decode("ascii").lower()
+        port = parsed.port
+    except (UnicodeError, ValueError):
+        return ""
+    netloc = host if port is None else f"{host}:{port}"
+    return urlunsplit((parsed.scheme.lower(), netloc, path, new_query, ""))
 
 
 def classify_source_type(domain: str, url: str) -> str:

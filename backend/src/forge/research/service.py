@@ -115,6 +115,9 @@ class ResearchService:
             self.store.save_report(report)
             raise
 
+        report.raw_result_count = len(search_results)
+        report.selected_result_count = min(len(search_results), query.limit)
+
         if not search_results:
             report.status = ResearchStatus.COMPLETED
             report.summary = f"No search results found for query: {query.query!r}"
@@ -211,6 +214,7 @@ class ResearchService:
         # 3. Deduplicate and Rank
         ranked_sources = rank_and_deduplicate_sources(raw_sources, query)
         report.sources = ranked_sources
+        report.deduplicated_source_count = len(ranked_sources)
 
         # 4. Extract evidence excerpts and build citations
         all_excerpts: list[EvidenceExcerpt] = []
