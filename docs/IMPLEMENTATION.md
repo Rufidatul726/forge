@@ -185,6 +185,8 @@ External documentation is optional. If retrieval fails, Forge continues with rep
 
 Research citations are qualified by report ID to prevent collisions across searches. Only displayed, provenance-validated excerpts can be cited; absent or invalid labels cause the final research-grounded answer to be withheld. The implementation does not perform semantic claim verification, and a valid citation must not be interpreted as proof of compatibility or authority. When a task lacks enough detail to choose an implementation, the agent is instructed to request clarification.
 
+The agent now makes one bounded, no-tools attempt to repair an answer with missing or invalid labels, then withholds it if validation still fails. A short clarification question is allowed without a citation. Tool-step and research-call exhaustion are reported separately. These checks do not determine whether a citation actually entails a claim, and model-generated wording still requires review.
+
 For each implementation step:
 
 1. Update this document and [Architecture](ARCHITECTURE.md) if component boundaries or API contracts change.

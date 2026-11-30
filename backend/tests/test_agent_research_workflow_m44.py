@@ -71,6 +71,8 @@ def test_external_versioned_task_adds_only_verified_bounded_evidence(tmp_path: P
     ))
     assert research.calls[0].package.lower() == "fastapi"
     assert research.calls[0].version == "0.115"
+    assert research.calls[0].domain_restrictions == ["fastapi.tiangolo.com"]
+    assert "implement" not in research.calls[0].query.lower()
     prompt = provider.request.messages[0].content
     assert "EXTERNAL RESEARCH (SEPARATE FROM REPOSITORY CONTEXT)" in prompt
     assert "FastAPI 0.115 supports" in prompt
@@ -170,3 +172,93 @@ def test_research_write_without_plan_never_reaches_approval(tmp_path: Path, monk
     assert not approvals
     assert not result.tool_outcomes[0].ok
     assert (tmp_path / "routes.py").read_text(encoding="utf-8") == "old"
+
+
+def test_vague_request_preserves_clarification_even_with_evidence(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("forge.agent.service.get_settings", settings)
+    verified = source()
+    citation = Citation(source_id=verified.source_id, source_title=verified.page_title, canonical_url=verified.canonical_url, domain=verified.domain, retrieval_date=verified.retrieval_timestamp, relevant_excerpt=verified.extracted_text, start_offset=0, end_offset=len(verified.extracted_text), provenance_verified=True)
+    report = ResearchReport(query=ResearchQuery(query="FastAPI dependency"), sources=[verified], citations=[citation])
+
+    class Clarifier:
+        async def generate(self, request):
+            return GenerationResult(model=request.model, content="What should the dependency do?")
+
+    result = run(AgentService(tmp_path, Clarifier(), research_service=FakeResearch(report)).run_autonomous(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Use FastAPI 0.115 documentation to add a dependency")]),
+        approve_write=lambda _: False, approve_command=lambda _: False,
+    ))
+    assert result.generation.content == "What should the dependency do?"
+
+
+def test_uncited_answer_gets_one_bounded_repair(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("forge.agent.service.get_settings", settings)
+    verified = source()
+    citation = Citation(source_id=verified.source_id, source_title=verified.page_title, canonical_url=verified.canonical_url, domain=verified.domain, retrieval_date=verified.retrieval_timestamp, relevant_excerpt=verified.extracted_text, start_offset=0, end_offset=len(verified.extracted_text), provenance_verified=True)
+    report = ResearchReport(query=ResearchQuery(query="FastAPI dependency"), sources=[verified], citations=[citation])
+
+    class RepairingProvider:
+        def __init__(self):
+            self.calls = []
+
+        async def generate(self, request):
+            self.calls.append(request)
+            answer = "An unsupported claim." if len(self.calls) == 1 else f"Evidence [{report.research_id}:{citation.citation_id}]."
+            return GenerationResult(model=request.model, content=answer)
+
+    provider = RepairingProvider()
+    result = run(AgentService(tmp_path, provider, research_service=FakeResearch(report)).run(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="FastAPI 0.115 documentation for dependencies")])
+    ))
+    assert len(provider.calls) == 2 and not provider.calls[1].tools
+    assert result.research_diagnostics["used_citations"] == [f"{report.research_id}:{citation.citation_id}"]
+    assert "unsupported claim" not in result.generation.content
+
+
+def test_exclusion_reasons_distinguish_failure_mismatch_and_missing_excerpt():
+    from forge.agent.research import _bounded_evidence
+    failed = source("src_1", status="failed")
+    mismatch = source("src_2").model_copy(update={"version_relevance": "version_mismatch"})
+    no_excerpt = source("src_3")
+    report = ResearchReport(query=ResearchQuery(query="FastAPI 0.115 dependency", version="0.115"), sources=[failed, mismatch, no_excerpt])
+    reasons = {}
+    _bounded_evidence(report, settings(), exclusion_reasons=reasons)
+    assert reasons == {"src_1": "retrieval_failed_or_unverified", "src_2": "version_mismatch", "src_3": "no_valid_excerpt"}
+
+
+def test_repeated_query_does_not_consume_research_quota(tmp_path: Path):
+    from forge.agent.registry import ToolExecutionContext, _consume_research_call
+    from forge.agent.policy import ExecutionPolicyConfig
+    from forge.agent.research import ResearchDiagnostics
+    from forge.context import Workspace
+    from forge.execution import CommandRunner
+    ctx = ToolExecutionContext(workspace=Workspace(tmp_path), command_runner=CommandRunner(tmp_path), policy_config=ExecutionPolicyConfig(), approve_write=lambda _: False, approve_command=lambda _: False, research_diagnostics=ResearchDiagnostics(), research_max_calls=1)
+    query = ResearchQuery(query="FastAPI 0.115 Depends", package="FastAPI", version="0.115")
+    assert _consume_research_call(ctx, query) is None
+    assert "already performed" in _consume_research_call(ctx, query)
+    assert ctx.research_calls == 1
+    assert "limit reached" in _consume_research_call(ctx, ResearchQuery(query="different"))
+    assert ctx.research_diagnostics.quota_denials == 1
+
+
+def test_step_limit_returns_no_tools_clarification(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("forge.agent.service.get_settings", settings)
+
+    class StepLimitProvider:
+        def __init__(self):
+            self.requests = []
+
+        async def generate(self, request):
+            self.requests.append(request)
+            if len(self.requests) == 1:
+                return GenerationResult(model=request.model, tool_calls=[ToolCall(name="list_files", arguments={})])
+            return GenerationResult(model=request.model, content="Which route should use the dependency?")
+
+    provider = StepLimitProvider()
+    result = run(AgentService(tmp_path, provider, research_service=FakeResearch(error=True)).run_autonomous(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Use FastAPI 0.115 documentation to add a dependency")]),
+        approve_write=lambda _: False, approve_command=lambda _: False, max_steps=1,
+    ))
+    assert result.research_diagnostics["step_limit_reached"]
+    assert len(provider.requests) == 2 and not provider.requests[-1].tools
+    assert "Which route" in result.generation.content

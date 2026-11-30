@@ -242,13 +242,18 @@ def main(
                 if research.get("performed"):
                     console.print(
                         f"[dim]Research: {len(research.get('queries', []))} query(s); "
-                        f"verified sources: {', '.join(research.get('retrieved_source_ids', [])) or 'none'}; "
+                        f"evidence sources: {', '.join(research.get('retrieved_source_ids', [])) or 'none'}; "
                         f"excluded: {', '.join(research.get('excluded_source_ids', [])) or 'none'}[/]"
                     )
                     if research_details:
-                        console.print(Panel(Text(json.dumps(research, indent=2)), title="Research diagnostics", border_style="dim"))
+                        details = {key: value for key, value in research.items() if key != "query_keys"}
+                        console.print(Panel(Text(json.dumps(details, indent=2)), title="Research diagnostics", border_style="dim"))
                     if research.get("incomplete_reason"):
                         console.print(Text(f"Research uncertainty: {research['incomplete_reason']}", style="yellow"))
+                    if research.get("quota_denials"):
+                        console.print(f"[dim]Research quota denied {research['quota_denials']} call(s).[/]")
+                    if research.get("step_limit_reached"):
+                        console.print("[dim]Agent tool-step limit reached; final response was requested without tools.[/]")
                 else:
                     console.print(f"[dim]Research skipped: {research.get('skipped_reason', 'not needed')}[/]")
             console.print(f"[dim]Session: {session_id}[/]")

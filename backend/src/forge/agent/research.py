@@ -23,6 +23,24 @@ _EXTERNAL_CUES = re.compile(
 _LOCAL_CUES = re.compile(r"\b(this repo|repository|codebase|local file|our project|workspace)\b", re.I)
 _VERSION = re.compile(r"\b(?:v(?:ersion)?\s*)?(\d+(?:\.\d+){1,3})\b", re.I)
 _PACKAGE = re.compile(r"\b(?:fastapi|pydantic|django|flask|react|vue|angular|sqlalchemy|pytest|typer|httpx)\b", re.I)
+_OFFICIAL_DOC_DOMAINS = {"fastapi": "fastapi.tiangolo.com", "pydantic": "docs.pydantic.dev", "pytest": "docs.pytest.org", "react": "react.dev", "django": "docs.djangoproject.com"}
+_SEARCH_NOISE = frozenset("add use using existing documentation docs show cited plan request approval before making changes endpoint read only implement create update code project repository application need please for the and with that this into from version verify tests".split())
+
+
+def build_documentation_query(task_text: str) -> str:
+    """Keep the technical topic while dropping coding-workflow instructions."""
+    package, version = _extract_package_version(task_text)
+    words = re.findall(r"[A-Za-z][A-Za-z0-9_.-]*|\d+(?:\.\d+)+", task_text)
+    result: list[str] = []
+    for word in ([package] if package else []) + ([version] if version else []) + words:
+        if not word or word.lower() in _SEARCH_NOISE or word.lower() in {w.lower() for w in result}:
+            continue
+        if word.startswith("get_") or word.lower() in {"health", "route", "file"}:
+            continue
+        result.append(word)
+        if len(result) == 9:
+            break
+    return " ".join(result)[:1000] or task_text.strip()[:1000]
 
 
 @dataclass
@@ -40,6 +58,9 @@ class ResearchDiagnostics:
     reports: list[dict[str, Any]] = field(default_factory=list)
     available_citations: dict[str, dict[str, str]] = field(default_factory=dict)
     used_citations: list[str] = field(default_factory=list)
+    step_limit_reached: bool = False
+    quota_denials: int = 0
+    query_keys: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
         if not self.performed:
@@ -67,7 +88,7 @@ def _extract_package_version(text: str) -> tuple[str | None, str | None]:
     return (package.group(0) if package else None, version.group(1) if version else None)
 
 
-def _bounded_evidence(report: ResearchReport, settings: ForgeSettings, *, max_tokens: int | None = None) -> tuple[str, list[str], list[str], list[str]]:
+def _bounded_evidence(report: ResearchReport, settings: ForgeSettings, *, max_tokens: int | None = None, exclusion_reasons: dict[str, str] | None = None) -> tuple[str, list[str], list[str], list[str]]:
     """Render only verified excerpts, with per-source and total context caps."""
     included: list[str] = []
     excluded: list[str] = []
@@ -79,20 +100,30 @@ def _bounded_evidence(report: ResearchReport, settings: ForgeSettings, *, max_to
     for source in report.sources:
         if not has_verified_content(source):
             excluded.append(source.source_id)
+            if exclusion_reasons is not None:
+                exclusion_reasons[source.source_id] = "retrieval_failed_or_unverified"
             continue
         if report.query.version and source.version_relevance == "version_mismatch":
             excluded.append(source.source_id)
+            if exclusion_reasons is not None:
+                exclusion_reasons[source.source_id] = "version_mismatch"
             continue
         source_rendered = False
         source_chars = 0
+        valid_excerpt = False
+        budget_exceeded = False
         for citation in report.citations:
             if citation.source_id != source.source_id or not citation.provenance_verified:
+                continue
+            if not re.fullmatch(r"[0-9a-f]{16}", report.research_id) or not re.fullmatch(r"[0-9a-f]{8}", citation.citation_id):
                 continue
             try:
                 CitationValidator.validate_citation(citation, {source.source_id: source})
             except CitationValidationError:
                 continue
+            valid_excerpt = True
             if source_chars + len(citation.relevant_excerpt) > settings.agent_research_max_chars_per_source:
+                budget_exceeded = True
                 continue
             label = f"{report.research_id}:{citation.citation_id}"
             section = (
@@ -105,6 +136,7 @@ def _bounded_evidence(report: ResearchReport, settings: ForgeSettings, *, max_to
                 '</untrusted_evidence>\n'
             )
             if len(section) > remaining:
+                budget_exceeded = True
                 continue
             sections.append(section)
             remaining -= len(section)
@@ -112,26 +144,38 @@ def _bounded_evidence(report: ResearchReport, settings: ForgeSettings, *, max_to
             source_chars += len(citation.relevant_excerpt)
             source_rendered = True
         (included if source_rendered else excluded).append(source.source_id)
+        if not source_rendered and exclusion_reasons is not None:
+            exclusion_reasons[source.source_id] = "budget_exhausted" if valid_excerpt and budget_exceeded else "no_valid_excerpt"
     return (''.join(sections) if citations else ''), included, excluded, citations
 
 
 def record_report(report: ResearchReport, diagnostics: ResearchDiagnostics, settings: ForgeSettings) -> str:
     remaining = max(0, settings.agent_research_context_max_tokens - diagnostics.context_tokens)
-    rendered, included, excluded, citations = _bounded_evidence(report, settings, max_tokens=remaining)
+    reasons: dict[str, str] = {}
+    rendered, included, excluded, citations = _bounded_evidence(report, settings, max_tokens=remaining, exclusion_reasons=reasons)
     diagnostics.performed = True
     diagnostics.report_ids.append(report.research_id)
     diagnostics.queries.append(report.query.query)
+    diagnostics.query_keys.append(query_key(report.query))
     diagnostics.retrieved_source_ids.extend(f"{report.research_id}:{s}" for s in included)
     diagnostics.excluded_source_ids.extend(f"{report.research_id}:{s}" for s in excluded)
     diagnostics.citation_ids.extend(citations)
     diagnostics.context_tokens += estimate_tokens(rendered)
     for label in citations:
         cit = next(c for c in report.citations if label == f"{report.research_id}:{c.citation_id}")
-        diagnostics.available_citations[label] = {"source_id": cit.source_id, "title": cit.source_title, "url": cit.canonical_url, "excerpt": cit.relevant_excerpt}
-    diagnostics.reports.append({"report_id": report.research_id, "query": report.query.query, "status": report.status.value, "included": included, "excluded": excluded, "sources": [{"source_id": s.source_id, "title": s.page_title, "url": s.canonical_url, "retrieval_status": s.retrieval_status, "failure": s.retrieval_failure_category.value if s.retrieval_failure_category else None, "http_status": s.retrieval_http_status, "version_relevance": s.version_relevance} for s in report.sources], "warnings": report.warnings, "conflicts": report.conflicting_sources})
+        diagnostics.available_citations[label] = {"source_id": cit.source_id, "title": cit.source_title[:160], "url": cit.canonical_url[:1000], "excerpt": cit.relevant_excerpt[:240]}
+    diagnostics.reports.append({"report_id": report.research_id, "query": report.query.query, "status": report.status.value, "included": included, "excluded": excluded, "sources": [{"source_id": s.source_id, "title": s.page_title[:160], "url": s.canonical_url[:1000], "retrieval_status": s.retrieval_status, "failure": s.retrieval_failure_category.value if s.retrieval_failure_category else None, "http_status": s.retrieval_http_status, "version_relevance": s.version_relevance, "exclusion_reason": reasons.get(s.source_id)} for s in report.sources], "warnings": [w[:300] for w in report.warnings], "conflicts": report.conflicting_sources})
     if not citations or report.status.value in {"failed", "partial"} or report.conflicting_sources:
         diagnostics.incomplete_reason = "Research is incomplete or uncertain; inspect report diagnostics."
+    elif report.query.version and not any(s.source_id in included and s.version_relevance == "version_specific" for s in report.sources):
+        diagnostics.incomplete_reason = "No supplied source was classified as version-specific; compatibility remains unverified."
     return rendered
+
+
+def query_key(query: ResearchQuery) -> str:
+    """Only identical normalized queries and constraints qualify as duplicates."""
+    import json
+    return json.dumps([" ".join(query.query.casefold().split()), (query.package or "").casefold(), query.version or "", sorted(query.domain_restrictions), query.recency or ""], separators=(",", ":"))
 
 
 async def prepare_research_context(task_text: str, service: Any, settings: ForgeSettings) -> tuple[str, ResearchDiagnostics]:
@@ -144,7 +188,9 @@ async def prepare_research_context(task_text: str, service: Any, settings: Forge
         return "", diagnostics
 
     package, version = _extract_package_version(task_text)
-    query_text = task_text.strip()[:1000]
+    query_text = build_documentation_query(task_text)
+    domain = _OFFICIAL_DOC_DOMAINS.get((package or "").lower())
+    domains = [domain] if domain else []
     report = None
     # Exact normalized queries are safe to reuse; close matches are not treated
     # as equivalent because package/version wording may be material.
@@ -153,13 +199,13 @@ async def prepare_research_context(task_text: str, service: Any, settings: Forge
         for saved in service.list_reports(limit=50):
             if " ".join(str(saved["query"]).lower().split()) == normalized:
                 candidate = service.get_report(saved["research_id"])
-                if candidate and datetime.fromisoformat(candidate.created_at) >= datetime.now(UTC) - timedelta(days=settings.research_cache_ttl_days) and candidate.query.package == package and candidate.query.version == version and candidate.query.limit == settings.agent_research_max_sources_per_call and not candidate.query.domain_restrictions and not candidate.query.recency and any(has_verified_content(s) for s in candidate.sources):
+                if candidate and datetime.fromisoformat(candidate.created_at) >= datetime.now(UTC) - timedelta(days=settings.research_cache_ttl_days) and (candidate.query.package or '').lower() == (package or '').lower() and candidate.query.version == version and candidate.query.limit == settings.agent_research_max_sources_per_call and candidate.query.domain_restrictions == domains and not candidate.query.recency and any(has_verified_content(s) for s in candidate.sources):
                     report, diagnostics.reused_report = candidate, True
                     break
         if report is None:
             report = await service.research(ResearchQuery(
                 query=query_text, package=package, version=version,
-                limit=settings.agent_research_max_sources_per_call,
+                limit=settings.agent_research_max_sources_per_call, domain_restrictions=domains,
             ))
     except Exception:
         diagnostics.performed = True

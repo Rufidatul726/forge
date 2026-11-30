@@ -30,7 +30,7 @@ from forge.research import (
     format_evidence_for_prompt,
 )
 from forge.research.providers.base import SearchError
-from forge.agent.research import ResearchDiagnostics, record_report
+from forge.agent.research import ResearchDiagnostics, record_report, query_key
 from forge.config import ForgeSettings
 
 
@@ -62,11 +62,17 @@ def _agent_report(report: Any, ctx: ToolExecutionContext) -> str:
             (evidence or "No eligible citation fit the remaining research budget."))
 
 
-def _consume_research_call(ctx: ToolExecutionContext) -> str | None:
+def _consume_research_call(ctx: ToolExecutionContext, query: ResearchQuery | None = None) -> str | None:
     """Apply the task-level research quota to tool initiated retrieval."""
+    if query is not None and ctx.research_diagnostics and query_key(query) in ctx.research_diagnostics.query_keys:
+        return "Equivalent research was already performed for this task with the same constraints. Use the earlier evidence and diagnostics."
     if ctx.research_calls >= ctx.research_max_calls:
+        if ctx.research_diagnostics is not None:
+            ctx.research_diagnostics.quota_denials += 1
         return "Research call limit reached for this task. Use existing verified evidence or state the remaining uncertainty."
     ctx.research_calls += 1
+    if query is not None and ctx.research_diagnostics is not None:
+        ctx.research_diagnostics.query_keys.append(query_key(query))
     return None
 
 
@@ -249,8 +255,6 @@ async def _handle_run_command(args: RunCommandArgs, ctx: ToolExecutionContext) -
 
 async def _handle_web_search(args: WebSearchArgs, ctx: ToolExecutionContext) -> ToolResult:
     try:
-        if limit_error := _consume_research_call(ctx):
-            return ToolResult(name="web_search", ok=False, content=limit_error)
         service = ctx.research_service or ResearchService(ctx.workspace.root)
         query = ResearchQuery(
             query=args.query,
@@ -260,6 +264,8 @@ async def _handle_web_search(args: WebSearchArgs, ctx: ToolExecutionContext) -> 
             package=ctx.research_package,
             version=ctx.research_version,
         )
+        if limit_error := _consume_research_call(ctx, query):
+            return ToolResult(name="web_search", ok=False, content=limit_error)
         report = await service.research(query)
         if ctx.research_diagnostics is not None:
             return ToolResult(name="web_search", ok=report.status.value != "failed", content=_agent_report(report, ctx))
@@ -320,8 +326,6 @@ async def _handle_fetch_url(args: FetchUrlArgs, ctx: ToolExecutionContext) -> To
 
 async def _handle_search_documentation(args: SearchDocumentationArgs, ctx: ToolExecutionContext) -> ToolResult:
     try:
-        if limit_error := _consume_research_call(ctx):
-            return ToolResult(name="search_documentation", ok=False, content=limit_error)
         service = ctx.research_service or ResearchService(ctx.workspace.root)
         q_text = args.query
         if args.package and args.package.lower() not in q_text.lower():
@@ -336,6 +340,8 @@ async def _handle_search_documentation(args: SearchDocumentationArgs, ctx: ToolE
             package=ctx.research_package or args.package,
             version=ctx.research_version or args.version,
         )
+        if limit_error := _consume_research_call(ctx, query):
+            return ToolResult(name="search_documentation", ok=False, content=limit_error)
         report = await service.research(query)
         if ctx.research_diagnostics is not None:
             return ToolResult(name="search_documentation", ok=report.status.value != "failed", content=_agent_report(report, ctx))

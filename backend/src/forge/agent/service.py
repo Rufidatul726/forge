@@ -190,7 +190,7 @@ class AgentService:
                     tool_calls.append(parsed_call)
 
             if not tool_calls:
-                response = self._validate_research_answer(response, research_diagnostics)
+                response = await self._repair_research_answer(task, messages, response, research_diagnostics)
                 included_paths = [
                     item.path
                     for item in built_context.manifest.included_items
@@ -241,6 +241,7 @@ class AgentService:
                 )
 
         # Max steps reached: prompt provider for a concise summary without tools
+        research_diagnostics.step_limit_reached = True
         final_response = await self._provider.generate(
             GenerationRequest(
                 model=task.model,
@@ -249,13 +250,14 @@ class AgentService:
                     ChatMessage(
                         role="user",
                         content="The tool step limit was reached. Return only a concise summary "
-                        "of completed work and remaining blocked work.",
+                        "of completed work and remaining blocked work. Cite supplied evidence for external claims; "
+                        "otherwise state uncertainty or ask a focused clarification question.",
                     ),
                 ],
                 max_tokens=task.max_tokens,
             )
         )
-        final_response = self._validate_research_answer(final_response, research_diagnostics)
+        final_response = await self._repair_research_answer(task, messages, final_response, research_diagnostics)
         included_paths = [
             item.path
             for item in built_context.manifest.included_items
@@ -309,7 +311,7 @@ class AgentService:
                 max_tokens=task.max_tokens,
             )
         )
-        generation = self._validate_research_answer(generation, research_diagnostics)
+        generation = await self._repair_research_answer(task, [system_message, *task.messages], generation, research_diagnostics)
         included_paths = [
             item.path
             for item in built_context.manifest.included_items
@@ -475,13 +477,40 @@ class AgentService:
         labels = re.findall(r"\[([0-9a-f]{16}:[0-9a-f]{8})\]", content)
         invalid = [label for label in labels if label not in diagnostics.available_citations]
         legacy = re.search(r"\[S\d+\]", content, re.I)
+        # A single, short question can ask for the missing implementation
+        # choice without pretending that documentation establishes a claim.
+        clarification = bool(re.fullmatch(r"\s*(?:what|which|where|how|could|can|would)\b[^\n?!]{0,220}\?\s*", content, re.I))
         diagnostics.used_citations = list(dict.fromkeys(label for label in labels if label in diagnostics.available_citations))
-        if diagnostics.performed and (invalid or legacy or (diagnostics.available_citations and not labels)):
+        if diagnostics.performed and (invalid or legacy or (diagnostics.available_citations and not labels and not clarification)):
             diagnostics.incomplete_reason = "Answer omitted valid research citations or used an invalid citation."
             return response.model_copy(update={"content": "Research was performed, but the answer could not be verified against the supplied citation labels. Please refine the task or inspect the research diagnostics before relying on external claims."})
         if diagnostics.performed and not diagnostics.available_citations:
             return response.model_copy(update={"content": content + "\n\nExternal documentation evidence was unavailable; version-specific claims remain unverified."})
         return response
+
+    async def _repair_research_answer(self, task: AgentTaskRequest, messages: list[ChatMessage], response: ProviderResponse, diagnostics: ResearchDiagnostics) -> ProviderResponse:
+        prior_uncertainty = diagnostics.incomplete_reason
+        checked = self._validate_research_answer(response, diagnostics)
+        if not checked.content.startswith("Research was performed, but the answer could not be verified against the supplied citation labels."):
+            return checked
+        # A single no-tools retry avoids dropping an otherwise useful answer.
+        # Never accept the repair without passing the same provenance check.
+        try:
+            repaired = await self._provider.generate(GenerationRequest(
+                model=task.model,
+                messages=[*messages, ChatMessage(role="assistant", content=response.content or "No answer was provided."), ChatMessage(role="user", content=(
+                    "Your previous answer could not be checked against supplied citation labels. "
+                    "Correct it using only exact supplied [report_id:citation_id] labels for external claims, "
+                    "or ask one concise clarification question. If evidence is insufficient, state uncertainty. "
+                    "Do not make unsupported claims or invoke tools."
+                ))], max_tokens=task.max_tokens,
+            ))
+            validated = self._validate_research_answer(repaired, diagnostics)
+            if validated.content == repaired.content:
+                diagnostics.incomplete_reason = prior_uncertainty
+            return validated
+        except Exception:
+            return checked
 
     def _build_context(
         self,

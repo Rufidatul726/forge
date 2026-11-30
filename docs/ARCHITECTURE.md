@@ -334,6 +334,8 @@ Repository context receives its priority-ordered allocation before research; a f
 
 Task research and model-invoked searches share a cumulative context allowance. Citation labels include both report and citation IDs, and only exact validated excerpts that fit are supplied. The final response rejects missing or unknown citation labels when research evidence is available. This checks provenance, not whether a cited excerpt entails a claim; human review remains necessary. A cited plan or an explicit acknowledgement of missing evidence is required before a research-informed write request, which still uses the normal approval path. Direct URL and report-inspection tools are unavailable inside this bounded task path; the standalone research CLI retains them.
 
+The initial agent search extracts a bounded technical query and uses an official documentation domain for recognized packages. The domain filter is a preference for the first call, not proof of version compatibility; a later unrestricted tool search remains possible within the quota. Exact normalized task queries with the same package, version, domains and recency are deduplicated. Uncited answers receive at most one no-tools repair attempt; short clarification questions may pass without citations. A final no-tools summary remains available after the step limit. Citation-label validation cannot establish semantic claim support.
+
 - Keep route definitions in `backend/src/forge/api/routes/`; register them in `api/main.py`.
 - Keep API request and response schemas explicit and version routes under `/api/v1`.
 - Put domain behavior in backend services rather than route functions or React components.
