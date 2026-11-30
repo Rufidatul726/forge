@@ -47,9 +47,11 @@ class ResearchService:
         store: ResearchStore | None = None,
         cache: ResearchCache | None = None,
         settings: ForgeSettings | None = None,
+        refresh_cache: bool = False,
     ) -> None:
         self.workspace_root = workspace_root.resolve()
         self.settings = settings or get_settings()
+        self.refresh_cache = refresh_cache
         self.search_provider = search_provider or get_search_provider(self.settings)
         self.fetcher = fetcher or SafeDocumentFetcher()
         self.store = store or ResearchStore(self.workspace_root)
@@ -62,7 +64,7 @@ class ResearchService:
 
     async def fetch_url(self, url: str) -> RetrievedDocument:
         """Retrieve and extract a single document, consulting the persistent cache first."""
-        cached = self.cache.get(url)
+        cached = None if self.refresh_cache else self.cache.get(url)
         if cached is not None:
             logger.info("Research document cache hit")
             return cached
@@ -161,7 +163,7 @@ class ResearchService:
             except asyncio.CancelledError:
                 raise
             except FetcherError as exc:
-                logger.warning("Failed retrieving search result %s", rank_idx)
+                logger.warning("Failed retrieving search result %s: %s", rank_idx, exc.category.value)
                 public_error = exc.public_message
                 domain = item.domain or urlsplit(item.url).netloc.lower()
                 report.warnings.append(f"{source_id} ({domain}): {public_error} [{exc.category.value}].")

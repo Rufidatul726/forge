@@ -21,6 +21,8 @@ SKIP_TAGS = {
     "form",
 }
 
+VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+
 HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 
 BLOCK_TAGS = {
@@ -123,14 +125,19 @@ class HTMLDocumentationParser(HTMLParser):
         tag_class = attr_dict.get("class", "")
         tag_id = attr_dict.get("id", "")
         combined_attrs = f"{tag_class} {tag_id}"
-        should_ignore = tag_lower in SKIP_TAGS or any(p.search(combined_attrs) for p in IGNORE_CLASS_ID_PATTERNS)
+        should_ignore = tag_lower in SKIP_TAGS or (
+            tag_lower not in {"html", "body"}
+            and any(p.search(combined_attrs) for p in IGNORE_CLASS_ID_PATTERNS)
+        )
 
         if self._skip_tag_stack:
-            self._skip_tag_stack.append(tag_lower)
+            if tag_lower not in VOID_TAGS:
+                self._skip_tag_stack.append(tag_lower)
             return
 
         if should_ignore:
-            self._skip_tag_stack.append(tag_lower)
+            if tag_lower not in VOID_TAGS:
+                self._skip_tag_stack.append(tag_lower)
             return
 
         if self._current_heading_level > 0 and tag_lower in BLOCK_TAGS:
@@ -173,6 +180,11 @@ class HTMLDocumentationParser(HTMLParser):
         elif tag_lower in BLOCK_TAGS:
             self._output_chunks.append("\n")
 
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
+        if tag.lower() not in VOID_TAGS:
+            self.handle_endtag(tag)
+
     def handle_endtag(self, tag: str) -> None:
         tag_lower = tag.lower()
 
@@ -181,7 +193,10 @@ class HTMLDocumentationParser(HTMLParser):
             return
 
         if self._skip_tag_stack:
-            self._skip_tag_stack.pop()
+            if tag_lower in self._skip_tag_stack:
+                while self._skip_tag_stack:
+                    if self._skip_tag_stack.pop() == tag_lower:
+                        break
             return
 
         if tag_lower in HEADING_TAGS:

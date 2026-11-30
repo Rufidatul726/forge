@@ -57,6 +57,24 @@ def read_current_user():
     assert "https://fastapi.tiangolo.com/advanced/" in res.links
 
 
+def test_html_void_elements_inside_ignored_navigation_do_not_hide_main_content():
+    result = extract_html('<nav><input><img src="x"/><span>Navigation</span></nav><main><h1>Documentation</h1><p>Actual content</p></main>')
+    assert "Actual content" in result.text
+    assert "Navigation" not in result.text
+
+
+def test_html_self_closing_ignored_and_nested_elements_do_not_leak_chrome():
+    result = extract_html('<nav><custom/><div><input></div>Hidden</nav><div class="sidebar"/><main>Visible</main>')
+    assert "Visible" in result.text
+    assert "Hidden" not in result.text
+
+
+def test_body_navigation_class_does_not_discard_document():
+    result = extract_html('<html><body class="navigation-with-keyboard"><nav>Menu</nav><main>Actual documentation</main></body></html>')
+    assert "Actual documentation" in result.text
+    assert "Menu" not in result.text
+
+
 def test_extract_markdown():
     md_sample = """# Pydantic V2 Migration
 

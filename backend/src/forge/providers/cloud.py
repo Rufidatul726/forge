@@ -75,7 +75,7 @@ class _CloudProvider:
                     json=payload,
                 ) as response:
                     if response.status_code >= 400:
-                        raise ProviderRequestError
+                        raise ProviderRequestError(response.status_code)
                     body = await self._read_limited(response)
         except httpx.TimeoutException as exc:
             raise ProviderTimeoutError from exc

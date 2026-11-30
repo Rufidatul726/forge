@@ -42,6 +42,7 @@ from forge.research import (
 )
 from forge.research.providers.base import SearchError
 from forge.research.providers import get_search_provider
+from forge.research.live_evaluation import evaluate_live
 
 from typer.core import TyperGroup
 
@@ -1028,6 +1029,58 @@ def research_evaluate_command(
     if mismatch_count:
         console.print(f"[yellow]Fixture retrieval-status mismatches: {mismatch_count}[/]")
     console.print("[dim]Offline fixtures report discovery/ranking, retrieval, evidence eligibility, version labels, and citation boundaries separately; see JSON limitations.[/]")
+
+
+@research_app.command("evaluate-live")
+def research_evaluate_live_command(
+    output: Path = typer.Option(..., "--output", help="Write live observations and human review template as JSON."),
+    judge_provider: str = typer.Option("openrouter", "--judge-provider", help="Model provider: ollama, gemini, or openrouter."),
+    judge_model: str = typer.Option("qwen/qwen3-coder", "--judge-model", help="Model used for answer generation and judging."),
+    no_judge: bool = typer.Option(False, "--no-judge", help="Collect observations without model calls."),
+    fresh: bool = typer.Option(False, "--fresh", help="Refetch pages instead of using cached documents."),
+    human_review: Path | None = typer.Option(None, "--human-review", help="Attach human review fields from an existing JSON report."),
+) -> None:
+    """Run three public queries against the configured provider; uses network and quota."""
+    try:
+        service = ResearchService(Path.cwd(), refresh_cache=fresh)
+        provider = None if no_judge else get_provider(judge_provider, service.settings)
+        result = asyncio.run(evaluate_live(service, provider=provider, model=None if no_judge else judge_model))
+        result["judge_provider"] = None if no_judge else judge_provider
+        if human_review:
+            previous = json.loads(human_review.read_text(encoding="utf-8"))
+            old_cases = {c["id"]: c for c in previous["cases"]}
+            for case in result["cases"]:
+                old = old_cases.get(case["id"], {})
+                review = old.get("answer_review", {})
+                if review.get("reviewer") and review["reviewer"] != "llm_judge":
+                    case["model_answer_review"] = case["answer_review"]
+                    case["answer_review"] = review
+                old_sources = {s["url"]: s for s in old.get("sources", [])}
+                for source in case["sources"]:
+                    old_review = old_sources.get(source["url"], {}).get("review", {})
+                    if old_review and old_review.get("reviewer") != "llm_judge" and any(old_review.get(key) is not None for key in ("relevance_grade", "authority", "freshness", "notes")):
+                        source["model_review"] = source["review"]
+                        source["review"] = old_review
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    except (OSError, ValueError, KeyError, SearchError) as exc:
+        console.print(f"[red]Live evaluation failed:[/] {exc}")
+        raise typer.Exit(code=1) from exc
+    cases = result["cases"]
+    returned = sum(len(c["sources"]) for c in cases)
+    eligible = sum(s["evidence_eligible"] for c in cases for s in c["sources"])
+    judged_sources = [s["review"] for c in cases for s in c["sources"] if isinstance(s["review"].get("relevance_grade"), (int, float))]
+    confidences = [c["answer_review"]["confidence"] for c in cases if c["answer_review"].get("confidence") is not None]
+    console.print(f"Live observations: {output}")
+    console.print(f"Retrieval: {eligible}/{returned} evidence-eligible; known-target hit rate: {result['known_target_hit_rate']}")
+    console.print(f"Answer quality: {sum(c['answer_review']['correctness'] == 'correct' for c in cases)} correct; {sum(c['answer_review']['correctness'] == 'incorrect' for c in cases)} incorrect; {sum(c['answer_review']['correctness'] not in ('correct', 'incorrect') for c in cases)} inconclusive/unjudged")
+    console.print(f"Source quality: {len(judged_sources)}/{returned} judged; mean relevance: {sum(s['relevance_grade'] for s in judged_sources) / len(judged_sources):.2f}" if judged_sources else f"Source quality: 0/{returned} judged")
+    console.print(f"Mean answer judge confidence: {sum(confidences) / len(confidences):.2f}" if confidences else "Mean answer judge confidence: unavailable")
+    failed = [c["id"] for c in cases if c["status"] != "completed" or c["answer_review"]["correctness"] in (None, "inconclusive")]
+    console.print("Partial, failed or inconclusive cases: " + (", ".join(failed) if failed else "none"))
+    for case in cases:
+        for diagnostic in case.get("diagnostics", []):
+            console.print(f"[yellow]{case['id']} / {diagnostic['stage']}: {diagnostic['message']} ({diagnostic['code']})[/]")
 
 
 @research_app.command("doctor")

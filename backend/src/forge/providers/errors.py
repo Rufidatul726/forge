@@ -17,6 +17,10 @@ class ProviderRequestError(ProviderError):
     code = "provider_request_failed"
     public_message = "The model provider rejected the request."
 
+    def __init__(self, status_code: int | None = None):
+        super().__init__(self.public_message)
+        self.status_code = status_code
+
 
 class ProviderResponseError(ProviderError):
     code = "provider_invalid_response"
