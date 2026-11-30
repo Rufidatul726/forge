@@ -125,6 +125,9 @@ Workspace file operations reject absolute paths, parent traversal, escaped symli
 - `forge research cache --status`: Reports persistent document cache metrics, document counts, and capacity.
 - `forge research cache --clear`: Prunes all cached documentation entries.
 - `forge research doctor`: Checks provider configuration without network traffic or credential output. `forge research doctor --live` makes one bounded search against the selected provider and can consume provider quota; it never falls back after a failure.
+- `forge research evaluate`: Runs the version-controlled M4.3 benchmark entirely offline. Use `--case <id>` for a subset, `--output results.json` for stable machine-readable output, and `--baseline results.json` to print comparable metric deltas. It never calls Tavily, SearXNG, or any live URL.
+
+The M4.3 fixture benchmark has 20 representative framework, API, version, troubleshooting, duplicate, metadata-only, failed, and mixed-retrieval cases. It measures binary Precision@K, Recall@K, MRR, nDCG@K, pre-dedup normalized-URL duplicate rate, version-label accuracy (overall/content-verified/metadata-only), invalid metadata-only citation acceptance, and metadata-only evidence-boundary violations. Retrieval failures remain discovered candidates and are not counted as irrelevant ranking results. The fixed fixtures cannot measure live-provider recall, fresh web availability, or semantic truth of claims; those remain manual assessment areas.
 
 With `SEARCH_PROVIDER=auto`, provider priority is Brave, Tavily, then SearXNG. Use an explicit provider selection to avoid automatic selection. Brave and SearXNG encode domain restrictions in the query syntax; Tavily sends a restrictive domain allowlist. The SearXNG adapter sends its documented `day`, `month`, and `year` recency values; JSON output and recency filtering can still be disabled by the individual instance.
 

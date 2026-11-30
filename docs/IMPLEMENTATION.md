@@ -90,6 +90,8 @@ This document is the implementation checklist and handoff point for the project.
   - [x] Escape and bound source metadata in agent tool output, including misleading citation labels.
   - [x] Coordinate SQLite recovery and WAL/SHM quarantine with active Forge connections.
   - [x] Configure backend CI for Linux and Windows. See [Development](DEVELOPMENT.md) for test commands and platform limits.
+  - [x] M4.3 deterministic offline research benchmark: 20 version-controlled fixture cases, ranking/retrieval-separated metrics, JSON baseline comparison, and `forge research evaluate`. It establishes a reproducible baseline without provider credentials or live network access; fixture labels do not measure live discovery coverage or semantic claim support.
+    - Baseline (`backend/research-benchmark-baseline-m43.json`, K=5): Precision@5 0.20 (unfilled slots deliberately count as misses), Recall@5/MRR/nDCG@5 1.00 on labelled fixtures, normalized duplicate rate 0.025, version-label accuracy 1.00, invalid citation acceptance 0, and evidence-boundary violations 0. The main observed limitation is sparse fixture result lists, so Precision@5 is not comparable to a live top-five search quality score. No ranking behavior was changed for M4.3.
 
 ### Not implemented yet
 

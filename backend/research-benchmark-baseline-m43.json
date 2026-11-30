@@ -1,0 +1,527 @@
+{
+  "baseline_comparison": {
+    "content_verified_version_accuracy": 0.0,
+    "duplicate_result_rate": 0.0,
+    "evidence_boundary_violation_count": 0,
+    "invalid_citation_acceptance_rate": 0.0,
+    "metadata_only_version_accuracy": 0.0,
+    "mrr": 0.0,
+    "ndcg_at_k": 0.0,
+    "precision_at_k": 0.0,
+    "recall_at_k": 0.0,
+    "version_classification_accuracy": 0.0
+  },
+  "case_count": 20,
+  "cases": [
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "fastapi-dependencies",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "FastAPI dependency injection",
+      "ranked_source_ids": [
+        "official",
+        "blog"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "official"
+      ],
+      "version_checks": []
+    },
+    {
+      "content_version_checks": [
+        true
+      ],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "pydantic-v2",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "Pydantic model validation v2",
+      "ranked_source_ids": [
+        "match"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "match"
+      ],
+      "version_checks": [
+        true
+      ]
+    },
+    {
+      "content_version_checks": [
+        true
+      ],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "pydantic-v1-mismatch",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": null,
+      "notes": "",
+      "precision_at_k": 0.0,
+      "query": "Pydantic model validation v2",
+      "ranked_source_ids": [
+        "old"
+      ],
+      "recall_at_k": null,
+      "reciprocal_rank": null,
+      "relevant_source_ids": [],
+      "version_checks": [
+        true
+      ]
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "react-hooks",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "React useEffect cleanup",
+      "ranked_source_ids": [
+        "react"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "react"
+      ],
+      "version_checks": []
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "pytest-fixture",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "pytest fixture scope",
+      "ranked_source_ids": [
+        "pytest"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "pytest"
+      ],
+      "version_checks": []
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "django-migration",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "Django migration conflict",
+      "ranked_source_ids": [
+        "django"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "django"
+      ],
+      "version_checks": []
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "node-esm",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "Node.js ESM import error",
+      "ranked_source_ids": [
+        "node"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "node"
+      ],
+      "version_checks": []
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.5,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "duplicate-url",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "FastAPI response model",
+      "ranked_source_ids": [
+        "first"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "first"
+      ],
+      "version_checks": []
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "failed",
+      "id": "failed-retrieval",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 1,
+      "metadata_version_checks": [
+        true
+      ],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "FastAPI background tasks",
+      "ranked_source_ids": [
+        "blocked"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "blocked"
+      ],
+      "version_checks": [
+        true
+      ]
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "mixed",
+      "id": "mixed-retrieval",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 1,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.4,
+      "query": "Python asyncio timeout",
+      "ranked_source_ids": [
+        "good",
+        "failed"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "failed",
+        "good"
+      ],
+      "version_checks": []
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "vue-guide",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "Vue computed property",
+      "ranked_source_ids": [
+        "vue"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "vue"
+      ],
+      "version_checks": []
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "typescript-generics",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "TypeScript generic constraints",
+      "ranked_source_ids": [
+        "ts"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "ts"
+      ],
+      "version_checks": []
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "flask-error",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "Flask 404 error handler",
+      "ranked_source_ids": [
+        "flask"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "flask"
+      ],
+      "version_checks": []
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "sqlalchemy-session",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "SQLAlchemy session transaction",
+      "ranked_source_ids": [
+        "sqlalchemy"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "sqlalchemy"
+      ],
+      "version_checks": []
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "rust-borrow",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "Rust borrow checker error",
+      "ranked_source_ids": [
+        "rust"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "rust"
+      ],
+      "version_checks": []
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "go-context",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "Go context cancellation",
+      "ranked_source_ids": [
+        "go"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "go"
+      ],
+      "version_checks": []
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "failed",
+      "id": "metadata-version",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 1,
+      "metadata_version_checks": [
+        true
+      ],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "FastAPI dependency injection v0.115",
+      "ranked_source_ids": [
+        "metadata"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "metadata"
+      ],
+      "version_checks": [
+        true
+      ]
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "official-v-community",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "Python virtual environments",
+      "ranked_source_ids": [
+        "official",
+        "community"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "official"
+      ],
+      "version_checks": []
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "npm-peer-dependency",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "npm peer dependency conflict",
+      "ranked_source_ids": [
+        "npm"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "npm"
+      ],
+      "version_checks": []
+    },
+    {
+      "content_version_checks": [],
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_retrieval": "success",
+      "id": "kubernetes-crashloop",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "",
+      "precision_at_k": 0.2,
+      "query": "Kubernetes CrashLoopBackOff troubleshooting",
+      "ranked_source_ids": [
+        "k8s"
+      ],
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevant_source_ids": [
+        "k8s"
+      ],
+      "version_checks": []
+    }
+  ],
+  "configuration": {
+    "k": 5,
+    "offline": true,
+    "ranking": "existing deterministic rank_and_deduplicate_sources"
+  },
+  "dataset_version": "m4.3.0",
+  "limitations": [
+    "Fixtures measure known-result ranking and labels, not live search recall or web availability.",
+    "Citation provenance is tested; semantic support for generated claims is intentionally not scored.",
+    "Failed retrievals remain discovery results and are excluded from content-evidence expectations."
+  ],
+  "metric_definitions": {
+    "duplicate_result_rate": "duplicate normalized canonical URLs before deduplication divided by fixture results",
+    "evidence_boundary_violation_count": "metadata-only sources producing document excerpts",
+    "invalid_citation_acceptance_rate": "invalid metadata-only citations accepted divided by attempted invalid citations",
+    "mrr": "mean reciprocal rank of first labelled relevant source",
+    "ndcg_at_k": "binary relevance discounted cumulative gain normalized by ideal gain",
+    "precision_at_k": "relevant returned sources divided by K; unfilled slots are misses",
+    "recall_at_k": "relevant returned sources divided by labelled relevant sources"
+  },
+  "metrics": {
+    "content_verified_version_accuracy": 1.0,
+    "duplicate_result_rate": 0.025,
+    "evidence_boundary_violation_count": 0,
+    "invalid_citation_acceptance_rate": 0.0,
+    "metadata_only_version_accuracy": 1.0,
+    "mrr": 1.0,
+    "ndcg_at_k": 1.0,
+    "precision_at_k": 0.2,
+    "recall_at_k": 1.0,
+    "version_classification_accuracy": 1.0
+  }
+}

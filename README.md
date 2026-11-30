@@ -164,6 +164,7 @@ uv run --project backend forge research cache --clear
 # Configuration check only; --live makes one quota-consuming request
 uv run --project backend forge research doctor
 uv run --project backend forge research doctor --live
+uv run --project backend forge research evaluate --output backend/research-benchmark-baseline-m43.json
 ```
 
 - **Security & SSRF defense**: `SafeDocumentFetcher` enforces strict network boundaries: HTTP/HTTPS only, rejects private/loopback/link-local/multicast/reserved IPv4 & IPv6 destinations, eliminates DNS rebinding by pinning pre-validated IPs, limits redirects, validates content types, and bounds response streams (2 MiB limit).

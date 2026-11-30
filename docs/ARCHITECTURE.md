@@ -297,6 +297,7 @@ Provider-neutral web search interface (`SearchProvider` protocol):
 
 - **Tool registry integration**: `web_search`, `fetch_url`, `search_documentation`, and `inspect_research` are registered with strict Pydantic argument schemas and marked `read_only=True`. They operate seamlessly across `plan`, `normal`, and `autonomous` execution policies without requiring write/command approvals.
 - **CLI interface**: `forge research <query>`, `forge research fetch <url>`, `forge research show <id>`, `forge research sources <id>`, and `forge research cache (--status | --clear)`.
+- **Offline quality evaluation (M4.3)**: `research/benchmarks/m43.json` supplies versioned, network-free discovery/retrieval fixtures. `forge research evaluate` invokes the existing deterministic ranking and version classifier, keeps failed retrieval separate from discovery relevance, and emits human or JSON summaries that can be compared only when dataset version and configuration match. It measures result ordering, duplicate normalization, version labels, and evidence/citation boundary rejection; live-provider coverage and semantic claim support require manual assessment.
 - **Evidence qualification**: Provenance verification proves a citation’s source identity, URL, exact excerpt, and offsets. It is stored independently from claim support and must not be interpreted as semantic fact verification.
 
 ## Configuration and trust boundaries

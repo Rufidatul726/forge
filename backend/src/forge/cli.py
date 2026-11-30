@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 
 import typer
@@ -36,6 +37,8 @@ from forge.research import (
     FetcherError,
     ResearchQuery,
     ResearchService,
+    compare_baseline,
+    evaluate_benchmark,
 )
 from forge.research.providers.base import SearchError
 from forge.research.providers import get_search_provider
@@ -988,6 +991,40 @@ def research_query_command(
         console.print(Panel(conflicts_text, title="Identified Conflicts", border_style="yellow"))
 
     console.print(f"[dim]Research ID: {report.research_id}[/]")
+
+
+@research_app.command("evaluate")
+def research_evaluate_command(
+    case: list[str] | None = typer.Option(None, "--case", help="Benchmark case ID; repeat to select a subset."),
+    k: int = typer.Option(5, "--k", min=1, help="Ranking cutoff for @K metrics."),
+    output: Path | None = typer.Option(None, "--output", help="Write deterministic JSON results to this path."),
+    baseline: Path | None = typer.Option(None, "--baseline", help="Compare against a saved JSON evaluation."),
+) -> None:
+    """Evaluate offline research fixtures; no search provider or credential is used."""
+    try:
+        result = evaluate_benchmark(case_ids=set(case) if case else None, k=k)
+        if baseline:
+            with baseline.open(encoding="utf-8") as handle:
+                result["baseline_comparison"] = compare_baseline(result, json.load(handle))
+        if output:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        console.print(f"[red]Research evaluation failed:[/] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    metrics = result["metrics"]
+    table = Table(title=f"Research Benchmark ({result['case_count']} cases; offline)")
+    table.add_column("Metric", style="bold cyan")
+    table.add_column("Value", style="green")
+    for name, value in metrics.items():
+        table.add_row(name.replace("_", " "), "not measured" if value is None else str(value))
+    console.print(table)
+    if output:
+        console.print(f"[green]JSON results:[/] {output}")
+    if "baseline_comparison" in result:
+        console.print("Baseline deltas: " + json.dumps(result["baseline_comparison"], sort_keys=True))
+    console.print("[dim]Offline fixtures assess discovery/ranking separately from retrieval; see JSON limitations.[/]")
 
 
 @research_app.command("doctor")

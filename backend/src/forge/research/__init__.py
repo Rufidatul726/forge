@@ -27,6 +27,7 @@ from forge.research.protocols import DocumentFetcher, SearchProvider
 from forge.research.providers import get_search_provider
 from forge.research.ranking import rank_and_deduplicate_sources
 from forge.research.service import ResearchService
+from forge.research.evaluation import compare_baseline, evaluate_benchmark, load_benchmark
 from forge.research.storage import (
     ResearchStore,
     is_database_corrupted,
@@ -62,6 +63,9 @@ __all__ = [
     "rank_and_deduplicate_sources",
     "ResearchStore",
     "ResearchService",
+    "compare_baseline",
+    "evaluate_benchmark",
+    "load_benchmark",
     "is_database_corrupted",
     "quarantine_and_recover_database",
 ]
