@@ -214,6 +214,17 @@ def _ratio(numerator: int, denominator: int) -> dict[str, int | float | None]:
     return {"numerator": numerator, "denominator": denominator, "value": numerator / denominator if denominator else None}
 
 
+def _observed_search_stage_metric(results: list[dict[str, Any]], count_name: str) -> dict[str, int | float | None]:
+    """Average one recorded search-stage count without estimating missing data."""
+    observations = [
+        item["search_observations"][count_name]
+        for item in results
+        if item["search_request_success"]
+        and item["search_observations"][count_name] is not None
+    ]
+    return _ratio(sum(observations), len(observations))
+
+
 def _metrics(results: list[dict[str, Any]]) -> dict[str, Any]:
     sources = [source for item in results for source in item["sources"]]
     searched = [item for item in results if item["search_request_success"]]
@@ -221,7 +232,6 @@ def _metrics(results: list[dict[str, Any]]) -> dict[str, Any]:
     reviews = [item["answer_review"] for item in results]
     judged = [review for review in reviews if review["correctness"] is not None]
     relevance = [s for s in sources if s["review"]["relevance_grade"] is not None]
-    observed = [item for item in results if item["search_request_success"]]
     return {
         "known_reference_hit_rate": _ratio(sum(bool(i["reference_found"]) for i in searched), len(searched)),
         "search_failure_rate": _ratio(len(results) - len(searched), len(results)),
@@ -229,9 +239,9 @@ def _metrics(results: list[dict[str, Any]]) -> dict[str, Any]:
         "source_retrieval_success_rate": _ratio(sum(s["source_retrieval_status"] == "success" for s in sources), len(sources)),
         "content_evidence_eligibility_rate": _ratio(sum(s["evidence_eligible"] for s in sources), len(sources)),
         "extraction_failure_rate": _ratio(sum(s["source_retrieval_status"] == "extraction_failed" for s in sources), len(sources)),
-        "raw_results_per_successful_search": _ratio(sum(i["search_observations"]["raw_result_count"] for i in observed), len(observed)),
-        "selected_results_per_successful_search": _ratio(sum(i["search_observations"]["selected_result_count"] for i in observed), len(observed)),
-        "deduplicated_sources_per_successful_search": _ratio(sum(i["search_observations"]["deduplicated_source_count"] for i in observed), len(observed)),
+        "raw_results_per_successful_search": _observed_search_stage_metric(results, "raw_result_count"),
+        "selected_results_per_successful_search": _observed_search_stage_metric(results, "selected_result_count"),
+        "deduplicated_sources_per_successful_search": _observed_search_stage_metric(results, "deduplicated_source_count"),
         "model_judged_relevance": {"count": len(relevance), "denominator": len(sources), "mean": sum(s["review"]["relevance_grade"] for s in relevance) / len(relevance) if relevance else None},
         "answer_correctness_distribution": {key: sum(r["correctness"] == key for r in judged) for key in ("correct", "incorrect", "inconclusive")} | {"denominator": len(judged)},
         "evidence_support_distribution": {key: sum(r["evidence_support"] == key for r in judged) for key in ("supported", "partial", "insufficient")} | {"denominator": len(judged)},
@@ -265,7 +275,9 @@ async def evaluate_live(service: Any, cases: tuple = LIVE_QUERIES, *, provider: 
         if reference_doc:
             aliases.update(key for key in (normalize_url(url) for url in (reference_doc.canonical_url, reference_doc.original_url) if url) if key)
         reference_found = any(key and key in aliases for source in report.sources for key in (normalize_url(url) for url in (source.canonical_url, source.original_url) if url))
-        search_observations = {"raw_result_count": report.raw_result_count if report.raw_result_count is not None else len(sources), "selected_result_count": report.selected_result_count if report.selected_result_count is not None else len(sources), "deduplicated_source_count": report.deduplicated_source_count if report.deduplicated_source_count is not None else len(sources)}
+        # These are different pipeline stages.  The retained source list cannot
+        # reconstruct provider results or pre-retrieval selections.
+        search_observations = {"raw_result_count": report.raw_result_count, "selected_result_count": report.selected_result_count, "deduplicated_source_count": report.deduplicated_source_count}
         item = {"id": case.id, "query": case.query, "reference_url": case.reference_url, "status": report.status.value, "search_request_success": True, "reference_found": reference_found, "reference_status": reference_status, "reference_retrieval_success": reference_status == "retrieved", "search_observations": search_observations, "sources": sources, "case_field_observations": _case_field_observations(case, sources), "answer_review": blank, "diagnostics": diagnostics}
         results.append(item)
         if not provider or not model:
@@ -298,7 +310,7 @@ async def evaluate_live(service: Any, cases: tuple = LIVE_QUERIES, *, provider: 
             diagnostics.append(diagnostic)
             blank.update(reviewer="llm_judge", correctness="inconclusive", status="inconclusive", notes=f"{diagnostic['message']} Review is inconclusive.")
     completed = datetime.now(UTC)
-    output = {"schema_version": LIVE_EVALUATION_SCHEMA_VERSION, "case_set_id": case_set_id or f"sha256:{fingerprint}", "case_set_hash": fingerprint, "started_at": started.isoformat(), "completed_at": completed.isoformat(), "observed_at": completed.isoformat(), "search_provider": service.search_provider.name, "provider": service.search_provider.name, "evaluation_mode": "model_assisted" if provider and model else "observation_only", "judge_provider": getattr(provider, "name", None) if provider else None, "judge_model": model, "configuration": {"query_limit": 3, "text_limit": TEXT_LIMIT, "case_count_limit": MAX_CASE_COUNT, "refresh_cache": refresh_cache, "raw_result_metric": "provider results before query limit", "selected_result_metric": "results selected before retrieval and deduplication", "deduplicated_source_metric": "ranked sources after URL/content-hash deduplication"}, "metric_definitions": {"known_reference_hit_rate": "cases with successful search requests", "source_retrieval_success_rate": "deduplicated report sources", "content_evidence_eligibility_rate": "deduplicated report sources", "raw_results_per_successful_search": "provider results / successful search requests", "selected_results_per_successful_search": "selected results / successful search requests", "deduplicated_sources_per_successful_search": "deduplicated report sources / successful search requests"}, "cases_requested": len(case_set), "cases_completed": len(results), "query_limit": 3, "cases": results, "limitations": ["Live web and model results are not deterministic.", "A known-reference hit is not recall.", "Model judgments are model-assisted assessments, not independent ground truth.", "Exact quotation validation proves text provenance, not semantic support.", "Raw-result counts are available only when the research service records provider results; no extra search request is made."]}
+    output = {"schema_version": LIVE_EVALUATION_SCHEMA_VERSION, "case_set_id": case_set_id or f"sha256:{fingerprint}", "case_set_hash": fingerprint, "started_at": started.isoformat(), "completed_at": completed.isoformat(), "observed_at": completed.isoformat(), "search_provider": service.search_provider.name, "provider": service.search_provider.name, "evaluation_mode": "model_assisted" if provider and model else "observation_only", "judge_provider": getattr(provider, "name", None) if provider else None, "judge_model": model, "configuration": {"query_limit": 3, "text_limit": TEXT_LIMIT, "case_count_limit": MAX_CASE_COUNT, "refresh_cache": refresh_cache, "raw_result_metric": "provider results before query limit", "selected_result_metric": "results selected before retrieval and deduplication", "deduplicated_source_metric": "ranked sources after URL/content-hash deduplication"}, "metric_definitions": {"known_reference_hit_rate": "cases with successful search requests", "source_retrieval_success_rate": "deduplicated report sources", "content_evidence_eligibility_rate": "deduplicated report sources", "raw_results_per_successful_search": "recorded provider results / searches with recorded provider results", "selected_results_per_successful_search": "recorded selected results / searches with recorded selected results", "deduplicated_sources_per_successful_search": "recorded deduplicated sources / searches with recorded deduplicated sources"}, "cases_requested": len(case_set), "cases_completed": len(results), "query_limit": 3, "cases": results, "limitations": ["Live web and model results are not deterministic.", "A known-reference hit is not recall.", "Model judgments are model-assisted assessments, not independent ground truth.", "Exact quotation validation proves text provenance, not semantic support.", "Search-stage counts remain null when the research service did not record them; no extra search request or estimate is made."]}
     output["metrics"] = _metrics(results)
     output["known_target_hit_rate"] = output["metrics"]["known_reference_hit_rate"]["value"]
     return output

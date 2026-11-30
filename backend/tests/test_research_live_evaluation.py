@@ -2,8 +2,10 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from forge.research.live_evaluation import evaluate_live
-from forge.research.models import ResearchReport, ResearchSource
+from forge.research.models import ResearchReport, ResearchSource, RetrievedDocument
 
 
 def test_live_observations_keep_unjudged_results_separate():
@@ -172,3 +174,90 @@ def test_expected_domain_policy_allows_subdomains_but_not_deceptive_suffixes():
     assert _domain_matches("example.com", "example.com") is True
     assert _domain_matches("example.com.evil", "example.com") is False
     assert _domain_matches(None, "example.com") is False
+
+
+def _stage_count_service(*, raw=None, selected=None, deduplicated=None, fail_queries=()):
+    class Service:
+        search_provider = SimpleNamespace(name="test")
+
+        async def research(self, query):
+            if query.query in fail_queries:
+                raise RuntimeError("search failed")
+            return ResearchReport(
+                query=query,
+                raw_result_count=raw,
+                selected_result_count=selected,
+                deduplicated_source_count=deduplicated,
+                # Deliberately use two retained sources: these must never fill a
+                # missing provider/raw or selection-stage measurement.
+                sources=[
+                    ResearchSource(source_id="src_1", canonical_url="https://example.com/one", original_url="https://example.com/one", page_title="One", domain="example.com", retrieval_timestamp="2026-01-01", content_type="text/html", extracted_text="one", content_hash="one"),
+                    ResearchSource(source_id="src_2", canonical_url="https://example.com/two", original_url="https://example.com/two", page_title="Two", domain="example.com", retrieval_timestamp="2026-01-01", content_type="text/html", extracted_text="two", content_hash="two"),
+                ],
+            )
+
+        async def fetch_url(self, url):
+            return RetrievedDocument(canonical_url=url, original_url=url, title="Reference", domain="example.com", content_type="text/html", extracted_text="reference")
+
+    return Service()
+
+
+@pytest.mark.parametrize(
+    ("raw", "selected", "deduplicated", "expected"),
+    [
+        (5, 3, 2, {"raw_result_count": 5, "selected_result_count": 3, "deduplicated_source_count": 2}),
+        (None, 3, 2, {"raw_result_count": None, "selected_result_count": 3, "deduplicated_source_count": 2}),
+        (5, None, 2, {"raw_result_count": 5, "selected_result_count": None, "deduplicated_source_count": 2}),
+        (5, 3, None, {"raw_result_count": 5, "selected_result_count": 3, "deduplicated_source_count": None}),
+        (None, None, None, {"raw_result_count": None, "selected_result_count": None, "deduplicated_source_count": None}),
+    ],
+)
+def test_search_stage_counts_preserve_each_unavailable_measurement(raw, selected, deduplicated, expected):
+    result = asyncio.run(evaluate_live(_stage_count_service(raw=raw, selected=selected, deduplicated=deduplicated), (("one", "query", "https://example.com/reference"),)))
+    assert result["cases"][0]["search_observations"] == expected
+    for field, value in expected.items():
+        metric = result["metrics"][field.replace("_count", "s_per_successful_search") if field == "deduplicated_source_count" else field.replace("_result_count", "_results_per_successful_search")]
+        assert metric == {"numerator": value or 0, "denominator": 1 if value is not None else 0, "value": float(value) if value is not None else None}
+    assert result["cases"][0]["search_observations"]["raw_result_count"] != len(result["cases"][0]["sources"]) or raw == 2
+
+
+def test_search_stage_metric_denominators_exclude_failures_and_missing_measurements():
+    class Service:
+        search_provider = SimpleNamespace(name="test")
+        calls = 0
+
+        async def research(self, query):
+            self.calls += 1
+            if self.calls == 2:
+                raise RuntimeError("search failed")
+            counts = [(7, 3, None), (None, 2, 1)][self.calls // 3]
+            return ResearchReport(query=query, raw_result_count=counts[0], selected_result_count=counts[1], deduplicated_source_count=counts[2], sources=[])
+
+        async def fetch_url(self, url):
+            return RetrievedDocument(canonical_url=url, original_url=url, title="Reference", domain="example.com", content_type="text/html", extracted_text="reference")
+
+    cases = (("first", "first", "https://example.com/first"), ("failed", "failed", "https://example.com/failed"), ("last", "last", "https://example.com/last"))
+    result = asyncio.run(evaluate_live(Service(), cases))
+    assert result["cases"][1]["search_observations"] == {"raw_result_count": None, "selected_result_count": None, "deduplicated_source_count": None}
+    assert result["metrics"]["raw_results_per_successful_search"] == {"numerator": 7, "denominator": 1, "value": 7.0}
+    assert result["metrics"]["selected_results_per_successful_search"] == {"numerator": 5, "denominator": 2, "value": 2.5}
+    assert result["metrics"]["deduplicated_sources_per_successful_search"] == {"numerator": 1, "denominator": 1, "value": 1.0}
+
+
+def test_search_stage_null_measurements_serialize_as_json_null_and_fixture_output_is_stable(monkeypatch):
+    import forge.research.live_evaluation as live_evaluation
+
+    class FrozenDatetime:
+        @classmethod
+        def now(cls, tz):
+            return __import__("datetime").datetime(2026, 1, 1, tzinfo=tz)
+
+    monkeypatch.setattr(live_evaluation, "datetime", FrozenDatetime)
+    service = _stage_count_service()
+    cases = (("one", "query", "https://example.com/reference"),)
+    first = asyncio.run(evaluate_live(service, cases))
+    second = asyncio.run(evaluate_live(service, cases))
+    assert first == second
+    encoded = json.dumps(first)
+    assert '"raw_result_count": null' in encoded
+    assert json.loads(encoded)["metrics"]["raw_results_per_successful_search"] == {"numerator": 0, "denominator": 0, "value": None}
