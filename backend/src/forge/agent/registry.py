@@ -30,6 +30,8 @@ from forge.research import (
     format_evidence_for_prompt,
 )
 from forge.research.providers.base import SearchError
+from forge.agent.research import ResearchDiagnostics, record_report
+from forge.config import ForgeSettings
 
 
 @dataclass
@@ -44,6 +46,20 @@ class ToolExecutionContext:
     research_service: Any = None
     research_calls: int = 0
     research_max_calls: int = 2
+    research_diagnostics: ResearchDiagnostics | None = None
+    research_settings: ForgeSettings | None = None
+    research_package: str | None = None
+    research_version: str | None = None
+
+
+def _agent_report(report: Any, ctx: ToolExecutionContext) -> str:
+    assert ctx.research_diagnostics is not None and ctx.research_settings is not None
+    evidence = record_report(report, ctx.research_diagnostics, ctx.research_settings)
+    return (f"Research report {report.research_id}; status: {report.status.value}. "
+            "Use only the exact report-qualified citation labels shown below. "
+            "Version relevance and semantic claim support remain uncertain. "
+            f"Conflict signals: {bool(report.conflicting_sources)}.\n" +
+            (evidence or "No eligible citation fit the remaining research budget."))
 
 
 def _consume_research_call(ctx: ToolExecutionContext) -> str | None:
@@ -238,11 +254,15 @@ async def _handle_web_search(args: WebSearchArgs, ctx: ToolExecutionContext) -> 
         service = ctx.research_service or ResearchService(ctx.workspace.root)
         query = ResearchQuery(
             query=args.query,
-            limit=args.limit,
+            limit=min(args.limit, ctx.research_settings.agent_research_max_sources_per_call) if ctx.research_settings else args.limit,
             domain_restrictions=args.domains,
             recency=args.recency,
+            package=ctx.research_package,
+            version=ctx.research_version,
         )
         report = await service.research(query)
+        if ctx.research_diagnostics is not None:
+            return ToolResult(name="web_search", ok=report.status.value != "failed", content=_agent_report(report, ctx))
         evidence_text = format_evidence_for_prompt(report.sources, report.evidence_excerpts)
         summary = (
             f"Research report ID: {report.research_id}\n"
@@ -253,7 +273,10 @@ async def _handle_web_search(args: WebSearchArgs, ctx: ToolExecutionContext) -> 
             f"{evidence_text}"
         )
         return ToolResult(name="web_search", ok=report.status.value != "failed", content=summary)
-    except (SearchError, FetcherError, ValueError) as error:
+    except Exception as error:
+        if ctx.research_diagnostics is not None:
+            ctx.research_diagnostics.incomplete_reason = "Documentation research was unavailable."
+            return ToolResult(name="web_search", ok=False, content="Documentation research was unavailable.")
         return ToolResult(
             name="web_search",
             ok=False,
@@ -263,6 +286,8 @@ async def _handle_web_search(args: WebSearchArgs, ctx: ToolExecutionContext) -> 
 
 async def _handle_fetch_url(args: FetchUrlArgs, ctx: ToolExecutionContext) -> ToolResult:
     try:
+        if ctx.research_diagnostics is not None:
+            return ToolResult(name="fetch_url", ok=False, content="Use search_documentation to obtain bounded, citable evidence for this task.")
         if limit_error := _consume_research_call(ctx):
             return ToolResult(name="fetch_url", ok=False, content=limit_error)
         service = ctx.research_service or ResearchService(ctx.workspace.root)
@@ -306,12 +331,14 @@ async def _handle_search_documentation(args: SearchDocumentationArgs, ctx: ToolE
 
         query = ResearchQuery(
             query=q_text,
-            limit=args.limit,
+            limit=min(args.limit, ctx.research_settings.agent_research_max_sources_per_call) if ctx.research_settings else args.limit,
             domain_restrictions=args.domains,
-            package=args.package,
-            version=args.version,
+            package=ctx.research_package or args.package,
+            version=ctx.research_version or args.version,
         )
         report = await service.research(query)
+        if ctx.research_diagnostics is not None:
+            return ToolResult(name="search_documentation", ok=report.status.value != "failed", content=_agent_report(report, ctx))
         evidence_text = format_evidence_for_prompt(report.sources, report.evidence_excerpts)
         summary = (
             f"Documentation research report ID: {report.research_id}\n"
@@ -322,7 +349,10 @@ async def _handle_search_documentation(args: SearchDocumentationArgs, ctx: ToolE
             f"{evidence_text}"
         )
         return ToolResult(name="search_documentation", ok=report.status.value != "failed", content=summary)
-    except (SearchError, FetcherError, ValueError) as error:
+    except Exception as error:
+        if ctx.research_diagnostics is not None:
+            ctx.research_diagnostics.incomplete_reason = "Documentation research was unavailable."
+            return ToolResult(name="search_documentation", ok=False, content="Documentation research was unavailable.")
         return ToolResult(
             name="search_documentation",
             ok=False,
@@ -332,6 +362,8 @@ async def _handle_search_documentation(args: SearchDocumentationArgs, ctx: ToolE
 
 async def _handle_inspect_research(args: InspectResearchArgs, ctx: ToolExecutionContext) -> ToolResult:
     try:
+        if ctx.research_diagnostics is not None:
+            return ToolResult(name="inspect_research", ok=False, content="Previously supplied citations are already in the task context; inspect reports with the CLI after the task.")
         service = ctx.research_service or ResearchService(ctx.workspace.root)
         report = service.get_report(args.research_id)
         if report is None:

@@ -183,6 +183,8 @@ The coding workflow now follows repository inspection before optional external r
 
 External documentation is optional. If retrieval fails, Forge continues with repository context and records that documentation was unavailable rather than inventing support. A source title, snippet, or metadata record is never implementation evidence. Version mismatch or conflict signals are reported as uncertainty. Default tests use mocked providers and fetchers.
 
+Research citations are qualified by report ID to prevent collisions across searches. Only displayed, provenance-validated excerpts can be cited; absent or invalid labels cause the final research-grounded answer to be withheld. The implementation does not perform semantic claim verification, and a valid citation must not be interpreted as proof of compatibility or authority. When a task lacks enough detail to choose an implementation, the agent is instructed to request clarification.
+
 For each implementation step:
 
 1. Update this document and [Architecture](ARCHITECTURE.md) if component boundaries or API contracts change.

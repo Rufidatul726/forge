@@ -25,7 +25,7 @@ from forge.intelligence.retrieval import (
     ScoredFileContext,
 )
 from forge.intelligence.scanner import is_test_file
-from forge.agent.research import ResearchDiagnostics, prepare_research_context
+from forge.agent.research import ResearchDiagnostics, prepare_research_context, _extract_package_version, task_requires_research
 from forge.research import ResearchService
 from forge.providers import ModelProvider
 from forge.providers.models import (
@@ -113,6 +113,7 @@ class AgentService:
         policy: ExecutionPolicy = ExecutionPolicy.NORMAL,
         policy_config: ExecutionPolicyConfig | None = None,
         max_steps: int = MAX_AGENT_STEPS,
+        on_plan: Callable[[str], None] | None = None,
     ) -> AgentTaskResult:
         if not 1 <= max_steps <= MAX_AGENT_STEPS:
             raise ValueError(f"Agent steps must be between 1 and {MAX_AGENT_STEPS}")
@@ -120,6 +121,7 @@ class AgentService:
         active_policy = policy_config or ExecutionPolicyConfig(policy=policy)
         built_context, context, research_diagnostics = await self._build_context_with_research(task)
         research_settings = get_settings()
+        research_package, research_version = _extract_package_version(self._extract_task_text(task))
         task_id = task.session_id or uuid4().hex
 
         context_obj = ToolExecutionContext(
@@ -133,6 +135,10 @@ class AgentService:
             research_service=self._research_service,
             research_calls=1 if research_diagnostics.performed and not research_diagnostics.reused_report else 0,
             research_max_calls=research_settings.agent_research_max_calls,
+            research_diagnostics=research_diagnostics,
+            research_settings=research_settings,
+            research_package=research_package,
+            research_version=research_version,
         )
         dispatcher = ToolDispatcher(self._registry, context_obj)
 
@@ -146,7 +152,10 @@ class AgentService:
                 "You are Forge, an autonomous repository assistant. Use native tools only when "
                 "needed to inspect the workspace, search text, write files, run allowlisted commands, "
                 "or perform external documentation research. Never claim a mutation or command succeeded unless its tool result confirms it. "
-                "Ground technical claims in retrieved evidence and cite sources."
+                "Before proposing changes, explain the task, relevant files, evidence, version assumptions, uncertainties, proposed changes and verification. "
+                "For external claims cite the exact report-qualified citation label as [report_id:citation_id]; "
+                "cite only excerpts actually supplied. If evidence is insufficient or conflicting, state uncertainty. "
+                "Ask for clarification if the requested implementation is materially ambiguous."
                 f"{policy_note}\n\n"
                 f"{context}"
             ),
@@ -155,6 +164,7 @@ class AgentService:
         outcomes: list[AgentToolOutcome] = []
         tools = self._registry.get_definitions()
         is_read_only = active_policy.policy == ExecutionPolicy.PLAN
+        research_plan_acknowledged = False
 
         for _ in range(max_steps):
             response = await self._provider.generate(
@@ -167,6 +177,12 @@ class AgentService:
             )
 
             tool_calls = list(response.tool_calls)
+            if research_diagnostics.performed and response.content:
+                labels = re.findall(r"\[([0-9a-f]{16}:[0-9a-f]{8})\]", response.content)
+                if research_diagnostics.available_citations:
+                    research_plan_acknowledged |= bool(labels) and all(label in research_diagnostics.available_citations for label in labels)
+                else:
+                    research_plan_acknowledged |= bool(re.search(r"\b(unavailable|uncertain|unverified|insufficient)\b", response.content, re.I))
             # If native tool calls are empty, check for legacy text-based tool calls as fallback
             if not tool_calls and response.content:
                 parsed_call = self._parse_legacy_tool_call(response.content)
@@ -174,6 +190,7 @@ class AgentService:
                     tool_calls.append(parsed_call)
 
             if not tool_calls:
+                response = self._validate_research_answer(response, research_diagnostics)
                 included_paths = [
                     item.path
                     for item in built_context.manifest.included_items
@@ -190,6 +207,8 @@ class AgentService:
                 )
 
             # Record assistant turn with tool calls
+            if on_plan and response.content and any(call.name == "write_file" for call in tool_calls):
+                on_plan(response.content)
             messages.append(
                 ChatMessage(
                     role="assistant",
@@ -200,7 +219,11 @@ class AgentService:
 
             # Dispatch each tool call sequentially
             for call in tool_calls:
-                tool_result = await dispatcher.dispatch(call)
+                if call.name == "write_file" and research_diagnostics.performed and not research_plan_acknowledged:
+                    from forge.providers.models import ToolResult
+                    tool_result = ToolResult(name=call.name, ok=False, content="Before requesting a write, provide a plan citing supplied documentation, or explicitly acknowledge unavailable evidence.")
+                else:
+                    tool_result = await dispatcher.dispatch(call)
                 outcomes.append(
                     AgentToolOutcome(
                         name=tool_result.name,
@@ -232,6 +255,7 @@ class AgentService:
                 max_tokens=task.max_tokens,
             )
         )
+        final_response = self._validate_research_answer(final_response, research_diagnostics)
         included_paths = [
             item.path
             for item in built_context.manifest.included_items
@@ -272,7 +296,8 @@ class AgentService:
             role="system",
             content=(
                 "You are Forge, a read-only repository assistant. Answer using the supplied "
-                "workspace context when relevant. Do not claim to have modified files, run "
+                "workspace context when relevant. Cite supplied external evidence as [report_id:citation_id]; "
+                "state uncertainty when evidence is missing or conflicting. Do not claim to have modified files, run "
                 "commands, or inspected files that are not included in the context.\n\n"
                 f"{context}"
             ),
@@ -284,6 +309,7 @@ class AgentService:
                 max_tokens=task.max_tokens,
             )
         )
+        generation = self._validate_research_answer(generation, research_diagnostics)
         included_paths = [
             item.path
             for item in built_context.manifest.included_items
@@ -421,18 +447,41 @@ class AgentService:
         """
         settings = get_settings()
         task_text = self._extract_task_text(task)
-        should_reserve = settings.agent_research_max_calls > 0
-        repository_budget = 6000 - settings.agent_research_context_max_tokens if should_reserve else 6000
+        should_reserve = settings.agent_research_max_calls > 0 and task_requires_research(task_text)
+        repository_budget = 6000 - settings.agent_research_context_max_tokens - 32 if should_reserve else 6000
         built_context = self.build_context(
             task.context_paths, max_token_budget=max(64, repository_budget), task_text=task_text
         )
-        research_service = self._research_service or ResearchService(self._workspace.root, settings=settings)
-        evidence, diagnostics = await prepare_research_context(task_text, research_service, settings)
+        if should_reserve:
+            try:
+                research_service = self._research_service or ResearchService(self._workspace.root, settings=settings)
+                evidence, diagnostics = await prepare_research_context(task_text, research_service, settings)
+            except Exception:
+                evidence, diagnostics = "", ResearchDiagnostics(performed=True, incomplete_reason="documentation research was unavailable")
+        else:
+            evidence, diagnostics = "", ResearchDiagnostics(skipped_reason="task appears answerable from repository context" if settings.agent_research_max_calls else "research disabled")
         if evidence:
             context = f"{built_context.prompt_text}\n\n=== EXTERNAL RESEARCH (SEPARATE FROM REPOSITORY CONTEXT) ===\n{evidence}"
         else:
             context = built_context.prompt_text
+        if diagnostics.incomplete_reason:
+            context += "\n\nExternal research is incomplete or unavailable. Explicitly state remaining uncertainty; do not invent supporting documentation."
         return built_context, context, diagnostics
+
+    @staticmethod
+    def _validate_research_answer(response: ProviderResponse, diagnostics: ResearchDiagnostics) -> ProviderResponse:
+        """Do not present unsupported or invented references as a grounded answer."""
+        content = response.content or ""
+        labels = re.findall(r"\[([0-9a-f]{16}:[0-9a-f]{8})\]", content)
+        invalid = [label for label in labels if label not in diagnostics.available_citations]
+        legacy = re.search(r"\[S\d+\]", content, re.I)
+        diagnostics.used_citations = list(dict.fromkeys(label for label in labels if label in diagnostics.available_citations))
+        if diagnostics.performed and (invalid or legacy or (diagnostics.available_citations and not labels)):
+            diagnostics.incomplete_reason = "Answer omitted valid research citations or used an invalid citation."
+            return response.model_copy(update={"content": "Research was performed, but the answer could not be verified against the supplied citation labels. Please refine the task or inspect the research diagnostics before relying on external claims."})
+        if diagnostics.performed and not diagnostics.available_citations:
+            return response.model_copy(update={"content": content + "\n\nExternal documentation evidence was unavailable; version-specific claims remain unverified."})
+        return response
 
     def _build_context(
         self,

@@ -128,8 +128,8 @@ class ForgeSettings(BaseSettings):
             raise ValueError("AGENT_RESEARCH_MAX_SOURCES_PER_CALL must be between 1 and 20")
         if not 256 <= self.agent_research_max_chars_per_source <= 50_000:
             raise ValueError("AGENT_RESEARCH_MAX_CHARS_PER_SOURCE must be between 256 and 50000")
-        if not 64 <= self.agent_research_context_max_tokens <= 8_000:
-            raise ValueError("AGENT_RESEARCH_CONTEXT_MAX_TOKENS must be between 64 and 8000")
+        if not 64 <= self.agent_research_context_max_tokens <= 1_200:
+            raise ValueError("AGENT_RESEARCH_CONTEXT_MAX_TOKENS must be between 64 and 1200")
         if self.environment == "production" and self.search_provider == "mock":
             raise ValueError("SEARCH_PROVIDER=mock is not allowed in production")
         if self.auth_mode in {"oidc", "api_key_or_oidc"}:

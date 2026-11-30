@@ -1,4 +1,5 @@
 import asyncio
+import re
 from pathlib import Path
 import httpx
 import pytest
@@ -121,9 +122,10 @@ def test_agent_autonomous_loop_uses_search_documentation(tmp_path: Path):
                     ],
                     done=True,
                 )
+            match = re.search(r'citation="([0-9a-f]{16}:[0-9a-f]{8})"', " ".join(m.content for m in payload.messages))
             return GenerationResult(
                 model=payload.model,
-                content="Based on [S1] (docs.pydantic.dev), replace @validator with @field_validator.",
+                content=f"Based on [{match.group(1)}], replace @validator with @field_validator.",
                 done=True,
             )
 
@@ -143,7 +145,7 @@ def test_agent_autonomous_loop_uses_search_documentation(tmp_path: Path):
     )
 
     assert result.generation.content is not None
-    assert "[S1]" in result.generation.content
+    assert result.research_diagnostics["used_citations"]
     assert len(result.tool_outcomes) == 1
     assert result.tool_outcomes[0].name == "search_documentation"
     assert result.tool_outcomes[0].ok is True

@@ -332,6 +332,8 @@ The decision is intentionally conservative: repository-only tasks stay offline; 
 
 Repository context receives its priority-ordered allocation before research; a fixed suffix allocation prevents documentation from consuming the whole prompt. `AGENT_RESEARCH_MAX_CALLS`, `AGENT_RESEARCH_MAX_SOURCES_PER_CALL`, `AGENT_RESEARCH_MAX_CHARS_PER_SOURCE`, and `AGENT_RESEARCH_CONTEXT_MAX_TOKENS` bound task research. Research remains read-only and does not alter dispatcher policy, workspace approval, checkpoints, rollback, or API write capabilities.
 
+Task research and model-invoked searches share a cumulative context allowance. Citation labels include both report and citation IDs, and only exact validated excerpts that fit are supplied. The final response rejects missing or unknown citation labels when research evidence is available. This checks provenance, not whether a cited excerpt entails a claim; human review remains necessary. A cited plan or an explicit acknowledgement of missing evidence is required before a research-informed write request, which still uses the normal approval path. Direct URL and report-inspection tools are unavailable inside this bounded task path; the standalone research CLI retains them.
+
 - Keep route definitions in `backend/src/forge/api/routes/`; register them in `api/main.py`.
 - Keep API request and response schemas explicit and version routes under `/api/v1`.
 - Put domain behavior in backend services rather than route functions or React components.

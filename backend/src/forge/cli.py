@@ -208,6 +208,7 @@ def main(
                         approve_command=approve_command,
                         policy=policy_config.policy,
                         policy_config=policy_config,
+                        on_plan=lambda text: console.print(Panel(Text(text), title="Proposed plan", border_style="cyan")),
                     )
                 )
             else:
@@ -245,7 +246,9 @@ def main(
                         f"excluded: {', '.join(research.get('excluded_source_ids', [])) or 'none'}[/]"
                     )
                     if research_details:
-                        console.print(Panel(json.dumps(research, indent=2), title="Research diagnostics", border_style="dim"))
+                        console.print(Panel(Text(json.dumps(research, indent=2)), title="Research diagnostics", border_style="dim"))
+                    if research.get("incomplete_reason"):
+                        console.print(Text(f"Research uncertainty: {research['incomplete_reason']}", style="yellow"))
                 else:
                     console.print(f"[dim]Research skipped: {research.get('skipped_reason', 'not needed')}[/]")
             console.print(f"[dim]Session: {session_id}[/]")
