@@ -967,7 +967,7 @@ def research_query_command(
             src.source_type.replace("_", " "),
             src.version_relevance.replace("_", " "),
             f"{src.relevance_score:.1f}",
-            f"[{status_style}]{detail}[/{status_style}]",
+            f"[{status_style}]{detail} / {'content verified' if src.evidence_basis == 'content_verified' else 'metadata only'}[/{status_style}]",
         )
     console.print(table)
 
@@ -1133,7 +1133,7 @@ def research_sources_command(
             src.source_type,
             src.version_relevance.replace("_", " "),
             f"{src.relevance_score:.1f}",
-            src.retrieval_failure_category.value if src.retrieval_failure_category else src.retrieval_status,
+            f"{src.retrieval_failure_category.value if src.retrieval_failure_category else src.retrieval_status} / {'content verified' if src.evidence_basis == 'content_verified' else 'metadata only'}",
         )
     console.print(table)
 

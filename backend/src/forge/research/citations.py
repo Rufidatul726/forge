@@ -23,6 +23,10 @@ class CitationValidator:
             )
 
         source = sources_by_id[citation.source_id]
+        if source.retrieval_status != "success" or source.evidence_basis != "content_verified":
+            raise CitationValidationError(
+                f"Citation source {citation.source_id} is metadata-only and has no retrieved evidence"
+            )
         if source.canonical_url != citation.canonical_url:
             raise CitationValidationError(
                 f"Citation URL mismatch for {citation.source_id}: {citation.canonical_url} != {source.canonical_url}"
@@ -53,6 +57,8 @@ class CitationValidator:
         if excerpt.source_id not in sources_by_id:
             raise CitationValidationError(f"Excerpt references unknown source ID: {excerpt.source_id!r}")
         source = sources_by_id[excerpt.source_id]
+        if source.retrieval_status != "success" or source.evidence_basis != "content_verified":
+            raise CitationValidationError(f"Excerpt source {excerpt.source_id} is metadata-only")
         if excerpt.start_offset is not None and excerpt.end_offset is not None:
             if not (0 <= excerpt.start_offset <= excerpt.end_offset <= len(source.extracted_text)):
                 raise CitationValidationError(
@@ -91,7 +97,7 @@ def extract_evidence_excerpts(
     Never fabricates excerpts, titles, dates, or sections.
     """
     keywords = extract_keywords(query.query)
-    if not source.extracted_text:
+    if source.retrieval_status != "success" or source.evidence_basis != "content_verified" or not source.extracted_text:
         return []
 
     # Split text into paragraphs/sections

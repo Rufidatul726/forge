@@ -128,6 +128,8 @@ class ResearchSource(BaseModel):
     ] = "unknown"
     version_evidence: str | None = None
     version_unpinned: bool = False
+    # Metadata-only assessments come from a search result, not inspected text.
+    evidence_basis: Literal["content_verified", "metadata_only"] = "content_verified"
 
 
 class EvidenceExcerpt(BaseModel):

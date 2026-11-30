@@ -83,6 +83,7 @@ This document is the implementation checklist and handoff point for the project.
 - [x] Citation provenance is persisted separately from claim-support status; excerpt matching does not mark a factual claim verified.
 - [x] M4.2.2 deterministic version relevance labels, ranking signals, per-report persistence, and CLI source visibility. The implementation passed Windows and Ubuntu backend CI in [run 46285364972](https://github.com/Rufidatul726/forge/actions/runs/46285364972).
   - [x] M4.2.3 contextual version evidence classification: title, versioned URL paths, headings, and feature-local text are assessed without allowing unrelated version mentions to establish feature compatibility. Conflicting feature-context versions remain conservative (`unknown`), and existing report fields remain compatible.
+  - [x] M4.2.4 distinguishes retrieved content from metadata-only results in ranking, citation validation, persistence, and CLI output. A local Tavily validation of `FastAPI dependency injection in version 0.115` produced partial report `226c513ac43c4a0e`: the blocked `src_4` remained metadata-only and produced no citation. Local backend tests passed (380 passed, 3 skipped); no CI run was recorded for this change.
   - [x] Use public HTTPX and httpcore transport interfaces, with explicit test-only injection.
   - [x] Exercise DNS pinning, HTTP Host, SNI, certificate rejection, and redirect validation with deterministic fixtures.
   - [x] Escape and bound source metadata in agent tool output, including misleading citation labels.

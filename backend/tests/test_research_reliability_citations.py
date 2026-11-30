@@ -98,6 +98,18 @@ def test_citation_validator_rejects_out_of_bounds_offsets():
         CitationValidator.validate_citation(citation, {"src_1": source})
 
 
+def test_citation_validator_rejects_metadata_only_source_even_with_text():
+    source = make_source("src_4", "A provider snippet must not become a citation.")
+    source.retrieval_status = "failed"
+    source.evidence_basis = "metadata_only"
+    citation = Citation(source_id="src_4", source_title=source.page_title,
+        canonical_url=source.canonical_url, domain=source.domain,
+        retrieval_date=source.retrieval_timestamp,
+        relevant_excerpt="A provider snippet must not become a citation.")
+    with pytest.raises(CitationValidationError, match="metadata-only"):
+        CitationValidator.validate_citation(citation, {"src_4": source})
+
+
 def test_extract_evidence_excerpts_preserves_traceable_offsets_when_truncated():
     """When a paragraph exceeds 1200 chars and is truncated, offsets strictly match the excerpt."""
     long_paragraph = "KeywordMatch: " + ("abcdefghij " * 200)  # > 2000 chars

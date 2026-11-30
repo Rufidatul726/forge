@@ -134,7 +134,7 @@ class ResearchService:
                         source_id=source_id, canonical_url=sanitize_url_credentials(doc.canonical_url), original_url=sanitize_url_credentials(doc.original_url),
                         page_title=doc.title or item.title, domain=doc.domain or item.domain,
                         retrieval_timestamp=doc.retrieval_timestamp, content_type=doc.content_type,
-                        extracted_text="", content_hash="", retrieval_status="extraction_failed",
+                        extracted_text="", content_hash="", retrieval_status="extraction_failed", evidence_basis="metadata_only",
                         search_rank=item.rank, source_type=item.source_type,
                         retrieval_failure_category=RetrievalFailureCategory.EXTRACTION_FAILURE,
                     ))
@@ -176,7 +176,7 @@ class ResearchService:
                         content_type="text/plain",
                         extracted_text="",
                         content_hash="",
-                        retrieval_status="failed",
+                        retrieval_status="failed", evidence_basis="metadata_only",
                         retrieval_http_status=exc.http_status,
                         retrieval_failure_category=exc.category,
                         search_rank=item.rank,
@@ -192,7 +192,7 @@ class ResearchService:
                 raw_sources.append(ResearchSource(
                     source_id=source_id, canonical_url=sanitize_url_credentials(item.url), original_url=sanitize_url_credentials(item.url),
                     page_title=item.title, domain=domain, retrieval_timestamp=datetime.now(UTC).isoformat(),
-                    content_type="text/plain", extracted_text="", content_hash="", retrieval_status="failed",
+                    content_type="text/plain", extracted_text="", content_hash="", retrieval_status="failed", evidence_basis="metadata_only",
                     retrieval_failure_category=RetrievalFailureCategory.REQUEST_FAILURE,
                     search_rank=item.rank, source_type=item.source_type, extraction_warnings=[public_error],
                 ))

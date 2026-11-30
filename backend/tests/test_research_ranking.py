@@ -257,3 +257,21 @@ def test_contextual_version_ranking_is_deterministic():
     first = [(item.source_id, item.relevance_score) for item in rank_and_deduplicate_sources(sources, query)]
     second = [(item.source_id, item.relevance_score) for item in rank_and_deduplicate_sources(sources, query)]
     assert first == second
+
+
+def test_metadata_only_version_label_is_not_content_verified_or_ranked_as_evidence():
+    query = ResearchQuery(query="FastAPI dependency injection", version="0.115")
+    retrieved = ResearchSource(source_id="src_1", canonical_url="https://docs.example.com/deps", original_url="https://docs.example.com/deps",
+        page_title="FastAPI Dependencies", domain="docs.example.com", retrieval_timestamp="2026-01-01", content_type="text/html",
+        extracted_text="FastAPI dependency injection.", content_hash="retrieved", search_rank=2)
+    blocked = ResearchSource(source_id="src_2", canonical_url="https://medium.example.com/fastapi-0115", original_url="https://medium.example.com/fastapi-0115",
+        page_title="FastAPI 0.115 dependency injection", domain="medium.example.com", retrieval_timestamp="2026-01-01", content_type="text/plain",
+        extracted_text="", content_hash="", retrieval_status="failed", evidence_basis="metadata_only", search_rank=1)
+
+    ranked = rank_and_deduplicate_sources([blocked, retrieved], query)
+    assert ranked[0].source_id == "src_1"
+    assert blocked.version_relevance == "feature_relevant"
+    assert blocked.version_status == "unknown"
+    assert blocked.version_relevance != "version_specific"
+    assert "content_relevance" not in blocked.ranking_signals
+    assert "version_match" not in blocked.ranking_signals

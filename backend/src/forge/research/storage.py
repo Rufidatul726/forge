@@ -258,6 +258,16 @@ def init_store_schema(conn: sqlite3.Connection) -> None:
             "INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (3, ?);",
             (datetime.now(UTC).isoformat(),),
         )
+        current_version = 3
+    if current_version < 4:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(research_query_sources)")}
+        if "evidence_basis" not in columns:
+            conn.execute("ALTER TABLE research_query_sources ADD COLUMN evidence_basis TEXT NOT NULL DEFAULT 'content_verified';")
+        conn.execute("UPDATE research_query_sources SET evidence_basis = 'metadata_only' WHERE source_id IN (SELECT id FROM research_sources WHERE retrieval_status != 'success');")
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (4, ?);",
+            (datetime.now(UTC).isoformat(),),
+        )
 
     # Ensure start_offset and end_offset exist in citations table
     try:
@@ -282,6 +292,7 @@ def init_store_schema(conn: sqlite3.Connection) -> None:
         ("version_status", "TEXT NOT NULL DEFAULT 'unknown'"),
         ("version_relevance", "TEXT NOT NULL DEFAULT 'unknown'"),
         ("version_evidence", "TEXT"), ("version_unpinned", "INTEGER NOT NULL DEFAULT 0"),
+        ("evidence_basis", "TEXT NOT NULL DEFAULT 'content_verified'"),
     ):
         if name not in columns:
             conn.execute(f"ALTER TABLE research_query_sources ADD COLUMN {name} {declaration}")
@@ -483,11 +494,11 @@ class ResearchStore:
                         """
                         INSERT OR REPLACE INTO research_query_sources
                         (query_id, source_id, rank_order, requested_version, detected_version,
-                         version_status, version_relevance, version_evidence, version_unpinned)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+                         version_status, version_relevance, version_evidence, version_unpinned, evidence_basis)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                         """,
                         (query_id, f"{report.research_id}:{s.source_id}", rank_idx, s.requested_version, s.detected_version,
-                         s.version_status, s.version_relevance, s.version_evidence, int(s.version_unpinned)),
+                         s.version_status, s.version_relevance, s.version_evidence, int(s.version_unpinned), s.evidence_basis),
                     )
 
                 # 3. Save Report
@@ -634,7 +645,7 @@ class ResearchStore:
                        s.source_type, s.extraction_warnings, s.ranking_signals,
                        s.retrieval_http_status, s.retrieval_failure_category,
                        qs.requested_version, qs.detected_version, qs.version_status,
-                       qs.version_relevance, qs.version_evidence, qs.version_unpinned
+                       qs.version_relevance, qs.version_evidence, qs.version_unpinned, qs.evidence_basis
                 FROM research_sources s
                 JOIN research_query_sources qs ON s.id = qs.source_id
                 WHERE qs.query_id = ?
@@ -665,7 +676,7 @@ class ResearchStore:
                         retrieval_http_status=s_row[16], retrieval_failure_category=s_row[17],
                         requested_version=s_row[18], detected_version=s_row[19],
                         version_status=s_row[20], version_relevance=s_row[21], version_evidence=s_row[22],
-                        version_unpinned=bool(s_row[23]),
+                        version_unpinned=bool(s_row[23]), evidence_basis="metadata_only" if s_row[10] != "success" else (s_row[24] or "content_verified"),
                     )
                 )
 

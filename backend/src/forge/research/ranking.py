@@ -48,9 +48,11 @@ def classify_version(source: ResearchSource, query: ResearchQuery) -> None:
     source.requested_version = requested
     path = urlsplit(source.canonical_url).path
     source.version_unpinned = bool(re.search(r"(?:^|/)(?:latest|stable|current)(?:/|$)", path, re.I))
+    metadata_only = source.evidence_basis == "metadata_only" or source.retrieval_status != "success"
     all_candidates = _version_mentions(source.page_title, "Title")
     all_candidates.extend((m.group(1).lstrip("v"), f"URL path: {m.group(1)}") for m in _URL_VERSION_PATTERN.finditer(path))
-    all_candidates.extend(_version_mentions(source.extracted_text, "Retrieved text"))
+    if not metadata_only:
+        all_candidates.extend(_version_mentions(source.extracted_text, "Retrieved text"))
     all_versions = {version for version, _ in all_candidates}
     source.detected_version = next(iter(all_versions)) if len(all_versions) == 1 else None
     source.version_evidence = all_candidates[0][1] if source.detected_version else None
@@ -60,6 +62,14 @@ def classify_version(source: ResearchSource, query: ResearchQuery) -> None:
         return
 
     fallback_relevance = _feature_relevance(source, query, requested)
+    # Search titles/URLs are useful metadata, but cannot prove version
+    # compatibility or constitute inspected-document evidence.
+    if metadata_only:
+        source.version_status = "unknown"
+        source.version_relevance = fallback_relevance
+        if source.version_evidence:
+            source.version_evidence = f"Metadata only: {source.version_evidence}"
+        return
     feature_terms = _feature_terms(query, requested)
     relevant = _contextual_version_mentions(source, feature_terms)
     # A versioned documentation path supports a feature-relevant page, but it
@@ -220,7 +230,8 @@ def _feature_relevance(source: ResearchSource, query: ResearchQuery, requested: 
         framework = next((term for term in ordered_terms if term in terms), terms[0])
         framework = [framework]
     features = [term for term in terms if term not in framework]
-    text = {_stem(term.lower()) for term in re.findall(r"[a-zA-Z0-9_-]+", f"{source.page_title} {source.extracted_text}")}
+    content = source.extracted_text if source.retrieval_status == "success" and source.evidence_basis == "content_verified" else ""
+    text = {_stem(term.lower()) for term in re.findall(r"[a-zA-Z0-9_-]+", f"{source.page_title} {content}")}
     if not any(term in text for term in features):
         return "unknown"
     return "feature_relevant" if any(term in text for term in framework) else "general_background"
@@ -282,6 +293,13 @@ def compute_ranking_signals(source: ResearchSource, query: ResearchQuery) -> dic
     title_hits = sum(1 for kw in keywords if kw in title_lower)
     if title_hits > 0:
         signals["title_relevance"] = round((title_hits / max(1, len(keywords))) * 30.0, 2)
+
+    # Metadata-only hits retain title/domain/rank signals, but cannot earn
+    # relevance from headings or extracted content that was never available.
+    if source.evidence_basis == "metadata_only" or source.retrieval_status != "success":
+        if source.search_rank and source.search_rank > 0:
+            signals["search_engine_rank"] = round(10.0 / source.search_rank, 2)
+        return signals
 
     # 2. Heading keyword matches
     heading_hits = 0
@@ -366,9 +384,11 @@ def rank_and_deduplicate_sources(
 
         deduped.append(src)
 
-    # Deterministic sort: descending score, ascending search_rank, ascending canonical_url
+    # Retrieved evidence precedes metadata-only results. This is provenance
+    # ordering rather than an arbitrary score penalty.
     deduped.sort(
         key=lambda s: (
+            0 if s.evidence_basis == "content_verified" and s.retrieval_status == "success" else 1,
             -s.relevance_score,
             s.search_rank if s.search_rank is not None else 999,
             s.canonical_url,
