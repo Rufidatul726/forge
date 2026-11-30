@@ -163,10 +163,18 @@ class ResearchService:
             except asyncio.CancelledError:
                 raise
             except FetcherError as exc:
-                logger.warning("Failed retrieving search result %s: %s", rank_idx, exc.category.value)
+                logger.warning(
+                    "Failed retrieving %s (%s): %s",
+                    source_id,
+                    item.domain or urlsplit(item.url).netloc.lower(),
+                    exc.category.value,
+                )
                 public_error = exc.public_message
                 domain = item.domain or urlsplit(item.url).netloc.lower()
-                report.warnings.append(f"{source_id} ({domain}): {public_error} [{exc.category.value}].")
+                diagnostic = exc.category.value
+                if exc.http_status is not None:
+                    diagnostic += f"; HTTP {exc.http_status}"
+                report.warnings.append(f"{source_id} ({domain}): {public_error} [{diagnostic}].")
                 # Keep a failed source record without treating snippets as evidence.
                 raw_sources.append(
                     ResearchSource(
@@ -188,7 +196,7 @@ class ResearchService:
                     )
                 )
             except Exception:
-                logger.warning("Failed retrieving search result %s", rank_idx)
+                logger.warning("Failed retrieving %s", source_id)
                 domain = item.domain or urlsplit(item.url).netloc.lower()
                 public_error = "Document retrieval failed."
                 report.warnings.append(f"{source_id} ({domain}): {public_error} [request_failure].")

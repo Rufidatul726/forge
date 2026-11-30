@@ -1219,6 +1219,9 @@ def research_sources_command(
     table.add_column("Score", style="yellow")
     table.add_column("Status", style="dim")
     for src in report.sources:
+        detail = src.retrieval_failure_category.value.replace("_", " ") if src.retrieval_failure_category else src.retrieval_status
+        if src.retrieval_http_status:
+            detail += f" (HTTP {src.retrieval_http_status})"
         table.add_row(
             src.source_id,
             src.page_title[:40],
@@ -1226,7 +1229,7 @@ def research_sources_command(
             src.source_type,
             src.version_relevance.replace("_", " "),
             f"{src.relevance_score:.1f}",
-            f"{src.retrieval_failure_category.value if src.retrieval_failure_category else src.retrieval_status} / {'content verified' if src.evidence_basis == 'content_verified' else 'metadata only'}",
+            f"{detail} / {'content verified' if src.evidence_basis == 'content_verified' else 'metadata only'}",
         )
     console.print(table)
 

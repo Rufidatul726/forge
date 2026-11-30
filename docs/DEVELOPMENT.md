@@ -224,6 +224,13 @@ uv run --project backend --extra dev pytest backend\tests\test_research_persiste
 
 ## Troubleshooting
 
+- **Research reports a partial result:** Search and page retrieval are separate. A
+  source warning identifies the stable source ID and, when available, its safe
+  failure category and HTTP status. Use `forge research sources <research_id>`
+  to inspect saved sources and `forge research fetch "<url>"` to retry one page.
+  Historical reports retain the diagnostics recorded at the time. On November
+  30, 2026, an isolated fetch of the reported Stack Overflow question returned
+  HTTP 403; access to that page remains subject to the remote site's policy.
 - **Frontend reports API offline:** Start the backend and check `VITE_API_BASE_URL` and `CORS_ORIGINS`. The frontend dev origin must be in the backend CORS list.
 - **Provider secrets do not show as configured:** Put them in `backend/.env.local`, restart the backend, and do not prefix backend secrets with `VITE_`.
 - **Missing Python dependencies:** Run `uv sync --project backend --extra dev` from the repository root.

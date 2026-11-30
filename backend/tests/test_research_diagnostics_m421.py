@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from forge.research.fetcher import FetcherError, SafeDocumentFetcher
-from forge.research.models import ResearchQuery, RetrievalFailureCategory, SearchResult
+from forge.research.models import ResearchQuery, RetrievalFailureCategory, RetrievedDocument, SearchResult
 from forge.research.providers.mock import MockSearchProvider
 from forge.research.service import ResearchService
 
@@ -114,3 +114,41 @@ async def test_extraction_failure_and_mixed_sources_persist_safe_diagnostics(tmp
     persisted = {source.source_id: source for source in reloaded.sources}
     assert persisted["src_1"].retrieval_http_status == 403
     assert persisted["src_3"].retrieval_failure_category == RetrievalFailureCategory.EXTRACTION_FAILURE
+
+
+@pytest.mark.anyio
+async def test_failure_warning_uses_stable_source_id_after_ranking(tmp_path: Path):
+    """A retrieval ordinal is never exposed as though it were a ranked source ID."""
+    hits = [
+        SearchResult(
+            url=f"https://example.com/{index}", title=f"Document {index}", snippet="",
+            # Deliberately make provider ranks differ from retrieval order.
+            rank=6 - index, domain="example.com",
+        )
+        for index in range(1, 6)
+    ]
+    service = ResearchService(tmp_path, search_provider=MockSearchProvider(canned_results=hits))
+
+    async def fetch(url: str) -> RetrievedDocument:
+        if url.endswith("/5"):
+            raise FetcherError(
+                "403 from remote site",
+                public_message="Access forbidden by the remote site",
+                category=RetrievalFailureCategory.ACCESS_FORBIDDEN,
+                http_status=403,
+            )
+        return RetrievedDocument(
+            canonical_url=url, original_url=url, title="Useful document", domain="example.com",
+            content_type="text/plain", extracted_text="keyword evidence", content_hash=url,
+        )
+
+    service.fetch_url = fetch
+    report = await service.research(ResearchQuery(query="keyword", limit=5))
+
+    failed = next(source for source in report.sources if source.retrieval_status == "failed")
+    assert failed.source_id == "src_5"
+    assert failed.search_rank == 1
+    assert any(
+        warning == "src_5 (example.com): Access forbidden by the remote site [access_forbidden; HTTP 403]."
+        for warning in report.warnings
+    )
