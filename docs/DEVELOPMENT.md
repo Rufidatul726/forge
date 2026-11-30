@@ -219,11 +219,9 @@ uv run --project backend --extra dev pytest backend\tests\test_research_reliabil
 uv run --project backend --extra dev pytest backend\tests\test_research_persistence_hardening.py
 ```
 
-### Research security limitations and guarantees
-
 ### Agent research configuration (M4.4)
 
-The agent uses the existing configured search provider only when a task has an external-documentation cue. No provider or paid credential is required for ordinary repository tasks. These optional backend environment settings have safe defaults:
+The initial agent research decision uses external-documentation cues; a model in the autonomous loop may also request research. A provider is not mandatory for repository-only work. These optional backend environment settings have safe defaults:
 
 - `AGENT_RESEARCH_MAX_CALLS=2`
 - `AGENT_RESEARCH_MAX_SOURCES_PER_CALL=5`
@@ -235,6 +233,8 @@ Use `forge --agent --research-details -p "..."` to inspect task-level research d
 Specify the intended dependency, behavior, and target route when requesting a change. Diagnostics distinguish report-qualified source IDs, available citations, and citations actually present in the final answer. Citation matching establishes provenance only; it does not prove the claim or source authority. A source with unknown version relevance cannot establish version compatibility. Search results can include third-party sources; a successful fetch does not mean official documentation was consulted.
 
 `--research-details` includes a bounded title and excerpt, per-source exclusion reasons, query and report IDs, version classifications, quota denials, and whether the agent step limit was reached. The initial documentation query is a heuristic: inspect it when results are irrelevant. Recognized package names use an official-domain filter for that initial query; failed retrieval stays a failure and the agent may use a remaining call to search more broadly. A source-level version classification is not proof that a particular excerpt supports a version-specific claim.
+
+### Research security limitations and guarantees
 
 - **SSRF and IP filtering:** Blocks loopback, private, link-local, multicast, cloud metadata (AWS, Azure, Alibaba), and non-global IP addresses. DNS pinning prevents DNS rebinding between check and connect. *Limitation:* Does not inspect or block requests passing through external, publicly accessible proxy chains or open redirects on remote legitimate third-party services.
 - **Prompt-injection defense:** Applies delimiter armoring, HTML/XML angle bracket escaping, and chat control token defanging to ensure retrieved content remains enclosed passive data. *Limitation:* Prompt-injection boundaries reduce risk and contain structure, but do not provide an absolute mathematical guarantee against indirect semantic injection or LLM manipulation.

@@ -175,17 +175,17 @@ Ollama, Gemini, and OpenRouter adapters support model listing, non-streaming gen
 
 **Done when:** a reproducible release pipeline and deployment instructions exist, with security controls enabled by default.
 
-## Change checklist
-
 ## M4.4: Research-integrated coding workflow
 
-The coding workflow now follows repository inspection before optional external research. For a request such as `forge --agent -p "Use FastAPI 0.115 documentation to add a dependency"`, Forge passes the detected package/version to the existing research service, includes only verified retrieved excerpts in a marked external section, and retains the normal write preview and approval gate. `--research-details` prints report IDs, queries, included/excluded source IDs, citations, reuse status, and budget use; ordinary output remains concise.
+The agent builds repository context before optional external research. For a task referencing FastAPI 0.115 documentation, Forge passes the detected package/version to the existing research service and includes eligible retrieved excerpts in a separate external section. `--research-details` prints report IDs, queries, included/excluded source IDs, citations, reuse status, and budget use; ordinary output remains concise. In normal policy, writes retain the existing preview and approval gate; explicit autonomous permissions follow the existing autonomous policy.
 
-External documentation is optional. If retrieval fails, Forge continues with repository context and records that documentation was unavailable rather than inventing support. A source title, snippet, or metadata record is never implementation evidence. Version mismatch or conflict signals are reported as uncertainty. Default tests use mocked providers and fetchers.
+External documentation is optional. If retrieval fails, Forge continues with repository context and records that documentation was unavailable. A source title, snippet, or metadata record is never document evidence. Version mismatch or conflict signals are reported as uncertainty. Default tests use mocked providers and fetchers; the model can still generate unsupported text, so outputs require review.
 
 Research citations are qualified by report ID to prevent collisions across searches. Only displayed, provenance-validated excerpts can be cited; absent or invalid labels cause the final research-grounded answer to be withheld. The implementation does not perform semantic claim verification, and a valid citation must not be interpreted as proof of compatibility or authority. When a task lacks enough detail to choose an implementation, the agent is instructed to request clarification.
 
 The agent now makes one bounded, no-tools attempt to repair an answer with missing or invalid labels, then withholds it if validation still fails. A short clarification question is allowed without a citation. Tool-step and research-call exhaustion are reported separately. These checks do not determine whether a citation actually entails a claim, and model-generated wording still requires review.
+
+## Change checklist
 
 For each implementation step:
 

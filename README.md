@@ -125,11 +125,20 @@ uv run --project backend forge context "Add validation to user registration"
 Ollama, Gemini, and OpenRouter support bounded text generation, native structured tool calling (including streaming structured tool calls), and real-time streaming through the backend provider interface and authenticated API. Set `DEFAULT_MODEL` to `ollama`, `gemini`, or `openrouter` to select the generation provider. `POST /api/v1/agent/tasks/stream` streams responses via Server-Sent Events, and the web UI supports real-time streaming responses with typing indicators. `forge -p ...` runs a bounded, read-only repository task and persists it to a local session.
 
 Add `--agent` to enable a bounded CLI tool loop with native structured tool calling:
+
 - **Normal mode** (default): reads (`read_file`, `search_text`, `search_symbols`, `list_files`) are automatic; file writes (`write_file`) and allowlisted command execution (`run_command`) require separate interactive approval for each action.
 - **Plan mode** (`--plan --agent` or `--policy plan`): read-only; attempts to modify files or execute commands are strictly blocked by policy without prompting for approval.
 - **Autonomous mode** (`--policy autonomous`): allows only explicitly permitted actions to execute without interactive approval (`--allow-tool <tool>`). Autonomous permissions are disabled by default and can be configured through global (`~/.forge/config.json`) and project (`.forge/config.json`) settings.
 
 All tool calls are dispatched through `ToolRegistry` and strictly validated against parameter schemas (unexpected fields are forbidden). HTTP agent endpoints remain strictly read-only. Repository context selection allocates token budgets across nested `FORGE.md`/`AGENTS.md` instructions, file inventories, and requested context files while honoring `.gitignore` and sensitive file exclusions.
+
+For an external documentation question, run a read-only plan with research diagnostics:
+
+```powershell
+uv run --project backend forge --agent --plan --research-details -p "Explain how FastAPI 0.115 dependency injection relates to this repository; identify relevant files and cite the documentation."
+```
+
+Research uses the configured search provider and may consume provider quota. The initial search decision and version classifications are heuristic; a source citation verifies excerpt provenance, not a claim's truth or compatibility. In normal agent mode, proposed writes show a diff and require approval; explicit autonomous permissions follow the autonomous policy described above. See [Development](docs/DEVELOPMENT.md) for limits, diagnostics, and security boundaries.
 
 ### Web research and evidence-grounded coding (Forge M4)
 
