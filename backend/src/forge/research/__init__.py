@@ -21,6 +21,7 @@ from forge.research.models import (
     RetrievalFailureCategory,
     RetrievedDocument,
     SearchResult,
+    has_verified_content,
 )
 from forge.research.protocols import DocumentFetcher, SearchProvider
 from forge.research.providers import get_search_provider
@@ -44,6 +45,7 @@ __all__ = [
     "RetrievalFailureCategory",
     "RetrievedDocument",
     "SearchResult",
+    "has_verified_content",
     "DocumentFetcher",
     "SearchProvider",
     "ResearchCache",

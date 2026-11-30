@@ -21,6 +21,7 @@ from forge.research.models import (
     ResearchReport,
     ResearchSource,
     ResearchStatus,
+    has_verified_content,
 )
 
 logger = logging.getLogger("forge.research.storage")
@@ -421,6 +422,19 @@ class ResearchStore:
 
     def save_report(self, report: ResearchReport) -> None:
         """Persist a complete research report, query, sources, excerpts, and citations atomically."""
+        # A report can be supplied by callers other than ResearchService.  Make
+        # the durable boundary at least as strict as the live retrieval path.
+        # Metadata-only entries retain search metadata but never retain text or
+        # child evidence records that could later be mistaken for retrieval.
+        verified_sources = {
+            source.source_id: source for source in report.sources if has_verified_content(source)
+        }
+        # Do not rewrite historical offset-less excerpt records here. Prompt
+        # formatting independently validates them before use. At persistence,
+        # the boundary requirement is that metadata-only sources never own
+        # evidence children.
+        valid_excerpts = [excerpt for excerpt in report.evidence_excerpts if excerpt.source_id in verified_sources]
+        valid_citations = [citation for citation in report.citations if citation.source_id in verified_sources]
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE;")
             try:
@@ -447,6 +461,8 @@ class ResearchStore:
 
                 # 2. Save Sources and query_sources links
                 for rank_idx, s in enumerate(report.sources, start=1):
+                    content_verified = has_verified_content(s)
+                    evidence_basis = "content_verified" if content_verified else "metadata_only"
                     clean_s_canonical = sanitize_url_credentials(s.canonical_url)
                     clean_s_original = sanitize_url_credentials(s.original_url)
                     conn.execute(
@@ -478,8 +494,8 @@ class ResearchStore:
                             s.publication_or_modification_date,
                             s.retrieval_timestamp,
                             s.content_type,
-                            s.extracted_text,
-                            s.content_hash,
+                            s.extracted_text if content_verified else "",
+                            s.content_hash if content_verified else "",
                             s.retrieval_status,
                             s.search_rank,
                             s.relevance_score,
@@ -498,7 +514,7 @@ class ResearchStore:
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                         """,
                         (query_id, f"{report.research_id}:{s.source_id}", rank_idx, s.requested_version, s.detected_version,
-                         s.version_status, s.version_relevance, s.version_evidence, int(s.version_unpinned), s.evidence_basis),
+                         s.version_status, s.version_relevance, s.version_evidence, int(s.version_unpinned), evidence_basis),
                     )
 
                 # 3. Save Report
@@ -526,7 +542,7 @@ class ResearchStore:
                 )
 
                 # 4. Save Evidence Excerpts
-                for exc in report.evidence_excerpts:
+                for exc in valid_excerpts:
                     conn.execute(
                         """
                         INSERT OR REPLACE INTO evidence_excerpts
@@ -549,7 +565,7 @@ class ResearchStore:
                     )
 
                 # 5. Save Citations
-                for cit in report.citations:
+                for cit in valid_citations:
                     clean_cit_url = sanitize_url_credentials(cit.canonical_url)
                     conn.execute(
                         """
@@ -655,6 +671,10 @@ class ResearchStore:
             )
             sources: list[ResearchSource] = []
             for s_row in s_cursor.fetchall():
+                content_verified = (
+                    s_row[10] == "success" and s_row[24] == "content_verified"
+                    and bool((s_row[8] or "").strip()) and bool(s_row[9])
+                )
                 sources.append(
                     ResearchSource(
                         source_id=s_row[0].removeprefix(f"{r_id}:"),
@@ -665,8 +685,8 @@ class ResearchStore:
                         publication_or_modification_date=s_row[5],
                         retrieval_timestamp=s_row[6],
                         content_type=s_row[7],
-                        extracted_text=s_row[8],
-                        content_hash=s_row[9],
+                        extracted_text=s_row[8] if content_verified else "",
+                        content_hash=s_row[9] if content_verified else "",
                         retrieval_status=s_row[10],
                         search_rank=s_row[11],
                         relevance_score=s_row[12],
@@ -676,7 +696,8 @@ class ResearchStore:
                         retrieval_http_status=s_row[16], retrieval_failure_category=s_row[17],
                         requested_version=s_row[18], detected_version=s_row[19],
                         version_status=s_row[20], version_relevance=s_row[21], version_evidence=s_row[22],
-                        version_unpinned=bool(s_row[23]), evidence_basis="metadata_only" if s_row[10] != "success" else (s_row[24] or "content_verified"),
+                        version_unpinned=bool(s_row[23]),
+                        evidence_basis="content_verified" if content_verified else "metadata_only",
                     )
                 )
 
@@ -737,12 +758,16 @@ class ResearchStore:
                     )
                 )
 
+            verified_sources = {source.source_id: source for source in sources if has_verified_content(source)}
+            valid_excerpts = [excerpt for excerpt in excerpts if excerpt.source_id in verified_sources]
+            valid_citations = [citation for citation in citations if citation.source_id in verified_sources]
+
             return ResearchReport(
                 research_id=r_id,
                 query=query_obj,
                 sources=sources,
-                evidence_excerpts=excerpts,
-                citations=citations,
+                evidence_excerpts=valid_excerpts,
+                citations=valid_citations,
                 verified_facts=json.loads(v_facts),
                 inferences=json.loads(infs),
                 recommendations=json.loads(recs),

@@ -4,7 +4,7 @@ import html
 import re
 from typing import Any
 
-from forge.research.models import Citation, EvidenceExcerpt, ResearchQuery, ResearchSource
+from forge.research.models import Citation, EvidenceExcerpt, ResearchQuery, ResearchSource, has_verified_content
 from forge.research.ranking import extract_keywords
 
 
@@ -23,7 +23,7 @@ class CitationValidator:
             )
 
         source = sources_by_id[citation.source_id]
-        if source.retrieval_status != "success" or source.evidence_basis != "content_verified":
+        if not has_verified_content(source):
             raise CitationValidationError(
                 f"Citation source {citation.source_id} is metadata-only and has no retrieved evidence"
             )
@@ -57,7 +57,7 @@ class CitationValidator:
         if excerpt.source_id not in sources_by_id:
             raise CitationValidationError(f"Excerpt references unknown source ID: {excerpt.source_id!r}")
         source = sources_by_id[excerpt.source_id]
-        if source.retrieval_status != "success" or source.evidence_basis != "content_verified":
+        if not has_verified_content(source):
             raise CitationValidationError(f"Excerpt source {excerpt.source_id} is metadata-only")
         if excerpt.start_offset is not None and excerpt.end_offset is not None:
             if not (0 <= excerpt.start_offset <= excerpt.end_offset <= len(source.extracted_text)):
@@ -97,7 +97,7 @@ def extract_evidence_excerpts(
     Never fabricates excerpts, titles, dates, or sections.
     """
     keywords = extract_keywords(query.query)
-    if source.retrieval_status != "success" or source.evidence_basis != "content_verified" or not source.extracted_text:
+    if not has_verified_content(source):
         return []
 
     # Split text into paragraphs/sections
@@ -291,17 +291,25 @@ def format_evidence_for_prompt(
     ]
 
     excerpts_by_source: dict[str, list[EvidenceExcerpt]] = {}
+    verified_sources = {src.source_id: src for src in sources if has_verified_content(src)}
     for exc in excerpts:
+        try:
+            CitationValidator.validate_excerpt(exc, verified_sources)
+        except CitationValidationError:
+            # Persisted/external report data is untrusted too.  Never render an
+            # excerpt unless it is exact text from a verified source.
+            continue
         excerpts_by_source.setdefault(exc.source_id, []).append(exc)
 
     sections = ["\n".join(lines)]
     remaining = max_chars - len(sections[0])
     closing = "\n</untrusted_evidence>\n"
-    for idx, src in enumerate(sources, start=1):
-        if src.retrieval_status != "success":
+    for src in sources:
+        if not has_verified_content(src):
             continue
         clean_source_id = escape_metadata_field(src.source_id, max_length=128)
-        clean_label = f"[S{idx}]"
+        source_number = src.source_id.removeprefix("src_")
+        clean_label = f"[S{source_number}]" if source_number.isdigit() else f"[{clean_source_id}]"
         clean_title = escape_metadata_field(src.page_title, max_length=500)
         clean_url = escape_metadata_field(src.canonical_url, max_length=1000)
         clean_domain = escape_metadata_field(src.domain, max_length=255)

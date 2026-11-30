@@ -132,6 +132,21 @@ class ResearchSource(BaseModel):
     evidence_basis: Literal["content_verified", "metadata_only"] = "content_verified"
 
 
+def has_verified_content(source: ResearchSource) -> bool:
+    """Return whether a source may be used as retrieved document evidence.
+
+    ``evidence_basis`` is persisted metadata and therefore must not, on its
+    own, grant the right to put text into a prompt or citation.  The content
+    also has to be the non-empty result of a successful extraction.
+    """
+    return (
+        source.evidence_basis == "content_verified"
+        and source.retrieval_status == "success"
+        and bool(source.extracted_text.strip())
+        and bool(source.content_hash)
+    )
+
+
 class EvidenceExcerpt(BaseModel):
     excerpt_id: str = Field(default_factory=lambda: uuid4().hex[:12])
     source_id: str

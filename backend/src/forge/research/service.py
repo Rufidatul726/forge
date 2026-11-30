@@ -25,6 +25,7 @@ from forge.research.models import (
     ResearchStatus,
     RetrievalFailureCategory,
     RetrievedDocument,
+    has_verified_content,
 )
 from forge.research.protocols import SearchProvider
 from forge.research.providers import get_search_provider
@@ -206,7 +207,7 @@ class ResearchService:
         all_citations: list[Citation] = []
 
         for src in ranked_sources:
-            if src.retrieval_status != "success" or not src.extracted_text:
+            if not has_verified_content(src):
                 continue
 
             excerpts = extract_evidence_excerpts(src, query, max_excerpts=3)
