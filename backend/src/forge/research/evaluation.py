@@ -11,7 +11,7 @@ from forge.research.citations import CitationValidationError, CitationValidator,
 from forge.research.models import Citation, ResearchQuery, ResearchSource, has_verified_content
 from forge.research.ranking import normalize_url, rank_and_deduplicate_sources
 
-DATASET_VERSION = "m4.3.1"
+DATASET_VERSION = "m4.3.2"
 DEFAULT_DATASET = Path(__file__).with_name("benchmarks") / "m43.json"
 
 
@@ -102,14 +102,23 @@ def _evaluate_case(case: dict[str, Any], k: int, shared_distractors: list[dict[s
     ranked = rank_and_deduplicate_sources(sources, query)
     ids = [source.source_id for source in ranked]
     raw_urls = [normalize_url(source.canonical_url or source.original_url) for source in sources]
-    duplicate_rate = (len(raw_urls) - len(set(raw_urls))) / len(raw_urls) if raw_urls else None
+    duplicate_count = len(raw_urls) - len(set(raw_urls))
+    raw_hashes = [source.content_hash for source in sources if source.content_hash]
+    duplicate_content_hash_count = len(raw_hashes) - len(set(raw_hashes))
+    duplicate_rate = duplicate_count / len(raw_urls) if raw_urls else None
     actual_retrieval = _actual_retrieval(sources)
     expected_retrieval = case.get("expected_retrieval", actual_retrieval)
     expected_versions = case.get("expected_versions", {})
     source_by_id = {source.source_id: source for source in ranked}
-    version_checks = [source_by_id[sid].version_status == expected for sid, expected in expected_versions.items() if sid in source_by_id]
-    content_checks = [source_by_id[sid].version_status == expected for sid, expected in expected_versions.items() if sid in source_by_id and has_verified_content(source_by_id[sid])]
-    metadata_checks = [source_by_id[sid].version_status == expected for sid, expected in expected_versions.items() if sid in source_by_id and not has_verified_content(source_by_id[sid])]
+    version_results = [
+        {"source_id": sid, "expected": expected,
+         "actual": source_by_id[sid].version_status if sid in source_by_id else "not_returned",
+         "matches": sid in source_by_id and source_by_id[sid].version_status == expected}
+        for sid, expected in sorted(expected_versions.items())
+    ]
+    version_checks = [item["matches"] for item in version_results]
+    content_checks = [item["matches"] for item in version_results if item["source_id"] in source_by_id and has_verified_content(source_by_id[item["source_id"]])]
+    metadata_checks = [item["matches"] for item in version_results if item["source_id"] in source_by_id and not has_verified_content(source_by_id[item["source_id"]])]
     invalid_citation_accepted = boundary_violations = evidence_eligible = 0
     for source in ranked:
         if has_verified_content(source):
@@ -122,14 +131,33 @@ def _evaluate_case(case: dict[str, Any], k: int, shared_distractors: list[dict[s
             invalid_citation_accepted += 1
         except CitationValidationError:
             pass
+    candidate_grades = {source.source_id: grades.get(source.source_id, 0) for source in sources}
+    grade_distribution = {
+        str(grade): sum(value == grade for value in candidate_grades.values())
+        for grade in sorted(set(candidate_grades.values()), reverse=True)
+    }
+    # This is a diagnostic ideal derived from labels, never a fixture-provided
+    # expected implementation order. Equal grades deliberately have no
+    # significance beyond a stable JSON representation.
+    expected_ranking = [source_id for source_id, _ in sorted(candidate_grades.items(), key=lambda item: (-item[1], item[0]))]
+    first_relevant_rank = next((index for index, source_id in enumerate(ids, 1) if grades.get(source_id, 0) > 0), None)
     return {
         "id": case["id"], "query": query.query, "candidate_count": len(sources), "returned_count": len(ids),
+        "relevant_candidate_count": sum(grade > 0 for grade in grades.values()), "relevance_grade_distribution": grade_distribution,
+        "expected_ranking_by_relevance": expected_ranking, "actual_ranking": [
+            {"rank": index, "source_id": source.source_id, "relevance_grade": grades.get(source.source_id, 0)}
+            for index, source in enumerate(ranked, 1)
+        ], "first_relevant_rank": first_relevant_rank,
         "expected_retrieval": expected_retrieval, "actual_retrieval": actual_retrieval, "retrieval_status_matches": actual_retrieval == expected_retrieval,
+        "retrieval_status_mismatch": None if actual_retrieval == expected_retrieval else {"expected": expected_retrieval, "actual": actual_retrieval},
         "ranked_source_ids": ids, "relevance_grades": dict(sorted(grades.items())),
         "precision_at_k": precision_at_k(ids, grades, k), "recall_at_k": recall_at_k(ids, grades, k), "reciprocal_rank": reciprocal_rank(ids, grades), "ndcg_at_k": ndcg_at_k(ids, grades, k),
+        "raw_duplicate_url_count": duplicate_count, "raw_duplicate_content_hash_count": duplicate_content_hash_count,
+        "deduplicated_candidate_count": len(ids),
         "duplicate_result_rate": round(duplicate_rate, 4) if duplicate_rate is not None else None,
         "successful_retrieval_count": sum(source.retrieval_status == "success" for source in sources), "failed_retrieval_count": sum(source.retrieval_status != "success" for source in sources), "content_evidence_eligible_count": evidence_eligible,
-        "version_checks": version_checks, "content_version_checks": content_checks, "metadata_version_checks": metadata_checks,
+        "version_checks": version_checks, "version_classification_mismatches": [item for item in version_results if not item["matches"]],
+        "content_version_checks": content_checks, "metadata_version_checks": metadata_checks,
         "invalid_citation_accepted": invalid_citation_accepted, "invalid_citation_attempts": len(ranked) - evidence_eligible, "evidence_boundary_violations": boundary_violations, "notes": case.get("notes", ""),
     }
 

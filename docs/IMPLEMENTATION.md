@@ -91,6 +91,7 @@ This document is the implementation checklist and handoff point for the project.
   - [x] Coordinate SQLite recovery and WAL/SHM quarantine with active Forge connections.
   - [x] Configure backend CI for Linux and Windows. See [Development](DEVELOPMENT.md) for test commands and platform limits.
   - [x] M4.3.1 deterministic offline research benchmark correction: 30 version-controlled cases with shared distractors, duplicate URL variants, successful/failed/mixed retrievals, graded relevance, metadata-only candidates, and version ambiguity. `forge research evaluate` keeps discovery, ranking, retrieval, evidence eligibility, version classification, and citation-boundary results separate. It does not change production ranking behavior.
+  - [x] M4.3.2 adversarial benchmark review: expanded to 40 offline fixtures, added semantic competition and provenance-boundary adversarial cases, and made per-case diagnostics machine-inspectable. Production ranking behavior is unchanged; see `M4.3.2_BENCHMARK_REVIEW.md`.
     - Precision@K uses `min(K, returned results)` as its denominator; Recall@K, MRR, and graded nDCG return `null` when there are no positive relevance labels. Retrieval status is checked against the fixture expectation, while failed but relevant discovery results remain in ranking labels and cannot become document evidence. The canonical baseline contains only the evaluation itself; deltas are emitted only with an explicit `--baseline`.
 
 ### Not implemented yet

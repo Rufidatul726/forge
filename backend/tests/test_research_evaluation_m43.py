@@ -23,7 +23,7 @@ def test_offline_benchmark_is_stable_and_keeps_failed_discovery():
     first = evaluate_benchmark()
     second = evaluate_benchmark()
     assert first == second
-    assert first["case_count"] == 30
+    assert first["case_count"] == 40
     failed = next(item for item in first["cases"] if item["id"] == "failed-retrieval")
     assert failed["ranked_source_ids"] == ["blocked"]
     assert failed["recall_at_k"] == 1.0
@@ -32,6 +32,11 @@ def test_offline_benchmark_is_stable_and_keeps_failed_discovery():
     assert first["metrics"]["retrieval_status_accuracy"] == 1.0
     assert first["metrics"]["failed_retrieval_count"] > 0
     assert next(item for item in first["cases"] if item["id"] == "empty-candidates")["precision_at_k"] is None
+    adversarial = next(item for item in first["cases"] if item["id"] == "adversarial-keyword-meaning")
+    assert adversarial["relevant_candidate_count"] == 1
+    assert adversarial["first_relevant_rank"] == 2
+    assert adversarial["relevance_grade_distribution"] == {"3": 1, "0": 2}
+    assert adversarial["version_classification_mismatches"] == []
 
 
 def test_subset_and_baseline_comparison_and_configuration_guard():

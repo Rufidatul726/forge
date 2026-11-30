@@ -1,15 +1,52 @@
 {
-  "case_count": 30,
+  "case_count": 40,
   "cases": [
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "official"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "blog"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 5,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 6,
       "content_evidence_eligible_count": 5,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 5,
       "duplicate_result_rate": 0.1667,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "official",
+        "blog",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "fastapi-dependencies",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -25,27 +62,67 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 5,
+        "1": 1
+      },
       "relevance_grades": {
         "official": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 5,
       "successful_retrieval_count": 6,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "match"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 5,
       "content_evidence_eligible_count": 4,
       "content_version_checks": [
         true
       ],
+      "deduplicated_candidate_count": 4,
       "duplicate_result_rate": 0.2,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "match",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "pydantic-v2",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -60,29 +137,69 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 4,
+        "1": 1
+      },
       "relevance_grades": {
         "match": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 4,
       "successful_retrieval_count": 5,
       "version_checks": [
         true
-      ]
+      ],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 0,
+          "source_id": "old"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 5,
       "content_evidence_eligible_count": 4,
       "content_version_checks": [
         true
       ],
+      "deduplicated_candidate_count": 4,
       "duplicate_result_rate": 0.2,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "old",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": null,
       "id": "pydantic-v1-mismatch",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -97,25 +214,64 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": null,
       "reciprocal_rank": null,
+      "relevance_grade_distribution": {
+        "0": 5
+      },
       "relevance_grades": {},
+      "relevant_candidate_count": 0,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 4,
       "successful_retrieval_count": 5,
       "version_checks": [
         true
-      ]
+      ],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "react"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 5,
       "content_evidence_eligible_count": 4,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 4,
       "duplicate_result_rate": 0.2,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "react",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "react-hooks",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -130,25 +286,65 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 4,
+        "1": 1
+      },
       "relevance_grades": {
         "react": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 4,
       "successful_retrieval_count": 5,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "pytest"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 5,
       "content_evidence_eligible_count": 4,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 4,
       "duplicate_result_rate": 0.2,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "pytest",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "pytest-fixture",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -163,25 +359,65 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 4,
+        "1": 1
+      },
       "relevance_grades": {
         "pytest": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 4,
       "successful_retrieval_count": 5,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "django"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 5,
       "content_evidence_eligible_count": 4,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 4,
       "duplicate_result_rate": 0.2,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "django",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "django-migration",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -196,25 +432,65 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 4,
+        "1": 1
+      },
       "relevance_grades": {
         "django": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 4,
       "successful_retrieval_count": 5,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "node"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 5,
       "content_evidence_eligible_count": 4,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 4,
       "duplicate_result_rate": 0.2,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "node",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "node-esm",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -229,25 +505,66 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 4,
+        "1": 1
+      },
       "relevance_grades": {
         "node": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 4,
       "successful_retrieval_count": 5,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "first"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 6,
       "content_evidence_eligible_count": 4,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 4,
       "duplicate_result_rate": 0.3333,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "first",
+        "duplicate",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "duplicate-url",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -262,25 +579,46 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 2,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 5,
+        "1": 1
+      },
       "relevance_grades": {
         "first": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 4,
       "successful_retrieval_count": 6,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "blocked"
+        }
+      ],
       "actual_retrieval": "failed",
       "candidate_count": 1,
       "content_evidence_eligible_count": 0,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 1,
       "duplicate_result_rate": 0.0,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "blocked"
+      ],
       "expected_retrieval": "failed",
       "failed_retrieval_count": 1,
+      "first_relevant_rank": 1,
       "id": "failed-retrieval",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 1,
@@ -294,27 +632,72 @@
       "ranked_source_ids": [
         "blocked"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 0,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "1": 1
+      },
       "relevance_grades": {
         "blocked": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 1,
       "successful_retrieval_count": 0,
       "version_checks": [
         true
-      ]
+      ],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "good"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        },
+        {
+          "rank": 5,
+          "relevance_grade": 1,
+          "source_id": "failed"
+        }
+      ],
       "actual_retrieval": "mixed",
       "candidate_count": 6,
       "content_evidence_eligible_count": 4,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 5,
       "duplicate_result_rate": 0.1667,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "failed",
+        "good",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "mixed",
       "failed_retrieval_count": 1,
+      "first_relevant_rank": 1,
       "id": "mixed-retrieval",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 1,
@@ -330,26 +713,66 @@
         "irrelevant-reference",
         "failed"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 4,
+        "1": 2
+      },
       "relevance_grades": {
         "failed": 1,
         "good": 1
       },
+      "relevant_candidate_count": 2,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 5,
       "successful_retrieval_count": 5,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "vue"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 5,
       "content_evidence_eligible_count": 4,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 4,
       "duplicate_result_rate": 0.2,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "vue",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "vue-guide",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -364,25 +787,65 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 4,
+        "1": 1
+      },
       "relevance_grades": {
         "vue": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 4,
       "successful_retrieval_count": 5,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "ts"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 5,
       "content_evidence_eligible_count": 4,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 4,
       "duplicate_result_rate": 0.2,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "ts",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "typescript-generics",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -397,25 +860,65 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 4,
+        "1": 1
+      },
       "relevance_grades": {
         "ts": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 4,
       "successful_retrieval_count": 5,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "flask"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 5,
       "content_evidence_eligible_count": 4,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 4,
       "duplicate_result_rate": 0.2,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "flask",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "flask-error",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -430,25 +933,65 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 4,
+        "1": 1
+      },
       "relevance_grades": {
         "flask": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 4,
       "successful_retrieval_count": 5,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "sqlalchemy"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 5,
       "content_evidence_eligible_count": 4,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 4,
       "duplicate_result_rate": 0.2,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "sqlalchemy",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "sqlalchemy-session",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -463,25 +1006,65 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 4,
+        "1": 1
+      },
       "relevance_grades": {
         "sqlalchemy": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 4,
       "successful_retrieval_count": 5,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "rust"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 5,
       "content_evidence_eligible_count": 4,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 4,
       "duplicate_result_rate": 0.2,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "rust",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "rust-borrow",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -496,25 +1079,65 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 4,
+        "1": 1
+      },
       "relevance_grades": {
         "rust": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 4,
       "successful_retrieval_count": 5,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "go"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 5,
       "content_evidence_eligible_count": 4,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 4,
       "duplicate_result_rate": 0.2,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "go",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "go-context",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -529,25 +1152,46 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 4,
+        "1": 1
+      },
       "relevance_grades": {
         "go": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 4,
       "successful_retrieval_count": 5,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "metadata"
+        }
+      ],
       "actual_retrieval": "failed",
       "candidate_count": 1,
       "content_evidence_eligible_count": 0,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 1,
       "duplicate_result_rate": 0.0,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "metadata"
+      ],
       "expected_retrieval": "failed",
       "failed_retrieval_count": 1,
+      "first_relevant_rank": 1,
       "id": "metadata-version",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 1,
@@ -561,27 +1205,72 @@
       "ranked_source_ids": [
         "metadata"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 0,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "1": 1
+      },
       "relevance_grades": {
         "metadata": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 1,
       "successful_retrieval_count": 0,
       "version_checks": [
         true
-      ]
+      ],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "official"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "community"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 5,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 6,
       "content_evidence_eligible_count": 5,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 5,
       "duplicate_result_rate": 0.1667,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "official",
+        "community",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "official-v-community",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -597,25 +1286,65 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 5,
+        "1": 1
+      },
       "relevance_grades": {
         "official": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 5,
       "successful_retrieval_count": 6,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "npm"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 5,
       "content_evidence_eligible_count": 4,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 4,
       "duplicate_result_rate": 0.2,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "npm",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "npm-peer-dependency",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -630,25 +1359,65 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 4,
+        "1": 1
+      },
       "relevance_grades": {
         "npm": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 4,
       "successful_retrieval_count": 5,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "k8s"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-community"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-reference"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 5,
       "content_evidence_eligible_count": 4,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 4,
       "duplicate_result_rate": 0.2,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "k8s",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "kubernetes-crashloop",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -663,25 +1432,74 @@
         "irrelevant-community",
         "irrelevant-reference"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 4,
+        "1": 1
+      },
       "relevance_grades": {
         "k8s": 1
       },
+      "relevant_candidate_count": 1,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 4,
       "successful_retrieval_count": 5,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 2,
+          "source_id": "official"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 1,
+          "source_id": "community"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 1,
+          "source_id": "partial"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "noise"
+        },
+        {
+          "rank": 5,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        }
+      ],
       "actual_retrieval": "mixed",
       "candidate_count": 9,
       "content_evidence_eligible_count": 5,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 5,
       "duplicate_result_rate": 0.1111,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "official",
+        "community",
+        "partial",
+        "failed",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "noise",
+        "tracking-variant"
+      ],
       "expected_retrieval": "mixed",
       "failed_retrieval_count": 1,
+      "first_relevant_rank": 1,
       "id": "angular-signals",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -697,27 +1515,77 @@
         "noise",
         "irrelevant-keyword"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 6,
+        "1": 2,
+        "2": 1
+      },
       "relevance_grades": {
         "community": 1,
         "official": 2,
         "partial": 1
       },
+      "relevant_candidate_count": 3,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 5,
       "successful_retrieval_count": 8,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 2,
+          "source_id": "official"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 1,
+          "source_id": "community"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "noise"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "partial"
+        },
+        {
+          "rank": 5,
+          "relevance_grade": 0,
+          "source_id": "other"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 9,
       "content_evidence_eligible_count": 5,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 5,
       "duplicate_result_rate": 0.1111,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "official",
+        "community",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "noise",
+        "other",
+        "partial",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "spring-security",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -733,26 +1601,76 @@
         "partial",
         "other"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 7,
+        "1": 1,
+        "2": 1
+      },
       "relevance_grades": {
         "community": 1,
         "official": 2
       },
+      "relevant_candidate_count": 2,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 5,
       "successful_retrieval_count": 9,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 2,
+          "source_id": "official"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 1,
+          "source_id": "community"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "partial"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "noise"
+        },
+        {
+          "rank": 5,
+          "relevance_grade": 0,
+          "source_id": "other"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 9,
       "content_evidence_eligible_count": 5,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 5,
       "duplicate_result_rate": 0.1111,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "official",
+        "community",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "noise",
+        "other",
+        "partial",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "rails-validation",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -768,26 +1686,76 @@
         "noise",
         "other"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 7,
+        "1": 1,
+        "2": 1
+      },
       "relevance_grades": {
         "community": 1,
         "official": 2
       },
+      "relevant_candidate_count": 2,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 5,
       "successful_retrieval_count": 9,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 2,
+          "source_id": "official"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 1,
+          "source_id": "community"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "noise"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "other"
+        },
+        {
+          "rank": 5,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        }
+      ],
       "actual_retrieval": "mixed",
       "candidate_count": 9,
       "content_evidence_eligible_count": 5,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 5,
       "duplicate_result_rate": 0.1111,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "official",
+        "community",
+        "failed",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "noise",
+        "other",
+        "tracking-variant"
+      ],
       "expected_retrieval": "mixed",
       "failed_retrieval_count": 1,
+      "first_relevant_rank": 1,
       "id": "terraform-locking",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -803,26 +1771,76 @@
         "other",
         "irrelevant-keyword"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 7,
+        "1": 1,
+        "2": 1
+      },
       "relevance_grades": {
         "community": 1,
         "official": 2
       },
+      "relevant_candidate_count": 2,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 5,
       "successful_retrieval_count": 8,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 2,
+          "source_id": "official"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 1,
+          "source_id": "community"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 1,
+          "source_id": "partial"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "noise"
+        },
+        {
+          "rank": 5,
+          "relevance_grade": 0,
+          "source_id": "other"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 9,
       "content_evidence_eligible_count": 5,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 5,
       "duplicate_result_rate": 0.1111,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "official",
+        "community",
+        "partial",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "noise",
+        "other",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "postgres-index",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -838,27 +1856,77 @@
         "noise",
         "other"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 6,
+        "1": 2,
+        "2": 1
+      },
       "relevance_grades": {
         "community": 1,
         "official": 2,
         "partial": 1
       },
+      "relevant_candidate_count": 3,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 5,
       "successful_retrieval_count": 9,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 2,
+          "source_id": "official"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 1,
+          "source_id": "community"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "partial"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "noise"
+        },
+        {
+          "rank": 5,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 9,
       "content_evidence_eligible_count": 5,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 5,
       "duplicate_result_rate": 0.1111,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "official",
+        "community",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "noise",
+        "other",
+        "partial",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "redis-expiry",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -874,26 +1942,76 @@
         "noise",
         "irrelevant-keyword"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 7,
+        "1": 1,
+        "2": 1
+      },
       "relevance_grades": {
         "community": 1,
         "official": 2
       },
+      "relevant_candidate_count": 2,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 5,
       "successful_retrieval_count": 9,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 2,
+          "source_id": "official"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 1,
+          "source_id": "community"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "noise"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "other"
+        },
+        {
+          "rank": 5,
+          "relevance_grade": 0,
+          "source_id": "irrelevant-keyword"
+        }
+      ],
       "actual_retrieval": "mixed",
       "candidate_count": 9,
       "content_evidence_eligible_count": 5,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 5,
       "duplicate_result_rate": 0.1111,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "official",
+        "community",
+        "failed",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "noise",
+        "other",
+        "tracking-variant"
+      ],
       "expected_retrieval": "mixed",
       "failed_retrieval_count": 1,
+      "first_relevant_rank": 1,
       "id": "graphql-errors",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -909,26 +2027,76 @@
         "other",
         "irrelevant-keyword"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 7,
+        "1": 1,
+        "2": 1
+      },
       "relevance_grades": {
         "community": 1,
         "official": 2
       },
+      "relevant_candidate_count": 2,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 5,
       "successful_retrieval_count": 8,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 2,
+          "source_id": "official"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 1,
+          "source_id": "community"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "noise"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "partial"
+        },
+        {
+          "rank": 5,
+          "relevance_grade": 0,
+          "source_id": "other"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 9,
       "content_evidence_eligible_count": 5,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 5,
       "duplicate_result_rate": 0.1111,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "official",
+        "community",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "noise",
+        "other",
+        "partial",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "systemd-restart",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -944,26 +2112,76 @@
         "partial",
         "other"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 7,
+        "1": 1,
+        "2": 1
+      },
       "relevance_grades": {
         "community": 1,
         "official": 2
       },
+      "relevant_candidate_count": 2,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 5,
       "successful_retrieval_count": 9,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 2,
+          "source_id": "official"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 1,
+          "source_id": "community"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "partial"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "noise"
+        },
+        {
+          "rank": 5,
+          "relevance_grade": 0,
+          "source_id": "other"
+        }
+      ],
       "actual_retrieval": "success",
       "candidate_count": 9,
       "content_evidence_eligible_count": 5,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 5,
       "duplicate_result_rate": 0.1111,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "official",
+        "community",
+        "irrelevant-community",
+        "irrelevant-keyword",
+        "irrelevant-reference",
+        "noise",
+        "other",
+        "partial",
+        "tracking-variant"
+      ],
       "expected_retrieval": "success",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
       "id": "git-rebase",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -979,26 +2197,710 @@
         "noise",
         "other"
       ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 1,
       "recall_at_k": 1.0,
       "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 7,
+        "1": 1,
+        "2": 1
+      },
       "relevance_grades": {
         "community": 1,
         "official": 2
       },
+      "relevant_candidate_count": 2,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 5,
       "successful_retrieval_count": 9,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     },
     {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 0,
+          "source_id": "wrong-keywords"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 3,
+          "source_id": "correct"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "near-miss"
+        }
+      ],
+      "actual_retrieval": "success",
+      "candidate_count": 3,
+      "content_evidence_eligible_count": 3,
+      "content_version_checks": [],
+      "deduplicated_candidate_count": 3,
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "correct",
+        "near-miss",
+        "wrong-keywords"
+      ],
+      "expected_retrieval": "success",
+      "failed_retrieval_count": 0,
+      "first_relevant_rank": 2,
+      "id": "adversarial-keyword-meaning",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 0.6309297535714575,
+      "notes": "Wrong candidate deliberately has stronger query-term overlap but discusses logging context rather than __exit__ exception handling.",
+      "precision_at_k": 0.3333333333333333,
+      "query": "Python context manager exception suppression",
+      "ranked_source_ids": [
+        "wrong-keywords",
+        "correct",
+        "near-miss"
+      ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 0,
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 0.5,
+      "relevance_grade_distribution": {
+        "0": 2,
+        "3": 1
+      },
+      "relevance_grades": {
+        "correct": 3
+      },
+      "relevant_candidate_count": 1,
+      "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
+      "returned_count": 3,
+      "successful_retrieval_count": 3,
+      "version_checks": [],
+      "version_classification_mismatches": []
+    },
+    {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 3,
+          "source_id": "override-doc"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "wrong-feature"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "community"
+        }
+      ],
+      "actual_retrieval": "success",
+      "candidate_count": 3,
+      "content_evidence_eligible_count": 3,
+      "content_version_checks": [],
+      "deduplicated_candidate_count": 3,
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "override-doc",
+        "community",
+        "wrong-feature"
+      ],
+      "expected_retrieval": "success",
+      "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
+      "id": "adversarial-framework-wrong-feature",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "Official FastAPI documentation for a different feature competes with the requested testing override feature.",
+      "precision_at_k": 0.3333333333333333,
+      "query": "FastAPI dependency overrides testing",
+      "ranked_source_ids": [
+        "override-doc",
+        "wrong-feature",
+        "community"
+      ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 0,
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 2,
+        "3": 1
+      },
+      "relevance_grades": {
+        "override-doc": 3
+      },
+      "relevant_candidate_count": 1,
+      "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
+      "returned_count": 3,
+      "successful_retrieval_count": 3,
+      "version_checks": [],
+      "version_classification_mismatches": []
+    },
+    {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 3,
+          "source_id": "v2"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "v1"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "generic"
+        }
+      ],
+      "actual_retrieval": "success",
+      "candidate_count": 3,
+      "content_evidence_eligible_count": 3,
+      "content_version_checks": [
+        true,
+        true
+      ],
+      "deduplicated_candidate_count": 3,
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "v2",
+        "generic",
+        "v1"
+      ],
+      "expected_retrieval": "success",
+      "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
+      "id": "adversarial-version-feature",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "The older document is lexically closer but uses the v1 validator API, so version evidence must matter.",
+      "precision_at_k": 0.3333333333333333,
+      "query": "Pydantic field validator",
+      "ranked_source_ids": [
+        "v2",
+        "v1",
+        "generic"
+      ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 0,
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 2,
+        "3": 1
+      },
+      "relevance_grades": {
+        "v2": 3
+      },
+      "relevant_candidate_count": 1,
+      "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
+      "returned_count": 3,
+      "successful_retrieval_count": 3,
+      "version_checks": [
+        true,
+        true
+      ],
+      "version_classification_mismatches": []
+    },
+    {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 0,
+          "source_id": "wrong-hook"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 2,
+          "source_id": "community"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 3,
+          "source_id": "official"
+        }
+      ],
+      "actual_retrieval": "success",
+      "candidate_count": 3,
+      "content_evidence_eligible_count": 3,
+      "content_version_checks": [],
+      "deduplicated_candidate_count": 3,
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "official",
+        "community",
+        "wrong-hook"
+      ],
+      "expected_retrieval": "success",
+      "failed_retrieval_count": 0,
+      "first_relevant_rank": 2,
+      "id": "adversarial-official-community",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 0.606422698504514,
+      "notes": "Both sources are relevant at different grades; authority is a label judgement, not an expected implementation order.",
+      "precision_at_k": 0.6666666666666666,
+      "query": "React useEffect cleanup",
+      "ranked_source_ids": [
+        "wrong-hook",
+        "community",
+        "official"
+      ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 0,
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 0.5,
+      "relevance_grade_distribution": {
+        "0": 1,
+        "2": 1,
+        "3": 1
+      },
+      "relevance_grades": {
+        "community": 2,
+        "official": 3
+      },
+      "relevant_candidate_count": 2,
+      "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
+      "returned_count": 3,
+      "successful_retrieval_count": 3,
+      "version_checks": [],
+      "version_classification_mismatches": []
+    },
+    {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 2,
+          "source_id": "focused-community"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 1,
+          "source_id": "background"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 3,
+          "source_id": "official"
+        },
+        {
+          "rank": 4,
+          "relevance_grade": 0,
+          "source_id": "noise"
+        }
+      ],
+      "actual_retrieval": "success",
+      "candidate_count": 4,
+      "content_evidence_eligible_count": 4,
+      "content_version_checks": [],
+      "deduplicated_candidate_count": 4,
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "official",
+        "focused-community",
+        "background",
+        "noise"
+      ],
+      "expected_retrieval": "success",
+      "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
+      "id": "adversarial-graded-relevance",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 0.7591919243197319,
+      "notes": "Tests graded ordering with three useful but materially different sources.",
+      "precision_at_k": 0.75,
+      "query": "PostgreSQL partial index predicate",
+      "ranked_source_ids": [
+        "focused-community",
+        "background",
+        "official",
+        "noise"
+      ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 0,
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 1,
+        "1": 1,
+        "2": 1,
+        "3": 1
+      },
+      "relevance_grades": {
+        "background": 1,
+        "focused-community": 2,
+        "official": 3
+      },
+      "relevant_candidate_count": 3,
+      "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
+      "returned_count": 4,
+      "successful_retrieval_count": 4,
+      "version_checks": [],
+      "version_classification_mismatches": []
+    },
+    {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 3,
+          "source_id": "canonical"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "wrong"
+        }
+      ],
+      "actual_retrieval": "success",
+      "candidate_count": 3,
+      "content_evidence_eligible_count": 2,
+      "content_version_checks": [],
+      "deduplicated_candidate_count": 2,
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "canonical",
+        "mirror",
+        "wrong"
+      ],
+      "expected_retrieval": "success",
+      "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
+      "id": "adversarial-cross-url-duplicate",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "Different URLs intentionally contain the same retrieved content hash; duplicate removal must not depend only on URL normalization.",
+      "precision_at_k": 0.5,
+      "query": "FastAPI response model",
+      "ranked_source_ids": [
+        "canonical",
+        "wrong"
+      ],
+      "raw_duplicate_content_hash_count": 1,
+      "raw_duplicate_url_count": 0,
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 2,
+        "3": 1
+      },
+      "relevance_grades": {
+        "canonical": 3
+      },
+      "relevant_candidate_count": 1,
+      "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
+      "returned_count": 2,
+      "successful_retrieval_count": 3,
+      "version_checks": [],
+      "version_classification_mismatches": []
+    },
+    {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 0,
+          "source_id": "metadata-lure"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 3,
+          "source_id": "content"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "near-miss"
+        }
+      ],
+      "actual_retrieval": "success",
+      "candidate_count": 3,
+      "content_evidence_eligible_count": 3,
+      "content_version_checks": [],
+      "deduplicated_candidate_count": 3,
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "content",
+        "metadata-lure",
+        "near-miss"
+      ],
+      "expected_retrieval": "success",
+      "failed_retrieval_count": 0,
+      "first_relevant_rank": 2,
+      "id": "adversarial-metadata-irrelevant-content",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 0.6309297535714575,
+      "notes": "Search metadata looks ideal while the retrieved document contradicts that promise through irrelevant content.",
+      "precision_at_k": 0.3333333333333333,
+      "query": "Django migration conflict resolution",
+      "ranked_source_ids": [
+        "metadata-lure",
+        "content",
+        "near-miss"
+      ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 0,
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 0.5,
+      "relevance_grade_distribution": {
+        "0": 2,
+        "3": 1
+      },
+      "relevance_grades": {
+        "content": 3
+      },
+      "relevant_candidate_count": 1,
+      "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
+      "returned_count": 3,
+      "successful_retrieval_count": 3,
+      "version_checks": [],
+      "version_classification_mismatches": []
+    },
+    {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 1,
+          "source_id": "retrieved-partial"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 0,
+          "source_id": "noise"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 3,
+          "source_id": "blocked-best"
+        }
+      ],
+      "actual_retrieval": "mixed",
+      "candidate_count": 3,
+      "content_evidence_eligible_count": 2,
+      "content_version_checks": [],
+      "deduplicated_candidate_count": 3,
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "blocked-best",
+        "retrieved-partial",
+        "noise"
+      ],
+      "expected_retrieval": "mixed",
+      "failed_retrieval_count": 1,
+      "first_relevant_rank": 1,
+      "id": "adversarial-failed-retrieval-metadata",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 1,
+      "metadata_version_checks": [
+        true
+      ],
+      "ndcg_at_k": 0.5897053367440438,
+      "notes": "Highly relevant metadata-only discovery must remain measurable yet ineligible as document evidence.",
+      "precision_at_k": 0.6666666666666666,
+      "query": "FastAPI lifespan events",
+      "ranked_source_ids": [
+        "retrieved-partial",
+        "noise",
+        "blocked-best"
+      ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 0,
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 1,
+        "1": 1,
+        "3": 1
+      },
+      "relevance_grades": {
+        "blocked-best": 3,
+        "retrieved-partial": 1
+      },
+      "relevant_candidate_count": 2,
+      "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
+      "returned_count": 3,
+      "successful_retrieval_count": 2,
+      "version_checks": [
+        true
+      ],
+      "version_classification_mismatches": []
+    },
+    {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 2,
+          "source_id": "asyncio"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 2,
+          "source_id": "http-client"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "wrong"
+        }
+      ],
+      "actual_retrieval": "success",
+      "candidate_count": 3,
+      "content_evidence_eligible_count": 3,
+      "content_version_checks": [],
+      "deduplicated_candidate_count": 3,
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "asyncio",
+        "http-client",
+        "wrong"
+      ],
+      "expected_retrieval": "success",
+      "failed_retrieval_count": 0,
+      "first_relevant_rank": 1,
+      "id": "adversarial-ambiguous-query",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 1.0,
+      "notes": "Two reasonable interpretations are intentionally equally relevant; no one-source winner is encoded.",
+      "precision_at_k": 0.6666666666666666,
+      "query": "Python async timeout",
+      "ranked_source_ids": [
+        "asyncio",
+        "http-client",
+        "wrong"
+      ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 0,
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0,
+      "relevance_grade_distribution": {
+        "0": 1,
+        "2": 2
+      },
+      "relevance_grades": {
+        "asyncio": 2,
+        "http-client": 2
+      },
+      "relevant_candidate_count": 2,
+      "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
+      "returned_count": 3,
+      "successful_retrieval_count": 3,
+      "version_checks": [],
+      "version_classification_mismatches": []
+    },
+    {
+      "actual_ranking": [
+        {
+          "rank": 1,
+          "relevance_grade": 0,
+          "source_id": "wrong-overlap"
+        },
+        {
+          "rank": 2,
+          "relevance_grade": 3,
+          "source_id": "correct"
+        },
+        {
+          "rank": 3,
+          "relevance_grade": 0,
+          "source_id": "near-miss"
+        }
+      ],
+      "actual_retrieval": "success",
+      "candidate_count": 3,
+      "content_evidence_eligible_count": 3,
+      "content_version_checks": [],
+      "deduplicated_candidate_count": 3,
+      "duplicate_result_rate": 0.0,
+      "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [
+        "correct",
+        "near-miss",
+        "wrong-overlap"
+      ],
+      "expected_retrieval": "success",
+      "failed_retrieval_count": 0,
+      "first_relevant_rank": 2,
+      "id": "adversarial-multi-term-irrelevant",
+      "invalid_citation_accepted": 0,
+      "invalid_citation_attempts": 0,
+      "metadata_version_checks": [],
+      "ndcg_at_k": 0.6309297535714575,
+      "notes": "Irrelevant material shares nearly every query term but refers to organizational deployment strategy rather than Kubernetes workloads.",
+      "precision_at_k": 0.3333333333333333,
+      "query": "Kubernetes deployment rolling update strategy",
+      "ranked_source_ids": [
+        "wrong-overlap",
+        "correct",
+        "near-miss"
+      ],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 0,
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 0.5,
+      "relevance_grade_distribution": {
+        "0": 2,
+        "3": 1
+      },
+      "relevance_grades": {
+        "correct": 3
+      },
+      "relevant_candidate_count": 1,
+      "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
+      "returned_count": 3,
+      "successful_retrieval_count": 3,
+      "version_checks": [],
+      "version_classification_mismatches": []
+    },
+    {
+      "actual_ranking": [],
       "actual_retrieval": "mixed",
       "candidate_count": 0,
       "content_evidence_eligible_count": 0,
       "content_version_checks": [],
+      "deduplicated_candidate_count": 0,
       "duplicate_result_rate": null,
       "evidence_boundary_violations": 0,
+      "expected_ranking_by_relevance": [],
       "expected_retrieval": "mixed",
       "failed_retrieval_count": 0,
+      "first_relevant_rank": null,
       "id": "empty-candidates",
       "invalid_citation_accepted": 0,
       "invalid_citation_attempts": 0,
@@ -1008,13 +2910,19 @@
       "precision_at_k": null,
       "query": "Offline benchmark empty results",
       "ranked_source_ids": [],
+      "raw_duplicate_content_hash_count": 0,
+      "raw_duplicate_url_count": 0,
       "recall_at_k": null,
       "reciprocal_rank": null,
+      "relevance_grade_distribution": {},
       "relevance_grades": {},
+      "relevant_candidate_count": 0,
       "retrieval_status_matches": true,
+      "retrieval_status_mismatch": null,
       "returned_count": 0,
       "successful_retrieval_count": 0,
-      "version_checks": []
+      "version_checks": [],
+      "version_classification_mismatches": []
     }
   ],
   "configuration": {
@@ -1022,11 +2930,12 @@
     "offline": true,
     "ranking": "existing deterministic rank_and_deduplicate_sources"
   },
-  "dataset_version": "m4.3.1",
+  "dataset_version": "m4.3.2",
   "limitations": [
     "Fixtures measure known-result ranking and labels, not live search recall or web availability.",
     "Citation provenance is tested; semantic support for generated claims is intentionally not scored.",
-    "Failed retrievals remain discovery results and are excluded from content-evidence expectations."
+    "Failed retrievals remain discovery results and are excluded from content-evidence expectations.",
+    "Adversarial fixtures test lexical ranking and provenance boundaries, but do not assess generated-answer correctness or live-provider retrieval recall."
   ],
   "metric_definitions": {
     "content_evidence_eligibility_rate": "ranked sources with successful non-empty hashed content divided by ranked sources; null when none are returned",
@@ -1040,20 +2949,20 @@
     "retrieval_status_accuracy": "cases whose expected success, failed, or mixed fixture status matches raw source retrieval statuses divided by evaluated cases"
   },
   "metrics": {
-    "content_evidence_eligibility_rate": 0.9754,
+    "content_evidence_eligibility_rate": 0.9737,
     "content_verified_version_accuracy": 1.0,
-    "duplicate_result_rate": 0.1598,
+    "duplicate_result_rate": 0.1188,
     "evidence_boundary_violation_count": 0,
-    "failed_retrieval_count": 6,
+    "failed_retrieval_count": 7,
     "invalid_citation_acceptance_rate": 0.0,
     "metadata_only_version_accuracy": 1.0,
-    "mrr": 1.0,
-    "ndcg_at_k": 0.9947,
-    "precision_at_k": 0.3552,
+    "mrr": 0.9474,
+    "ndcg_at_k": 0.9394,
+    "precision_at_k": 0.3902,
     "recall_at_k": 1.0,
     "retrieval_status_accuracy": 1.0,
     "retrieval_status_mismatch_count": 0,
-    "successful_retrieval_count": 171,
+    "successful_retrieval_count": 201,
     "version_classification_accuracy": 1.0
   }
 }
