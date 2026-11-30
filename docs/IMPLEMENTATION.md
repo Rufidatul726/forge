@@ -185,6 +185,10 @@ Research citations are qualified by report ID to prevent collisions across searc
 
 The agent now makes one bounded, no-tools attempt to repair an answer with missing or invalid labels, then withholds it if validation still fails. A short clarification question is allowed without a citation. Tool-step and research-call exhaustion are reported separately. These checks do not determine whether a citation actually entails a claim, and model-generated wording still requires review.
 
+### M4.4.1 evidence recovery
+
+The initial documentation query removes coding-workflow wording while retaining the package, version, and technical identifiers (for example `Annotated`, `Depends`, and dependency injection). Repository-only documentation edits remain offline. Evidence extraction retains its verified-content gate and exact-offset citation validation; for line-normalized retrieved documents it can recover a bounded exact-text window when blank-line paragraph matching finds no candidate. Search snippets and metadata are still never evidence. Research diagnostics distinguish duplicate-query reuse (no call consumed), quota denial, retrieval failure, unavailable official evidence, and agent step exhaustion. Agent prompts require repository paths, observed patterns, assumptions, exact citation labels for external claims, and concrete verification commands where available.
+
 ## Change checklist
 
 For each implementation step:

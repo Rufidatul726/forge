@@ -24,7 +24,10 @@ _LOCAL_CUES = re.compile(r"\b(this repo|repository|codebase|local file|our proje
 _VERSION = re.compile(r"\b(?:v(?:ersion)?\s*)?(\d+(?:\.\d+){1,3})\b", re.I)
 _PACKAGE = re.compile(r"\b(?:fastapi|pydantic|django|flask|react|vue|angular|sqlalchemy|pytest|typer|httpx)\b", re.I)
 _OFFICIAL_DOC_DOMAINS = {"fastapi": "fastapi.tiangolo.com", "pydantic": "docs.pydantic.dev", "pytest": "docs.pytest.org", "react": "react.dev", "django": "docs.djangoproject.com"}
-_SEARCH_NOISE = frozenset("add use using existing documentation docs show cited plan request approval before making changes endpoint read only implement create update code project repository application need please for the and with that this into from version verify tests".split())
+# These are directions about the *workflow*, not terms that improve document
+# discovery.  Keep this list deliberately small: identifiers such as Depends,
+# Annotated, and dependency injection must survive query construction.
+_SEARCH_NOISE = frozenset("a add use using existing documentation docs show cited plan request approval before making changes endpoint read only implement implemented implementation create update code project repository application need please for the and with that this into from to how be in version verify verification tests explain explanation should would could inspect relevant applicable identify propose provide task file files workflow actual".split())
 
 
 def build_documentation_query(task_text: str) -> str:
@@ -33,7 +36,9 @@ def build_documentation_query(task_text: str) -> str:
     words = re.findall(r"[A-Za-z][A-Za-z0-9_.-]*|\d+(?:\.\d+)+", task_text)
     result: list[str] = []
     for word in ([package] if package else []) + ([version] if version else []) + words:
-        if not word or word.lower() in _SEARCH_NOISE or word.lower() in {w.lower() for w in result}:
+        word = word.strip("._-")
+        normalized = word.casefold()
+        if not word or normalized in _SEARCH_NOISE or normalized in {w.casefold() for w in result}:
             continue
         if word.startswith("get_") or word.lower() in {"health", "route", "file"}:
             continue
@@ -77,9 +82,14 @@ def task_requires_research(task_text: str) -> bool:
     """Use a conservative heuristic; repository-only work stays offline."""
     if not task_text.strip():
         return False
-    # An explicit external request wins. Local wording alone does not make a
-    # package/version question local, but ordinary repository work stays local.
-    return bool(_EXTERNAL_CUES.search(task_text) or (_PACKAGE.search(task_text) and _VERSION.search(task_text)))
+    package_version = bool(_PACKAGE.search(task_text) and _VERSION.search(task_text))
+    # "Documentation" by itself commonly means a repository README or local
+    # developer guide.  Do not spend an external call on those tasks. Explicit
+    # upstream language or a recognized package/version remains external.
+    explicit_upstream = bool(re.search(r"\b(?:official|upstream|external|latest|release notes?|api|sdk|library|package|framework)\b", task_text, re.I))
+    if _LOCAL_CUES.search(task_text) and not package_version and not explicit_upstream:
+        return False
+    return bool(package_version or explicit_upstream or (_EXTERNAL_CUES.search(task_text) and not _LOCAL_CUES.search(task_text)))
 
 
 def _extract_package_version(text: str) -> tuple[str | None, str | None]:
@@ -131,7 +141,7 @@ def _bounded_evidence(report: ResearchReport, settings: ForgeSettings, *, max_to
                 f'Title: {escape_metadata_field(source.page_title, max_length=300)}\n'
                 f'URL: {escape_metadata_field(source.canonical_url, max_length=1000)}\n'
                 f'Retrieved: {escape_metadata_field(source.retrieval_timestamp)}; '
-                f'version: {source.version_relevance}\n'
+                f'version: {source.version_relevance}; source type: {escape_metadata_field(source.source_type, max_length=64)}\n'
                 f'Excerpt: {escape_untrusted_content(citation.relevant_excerpt)}\n'
                 '</untrusted_evidence>\n'
             )

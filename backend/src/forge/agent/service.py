@@ -153,8 +153,11 @@ class AgentService:
                 "needed to inspect the workspace, search text, write files, run allowlisted commands, "
                 "or perform external documentation research. Never claim a mutation or command succeeded unless its tool result confirms it. "
                 "Before proposing changes, explain the task, relevant files, evidence, version assumptions, uncertainties, proposed changes and verification. "
+                "For repository questions, name the repository paths you inspected, describe the implementation patterns actually present, "
+                "separate verified facts from assumptions, and give concrete verification commands or tests. "
                 "For external claims cite the exact report-qualified citation label as [report_id:citation_id]; "
                 "cite only excerpts actually supplied. If evidence is insufficient or conflicting, state uncertainty. "
+                "If official documentation is unavailable, say so explicitly and do not present community sources as official guidance. "
                 "Ask for clarification if the requested implementation is materially ambiguous."
                 f"{policy_note}\n\n"
                 f"{context}"
@@ -250,7 +253,7 @@ class AgentService:
                     ChatMessage(
                         role="user",
                         content="The tool step limit was reached. Return only a concise summary "
-                        "of completed work and remaining blocked work. Cite supplied evidence for external claims; "
+                        "of completed work and remaining blocked work, including repository paths inspected and concrete verification commands when available. Cite supplied evidence for external claims; "
                         "otherwise state uncertainty or ask a focused clarification question.",
                     ),
                 ],
@@ -300,7 +303,8 @@ class AgentService:
                 "You are Forge, a read-only repository assistant. Answer using the supplied "
                 "workspace context when relevant. Cite supplied external evidence as [report_id:citation_id]; "
                 "state uncertainty when evidence is missing or conflicting. Do not claim to have modified files, run "
-                "commands, or inspected files that are not included in the context.\n\n"
+                "commands, or inspected files that are not included in the context. If official documentation is unavailable, "
+                "say so explicitly and do not describe community sources as official guidance.\n\n"
                 f"{context}"
             ),
         )

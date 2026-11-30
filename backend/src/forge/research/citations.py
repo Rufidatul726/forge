@@ -130,6 +130,45 @@ def extract_evidence_excerpts(
 
     scored_paragraphs.sort(key=lambda item: -item[0])
 
+    # Some otherwise valid documentation is normalized as a sequence of
+    # non-blank lines (for example nested HTML divs).  The paragraph matcher
+    # above then has one huge block or no useful block.  Recover exact, bounded
+    # line windows only when that normal path found nothing; this never admits
+    # a search snippet or text that was not retrieved.
+    if not scored_paragraphs:
+        lines = list(source.extracted_text.splitlines(keepends=True))
+        offsets: list[int] = []
+        cursor = 0
+        for line in lines:
+            offsets.append(cursor)
+            cursor += len(line)
+        heading: str | None = None
+        for index, line in enumerate(lines):
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                heading = stripped.lstrip("#").strip() or heading
+            line_lower = stripped.lower()
+            matched_kw = [kw for kw in keywords if kw in line_lower]
+            if not matched_kw:
+                continue
+            first = max(0, index - 2)
+            last = min(len(lines), index + 3)
+            raw = "".join(lines[first:last])
+            left_trim = len(raw) - len(raw.lstrip())
+            exact = raw.strip()
+            if not exact:
+                continue
+            start = offsets[first] + left_trim
+            score = (len(matched_kw) / max(1, len(keywords))) * 100.0
+            scored_paragraphs.append((score, exact, heading, start, start + len(exact)))
+        # Adjacent keyword hits can create the same window. Keep the first
+        # exact span deterministically before ranking it.
+        unique: dict[tuple[int, int], tuple[float, str, str | None, int, int]] = {}
+        for candidate in scored_paragraphs:
+            unique.setdefault((candidate[3], candidate[4]), candidate)
+        scored_paragraphs = list(unique.values())
+
+    scored_paragraphs.sort(key=lambda item: (-item[0], item[3]))
     excerpts: list[EvidenceExcerpt] = []
     for rank, (score, p_text, heading, start, end) in enumerate(scored_paragraphs[:max_excerpts], start=1):
         # Bound excerpt text if too long

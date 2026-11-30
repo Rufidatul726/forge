@@ -57,6 +57,59 @@ def test_repository_only_task_skips_research(tmp_path: Path, monkeypatch):
     assert result.research_diagnostics["skipped_reason"]
 
 
+def test_query_drops_workflow_language_and_keeps_dependency_terms():
+    from forge.agent.research import build_documentation_query, task_requires_research
+
+    query = build_documentation_query(
+        "Use FastAPI 0.115 documentation to explain how dependency injection should be "
+        "implemented in this repository with Annotated and Depends. Inspect relevant files "
+        "and propose a verification plan."
+    )
+    assert query == "FastAPI 0.115 dependency injection Annotated Depends"
+    assert task_requires_research("Use FastAPI 0.115 documentation for Depends.")
+    assert not task_requires_research("Update documentation in this repository with the local health endpoint.")
+
+
+def test_line_normalized_official_content_produces_exact_evidence():
+    from forge.research.citations import CitationValidator, extract_evidence_excerpts
+
+    # A compact HTML extraction can retain document lines without blank
+    # paragraph separators. It is still retrieved content, so an exact window
+    # is safe to cite when it matches the technical query.
+    verified = source(text=(
+        "# Dependencies\n"
+        "FastAPI provides a dependency injection system.\n"
+        "Use Annotated with Depends for dependency declarations.\n"
+        "Dependencies can be shared across path operations."
+    ))
+    verified = verified.model_copy(update={"source_type": "official_doc"})
+    excerpts = extract_evidence_excerpts(
+        verified, ResearchQuery(query="FastAPI 0.115 dependency injection Annotated Depends", package="FastAPI", version="0.115")
+    )
+    assert excerpts
+    excerpt = excerpts[0]
+    citation = Citation(
+        source_id=verified.source_id, source_title=verified.page_title,
+        canonical_url=verified.canonical_url, domain=verified.domain,
+        retrieval_date=verified.retrieval_timestamp, relevant_excerpt=excerpt.exact_text,
+        start_offset=excerpt.start_offset, end_offset=excerpt.end_offset,
+    )
+    assert CitationValidator.validate_citation(citation, {verified.source_id: verified})
+
+
+def test_repository_answer_prompt_requires_paths_verification_and_official_source_honesty(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("forge.agent.service.get_settings", settings)
+    provider = CapturingProvider()
+    run(AgentService(tmp_path, provider, research_service=FakeResearch()).run_autonomous(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Inspect this repository and propose a change.")]),
+        approve_write=lambda _: False, approve_command=lambda _: False,
+    ))
+    system = provider.request.messages[0].content
+    assert "repository paths you inspected" in system
+    assert "concrete verification commands or tests" in system
+    assert "official documentation is unavailable" in system
+
+
 def test_external_versioned_task_adds_only_verified_bounded_evidence(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("forge.agent.service.get_settings", settings)
     verified = source()

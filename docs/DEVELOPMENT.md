@@ -234,6 +234,14 @@ Specify the intended dependency, behavior, and target route when requesting a ch
 
 `--research-details` includes a bounded title and excerpt, per-source exclusion reasons, query and report IDs, version classifications, quota denials, and whether the agent step limit was reached. The initial documentation query is a heuristic: inspect it when results are irrelevant. Recognized package names use an official-domain filter for that initial query; failed retrieval stays a failure and the agent may use a remaining call to search more broadly. A source-level version classification is not proof that a particular excerpt supports a version-specific claim.
 
+For a reproducible live smoke test (with Tavily configured), run:
+
+```powershell
+uv run --project backend forge --agent --plan --research-details -p "Use FastAPI 0.115 documentation to explain how dependency injection should be implemented in this repository. Inspect the relevant files, identify the applicable documentation, cite the evidence, and propose a verification plan."
+```
+
+Check that the displayed initial query retains `FastAPI 0.115` and dependency terms, that only retrieved exact excerpts receive report-qualified citations, and that unavailable or blocked sources remain exclusions. The result is a live-provider observation, not a CI test: report retrieval, quota, or provider failures honestly rather than treating metadata or search snippets as evidence.
+
 ### Research security limitations and guarantees
 
 - **SSRF and IP filtering:** Blocks loopback, private, link-local, multicast, cloud metadata (AWS, Azure, Alibaba), and non-global IP addresses. DNS pinning prevents DNS rebinding between check and connect. *Limitation:* Does not inspect or block requests passing through external, publicly accessible proxy chains or open redirects on remote legitimate third-party services.

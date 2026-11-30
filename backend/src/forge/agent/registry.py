@@ -65,7 +65,7 @@ def _agent_report(report: Any, ctx: ToolExecutionContext) -> str:
 def _consume_research_call(ctx: ToolExecutionContext, query: ResearchQuery | None = None) -> str | None:
     """Apply the task-level research quota to tool initiated retrieval."""
     if query is not None and ctx.research_diagnostics and query_key(query) in ctx.research_diagnostics.query_keys:
-        return "Equivalent research was already performed for this task with the same constraints. Use the earlier evidence and diagnostics."
+        return "Equivalent research was already performed for this task; no retrieval was performed and no quota was consumed. Use the earlier evidence and diagnostics."
     if ctx.research_calls >= ctx.research_max_calls:
         if ctx.research_diagnostics is not None:
             ctx.research_diagnostics.quota_denials += 1
