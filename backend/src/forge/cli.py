@@ -42,7 +42,7 @@ from forge.research import (
 )
 from forge.research.providers.base import SearchError
 from forge.research.providers import get_search_provider
-from forge.research.live_evaluation import evaluate_live
+from forge.research.live_evaluation import LIVE_QUERIES, evaluate_live, load_live_cases
 
 from typer.core import TyperGroup
 
@@ -1038,13 +1038,19 @@ def research_evaluate_live_command(
     judge_model: str = typer.Option("qwen/qwen3-coder", "--judge-model", help="Model used for answer generation and judging."),
     no_judge: bool = typer.Option(False, "--no-judge", help="Collect observations without model calls."),
     fresh: bool = typer.Option(False, "--fresh", help="Refetch pages instead of using cached documents."),
+    cases_file: Path | None = typer.Option(None, "--cases-file", help="Validated local JSON cases; defaults to Forge's three cases."),
     human_review: Path | None = typer.Option(None, "--human-review", help="Attach human review fields from an existing JSON report."),
 ) -> None:
     """Run three public queries against the configured provider; uses network and quota."""
     try:
         service = ResearchService(Path.cwd(), refresh_cache=fresh)
         provider = None if no_judge else get_provider(judge_provider, service.settings)
-        result = asyncio.run(evaluate_live(service, provider=provider, model=None if no_judge else judge_model))
+        cases = load_live_cases(cases_file) if cases_file else None
+        result = asyncio.run(evaluate_live(
+            service, cases=cases or LIVE_QUERIES,
+            provider=provider, model=None if no_judge else judge_model,
+            case_set_id=f"file:{cases_file.name}" if cases_file else "forge-default-v1",
+        ))
         result["judge_provider"] = None if no_judge else judge_provider
         if human_review:
             previous = json.loads(human_review.read_text(encoding="utf-8"))
@@ -1072,6 +1078,7 @@ def research_evaluate_live_command(
     judged_sources = [s["review"] for c in cases for s in c["sources"] if isinstance(s["review"].get("relevance_grade"), (int, float))]
     confidences = [c["answer_review"]["confidence"] for c in cases if c["answer_review"].get("confidence") is not None]
     console.print(f"Live observations: {output}")
+    console.print(f"Mode: {result['evaluation_mode']}; network calls: {result['cases_requested']} search requests and up to {result['cases_requested']} safe reference fetches.")
     console.print(f"Retrieval: {eligible}/{returned} evidence-eligible; known-target hit rate: {result['known_target_hit_rate']}")
     console.print(f"Answer quality: {sum(c['answer_review']['correctness'] == 'correct' for c in cases)} correct; {sum(c['answer_review']['correctness'] == 'incorrect' for c in cases)} incorrect; {sum(c['answer_review']['correctness'] not in ('correct', 'incorrect') for c in cases)} inconclusive/unjudged")
     console.print(f"Source quality: {len(judged_sources)}/{returned} judged; mean relevance: {sum(s['relevance_grade'] for s in judged_sources) / len(judged_sources):.2f}" if judged_sources else f"Source quality: 0/{returned} judged")

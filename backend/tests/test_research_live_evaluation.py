@@ -79,7 +79,7 @@ def test_missing_reference_prevents_correctness_judgment():
             return SimpleNamespace(content="An answer")
     result = asyncio.run(evaluate_live(Service(), (("test", "example query", "https://example.com/ref"),), provider=Provider(), model="test"))
     assert result["cases"][0]["reference_status"] == "unavailable"
-    assert result["cases"][0]["answer_review"]["correctness"] is None
+    assert result["cases"][0]["answer_review"]["correctness"] == "inconclusive"
     assert "could not be retrieved" in result["cases"][0]["answer_review"]["notes"]
 
 
@@ -114,3 +114,23 @@ def test_relevant_window_selects_later_passage_and_preserves_exact_text():
     assert "exception suppression" in selected
     assert selected in content
     assert len(selected) <= 200
+
+
+def test_case_file_validation_metrics_and_comparability(tmp_path):
+    from forge.research.live_evaluation import compare_live_runs, load_live_cases
+
+    path = tmp_path / "cases.json"
+    path.write_text(json.dumps({"cases": [{
+        "id": "one", "query": "a query", "reference_url": "https://example.com/reference",
+        "expected_domain": "example.com",
+    }]}), encoding="utf-8")
+    assert load_live_cases(path)[0].id == "one"
+    path.write_text(json.dumps([{"id": "one", "query": "a", "reference_url": "https://example.com/a"},
+                                {"id": "one", "query": "b", "reference_url": "https://example.com/b"}]), encoding="utf-8")
+    import pytest
+    with pytest.raises(ValueError, match="duplicate"):
+        load_live_cases(path)
+    first = {"schema_version": "m4.3.3", "case_set_hash": "x", "search_provider": "test",
+             "evaluation_mode": "observation_only", "judge_provider": None, "judge_model": None, "configuration": {}}
+    assert compare_live_runs(first, first)["compatible"] is True
+    assert compare_live_runs(first, first | {"case_set_hash": "other"}) == {"compatible": False, "mismatches": ["case_set_hash"]}
