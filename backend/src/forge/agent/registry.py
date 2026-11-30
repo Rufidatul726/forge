@@ -42,6 +42,16 @@ class ToolExecutionContext:
     checkpoint_manager: CheckpointManager | None = None
     task_id: str | None = None
     research_service: Any = None
+    research_calls: int = 0
+    research_max_calls: int = 2
+
+
+def _consume_research_call(ctx: ToolExecutionContext) -> str | None:
+    """Apply the task-level research quota to tool initiated retrieval."""
+    if ctx.research_calls >= ctx.research_max_calls:
+        return "Research call limit reached for this task. Use existing verified evidence or state the remaining uncertainty."
+    ctx.research_calls += 1
+    return None
 
 
 @dataclass(frozen=True)
@@ -223,6 +233,8 @@ async def _handle_run_command(args: RunCommandArgs, ctx: ToolExecutionContext) -
 
 async def _handle_web_search(args: WebSearchArgs, ctx: ToolExecutionContext) -> ToolResult:
     try:
+        if limit_error := _consume_research_call(ctx):
+            return ToolResult(name="web_search", ok=False, content=limit_error)
         service = ctx.research_service or ResearchService(ctx.workspace.root)
         query = ResearchQuery(
             query=args.query,
@@ -251,6 +263,8 @@ async def _handle_web_search(args: WebSearchArgs, ctx: ToolExecutionContext) -> 
 
 async def _handle_fetch_url(args: FetchUrlArgs, ctx: ToolExecutionContext) -> ToolResult:
     try:
+        if limit_error := _consume_research_call(ctx):
+            return ToolResult(name="fetch_url", ok=False, content=limit_error)
         service = ctx.research_service or ResearchService(ctx.workspace.root)
         doc = await service.fetch_url(args.url)
         content_preview = escape_untrusted_content(doc.extracted_text[:args.max_chars])
@@ -281,6 +295,8 @@ async def _handle_fetch_url(args: FetchUrlArgs, ctx: ToolExecutionContext) -> To
 
 async def _handle_search_documentation(args: SearchDocumentationArgs, ctx: ToolExecutionContext) -> ToolResult:
     try:
+        if limit_error := _consume_research_call(ctx):
+            return ToolResult(name="search_documentation", ok=False, content=limit_error)
         service = ctx.research_service or ResearchService(ctx.workspace.root)
         q_text = args.query
         if args.package and args.package.lower() not in q_text.lower():

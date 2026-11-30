@@ -324,6 +324,14 @@ Provider-neutral web search interface (`SearchProvider` protocol):
 
 ## Extension conventions
 
+### M4.4 research-aware coding workflow
+
+`AgentService` now prepares repository context first, then conditionally appends a separately bounded external-evidence section. `agent.research.prepare_research_context` is the integration seam: it uses the existing `ResearchService`, its persisted reports, secure fetcher, ranking, citation validator, and prompt armoring. It never creates a second client, cache, or agent loop.
+
+The decision is intentionally conservative: repository-only tasks stay offline; tasks that explicitly request documentation, APIs, packages, frameworks, migration guidance, or versioned upstream behavior may research. Exact normalized persisted queries may be reused. Only `has_verified_content` sources and exact excerpts are rendered; search snippets, metadata-only sources, failed/403/timeout/extraction-failed sources, and excerpts beyond the retained source window are excluded. Evidence is untrusted passive data and provenance does not make a semantic claim true.
+
+Repository context receives its priority-ordered allocation before research; a fixed suffix allocation prevents documentation from consuming the whole prompt. `AGENT_RESEARCH_MAX_CALLS`, `AGENT_RESEARCH_MAX_SOURCES_PER_CALL`, `AGENT_RESEARCH_MAX_CHARS_PER_SOURCE`, and `AGENT_RESEARCH_CONTEXT_MAX_TOKENS` bound task research. Research remains read-only and does not alter dispatcher policy, workspace approval, checkpoints, rollback, or API write capabilities.
+
 - Keep route definitions in `backend/src/forge/api/routes/`; register them in `api/main.py`.
 - Keep API request and response schemas explicit and version routes under `/api/v1`.
 - Put domain behavior in backend services rather than route functions or React components.

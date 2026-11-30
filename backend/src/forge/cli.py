@@ -83,6 +83,7 @@ def main(
     agent: bool = typer.Option(False, "--agent", help="Allow a bounded tool loop with per-action approval."),
     policy: str | None = typer.Option(None, "--policy", help="Execution policy: plan, normal, or autonomous."),
     allow_tool: list[str] | None = typer.Option(None, "--allow-tool", help="Allow specific tool autonomously without interactive prompt."),
+    research_details: bool = typer.Option(False, "--research-details", help="Show research queries, evidence eligibility, and citations after a task."),
     rollback: str | None = typer.Option(None, "--rollback", help="Rollback changes made in a specific task/checkpoint ID."),
 ) -> None:
     if ctx.invoked_subcommand is not None:
@@ -233,7 +234,20 @@ def main(
                         "ok": outcome.ok,
                     },
                 )
+            store.append_outcome(session_id, "research", result.research_diagnostics)
             console.print(result.generation.content, markup=False)
+            research = result.research_diagnostics
+            if research:
+                if research.get("performed"):
+                    console.print(
+                        f"[dim]Research: {len(research.get('queries', []))} query(s); "
+                        f"verified sources: {', '.join(research.get('retrieved_source_ids', [])) or 'none'}; "
+                        f"excluded: {', '.join(research.get('excluded_source_ids', [])) or 'none'}[/]"
+                    )
+                    if research_details:
+                        console.print(Panel(json.dumps(research, indent=2), title="Research diagnostics", border_style="dim"))
+                else:
+                    console.print(f"[dim]Research skipped: {research.get('skipped_reason', 'not needed')}[/]")
             console.print(f"[dim]Session: {session_id}[/]")
         except (ProviderError, WorkspaceError, CommandError, SessionNotFoundError, ValueError) as error:
             message = getattr(error, "public_message", str(error))

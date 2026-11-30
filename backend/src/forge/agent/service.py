@@ -16,6 +16,7 @@ from forge.agent.registry import (
 )
 from forge.context import CheckpointManager, Workspace
 from forge.context.workspace import WriteProposal
+from forge.config import get_settings
 from forge.execution import CommandProposal, CommandRunner
 from forge.intelligence.context import BuiltContext, ContextManifest, TokenBudgetBuilder
 from forge.intelligence.retrieval import (
@@ -24,6 +25,8 @@ from forge.intelligence.retrieval import (
     ScoredFileContext,
 )
 from forge.intelligence.scanner import is_test_file
+from forge.agent.research import ResearchDiagnostics, prepare_research_context
+from forge.research import ResearchService
 from forge.providers import ModelProvider
 from forge.providers.models import (
     ChatMessage,
@@ -73,6 +76,9 @@ class AgentTaskResult(BaseModel):
     read_only: bool = True
     tool_outcomes: list[AgentToolOutcome] = Field(default_factory=list, exclude=True)
     context_manifest: Any = Field(default=None, exclude=True)
+    # Task diagnostics are for the CLI/session workflow; keep the established
+    # read-only HTTP response contract unchanged.
+    research_diagnostics: dict[str, Any] = Field(default_factory=dict, exclude=True)
 
 
 class AgentService:
@@ -112,8 +118,8 @@ class AgentService:
             raise ValueError(f"Agent steps must be between 1 and {MAX_AGENT_STEPS}")
 
         active_policy = policy_config or ExecutionPolicyConfig(policy=policy)
-        built_context = self.build_context(task.context_paths, task_text=self._extract_task_text(task))
-        context = built_context.prompt_text
+        built_context, context, research_diagnostics = await self._build_context_with_research(task)
+        research_settings = get_settings()
         task_id = task.session_id or uuid4().hex
 
         context_obj = ToolExecutionContext(
@@ -125,6 +131,8 @@ class AgentService:
             checkpoint_manager=self._checkpoint_manager,
             task_id=task_id,
             research_service=self._research_service,
+            research_calls=1 if research_diagnostics.performed and not research_diagnostics.reused_report else 0,
+            research_max_calls=research_settings.agent_research_max_calls,
         )
         dispatcher = ToolDispatcher(self._registry, context_obj)
 
@@ -178,6 +186,7 @@ class AgentService:
                     read_only=is_read_only,
                     tool_outcomes=outcomes,
                     context_manifest=built_context.manifest,
+                    research_diagnostics=research_diagnostics.__dict__,
                 )
 
             # Record assistant turn with tool calls
@@ -235,6 +244,7 @@ class AgentService:
             read_only=is_read_only,
             tool_outcomes=outcomes,
             context_manifest=built_context.manifest,
+            research_diagnostics=research_diagnostics.__dict__,
         )
 
     async def run_loop(
@@ -257,8 +267,7 @@ class AgentService:
         )
 
     async def run(self, task: AgentTaskRequest) -> AgentTaskResult:
-        built_context = self.build_context(task.context_paths, task_text=self._extract_task_text(task))
-        context = built_context.prompt_text
+        built_context, context, research_diagnostics = await self._build_context_with_research(task)
         system_message = ChatMessage(
             role="system",
             content=(
@@ -286,13 +295,14 @@ class AgentService:
             context_paths=task.context_paths or included_paths,
             read_only=True,
             context_manifest=built_context.manifest,
+            research_diagnostics=research_diagnostics.__dict__,
         )
 
     async def stream(
         self, task: AgentTaskRequest, *, context: str | None = None
     ) -> AsyncIterator[GenerationChunk]:
         if context is None:
-            context = self._build_context(task.context_paths, task_text=self._extract_task_text(task))
+            _, context, _ = await self._build_context_with_research(task)
         system_message = ChatMessage(
             role="system",
             content=(
@@ -399,6 +409,30 @@ class AgentService:
 
         builder = TokenBudgetBuilder(max_tokens=max_token_budget)
         return builder.build_context(retrieved)
+
+    async def _build_context_with_research(
+        self, task: AgentTaskRequest
+    ) -> tuple[BuiltContext, str, ResearchDiagnostics]:
+        """Reserve a bounded suffix for evidence without admitting unverified text.
+
+        Repository context is built first and retains its established priority
+        ordering. Research receives a fixed, documented allocation rather than
+        being allowed to crowd out arbitrary repository files.
+        """
+        settings = get_settings()
+        task_text = self._extract_task_text(task)
+        should_reserve = settings.agent_research_max_calls > 0
+        repository_budget = 6000 - settings.agent_research_context_max_tokens if should_reserve else 6000
+        built_context = self.build_context(
+            task.context_paths, max_token_budget=max(64, repository_budget), task_text=task_text
+        )
+        research_service = self._research_service or ResearchService(self._workspace.root, settings=settings)
+        evidence, diagnostics = await prepare_research_context(task_text, research_service, settings)
+        if evidence:
+            context = f"{built_context.prompt_text}\n\n=== EXTERNAL RESEARCH (SEPARATE FROM REPOSITORY CONTEXT) ===\n{evidence}"
+        else:
+            context = built_context.prompt_text
+        return built_context, context, diagnostics
 
     def _build_context(
         self,

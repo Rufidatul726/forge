@@ -33,6 +33,12 @@ class ForgeSettings(BaseSettings):
     research_max_cache_documents: int = 500
     research_max_cache_bytes: int = 50 * 1024 * 1024
     research_search_timeout_seconds: float = 10.0
+    # Agent-side limits are deliberately independent from fetcher security
+    # limits. They bound how much external material can influence one task.
+    agent_research_max_calls: int = 2
+    agent_research_max_sources_per_call: int = 5
+    agent_research_max_chars_per_source: int = 6_000
+    agent_research_context_max_tokens: int = 1_200
     ollama_host: str = "http://127.0.0.1:11434"
     default_model: str = "ollama"
     agent_workspace_root: Path | None = None
@@ -116,6 +122,14 @@ class ForgeSettings(BaseSettings):
             raise ValueError("RATE_LIMIT_WINDOW_SECONDS must be at least 1")
         if not 0 < self.research_search_timeout_seconds <= 60:
             raise ValueError("RESEARCH_SEARCH_TIMEOUT_SECONDS must be between 0 and 60")
+        if not 0 <= self.agent_research_max_calls <= 5:
+            raise ValueError("AGENT_RESEARCH_MAX_CALLS must be between 0 and 5")
+        if not 1 <= self.agent_research_max_sources_per_call <= 20:
+            raise ValueError("AGENT_RESEARCH_MAX_SOURCES_PER_CALL must be between 1 and 20")
+        if not 256 <= self.agent_research_max_chars_per_source <= 50_000:
+            raise ValueError("AGENT_RESEARCH_MAX_CHARS_PER_SOURCE must be between 256 and 50000")
+        if not 64 <= self.agent_research_context_max_tokens <= 8_000:
+            raise ValueError("AGENT_RESEARCH_CONTEXT_MAX_TOKENS must be between 64 and 8000")
         if self.environment == "production" and self.search_provider == "mock":
             raise ValueError("SEARCH_PROVIDER=mock is not allowed in production")
         if self.auth_mode in {"oidc", "api_key_or_oidc"}:

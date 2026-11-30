@@ -221,6 +221,17 @@ uv run --project backend --extra dev pytest backend\tests\test_research_persiste
 
 ### Research security limitations and guarantees
 
+### Agent research configuration (M4.4)
+
+The agent uses the existing configured search provider only when a task has an external-documentation cue. No provider or paid credential is required for ordinary repository tasks. These optional backend environment settings have safe defaults:
+
+- `AGENT_RESEARCH_MAX_CALLS=2`
+- `AGENT_RESEARCH_MAX_SOURCES_PER_CALL=5`
+- `AGENT_RESEARCH_MAX_CHARS_PER_SOURCE=6000`
+- `AGENT_RESEARCH_CONTEXT_MAX_TOKENS=1200`
+
+Use `forge --agent --research-details -p "..."` to inspect task-level research diagnostics. Normal CI remains offline: inject `MockSearchProvider` and a mock fetcher in tests. The limits bound agent orchestration only; secure HTTP timeout, SSRF/DNS pinning, redirect, TLS, response-size, and extraction controls remain enforced by the research subsystem.
+
 - **SSRF and IP filtering:** Blocks loopback, private, link-local, multicast, cloud metadata (AWS, Azure, Alibaba), and non-global IP addresses. DNS pinning prevents DNS rebinding between check and connect. *Limitation:* Does not inspect or block requests passing through external, publicly accessible proxy chains or open redirects on remote legitimate third-party services.
 - **Prompt-injection defense:** Applies delimiter armoring, HTML/XML angle bracket escaping, and chat control token defanging to ensure retrieved content remains enclosed passive data. *Limitation:* Prompt-injection boundaries reduce risk and contain structure, but do not provide an absolute mathematical guarantee against indirect semantic injection or LLM manipulation.
 - **Evidence verification:** Character offsets are verified against retrieved sources. *Limitation:* Keyword matching establishes relevance, but claim-level semantic correctness is explicitly unverified without a secondary LLM verification step.

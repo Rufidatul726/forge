@@ -177,6 +177,12 @@ Ollama, Gemini, and OpenRouter adapters support model listing, non-streaming gen
 
 ## Change checklist
 
+## M4.4: Research-integrated coding workflow
+
+The coding workflow now follows repository inspection before optional external research. For a request such as `forge --agent -p "Use FastAPI 0.115 documentation to add a dependency"`, Forge passes the detected package/version to the existing research service, includes only verified retrieved excerpts in a marked external section, and retains the normal write preview and approval gate. `--research-details` prints report IDs, queries, included/excluded source IDs, citations, reuse status, and budget use; ordinary output remains concise.
+
+External documentation is optional. If retrieval fails, Forge continues with repository context and records that documentation was unavailable rather than inventing support. A source title, snippet, or metadata record is never implementation evidence. Version mismatch or conflict signals are reported as uncertainty. Default tests use mocked providers and fetchers.
+
 For each implementation step:
 
 1. Update this document and [Architecture](ARCHITECTURE.md) if component boundaries or API contracts change.
