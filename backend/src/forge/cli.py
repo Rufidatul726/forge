@@ -144,7 +144,7 @@ def main(
         )
         model_name = {
             "ollama": "qwen2.5-coder:7b",
-            "gemini": "gemini-2.5-pro",
+            "gemini": "gemini-3.1-flash-lite",
             "openrouter": "qwen/qwen3-coder",
         }.get(settings.default_model, settings.default_model)
         try:

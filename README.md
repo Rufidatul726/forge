@@ -124,6 +124,8 @@ uv run --project backend forge context "Add validation to user registration"
 
 Ollama, Gemini, and OpenRouter support bounded text generation, native structured tool calling (including streaming structured tool calls), and real-time streaming through the backend provider interface and authenticated API. Set `DEFAULT_MODEL` to `ollama`, `gemini`, or `openrouter` to select the generation provider. `POST /api/v1/agent/tasks/stream` streams responses via Server-Sent Events, and the web UI supports real-time streaming responses with typing indicators. `forge -p ...` runs a bounded, read-only repository task and persists it to a local session.
 
+For CLI prompts, `--model gemini` selects Gemini using `gemini-3.1-flash-lite`; `--model` selects the provider rather than an arbitrary model ID. A successful `forge models` result confirms model discovery, not that a particular model can generate or use tools for the configured account.
+
 Add `--agent` to enable a bounded CLI tool loop with native structured tool calling:
 
 - **Normal mode** (default): reads (`read_file`, `search_text`, `search_symbols`, `list_files`) are automatic; file writes (`write_file`) and allowlisted command execution (`run_command`) require separate interactive approval for each action.

@@ -234,13 +234,17 @@ Specify the intended dependency, behavior, and target route when requesting a ch
 
 `--research-details` includes a bounded title and excerpt, per-source exclusion reasons, query and report IDs, version classifications, quota denials, and whether the agent step limit was reached. The initial documentation query is a heuristic: inspect it when results are irrelevant. Recognized package names use an official-domain filter for that initial query; failed retrieval stays a failure and the agent may use a remaining call to search more broadly. A source-level version classification is not proof that a particular excerpt supports a version-specific claim.
 
+Cache diagnostics include `cache_decision`, `recovery_attempted`, and `recovery_reason`. A recent failed recovery may be reused as an incomplete result without evidence; an unusually short cached extraction can trigger a bounded refresh. `stopped_for_repeated_tools` indicates that the agent requested an identical inspection again and was directed to synthesize. `step_limit_reached` separately indicates exhaustion of the fixed tool-turn limit. Search failures before a recovery report is returned can be retried on a later task.
+
 For a reproducible live smoke test (with Tavily configured), run:
 
 ```powershell
-uv run --project backend forge --agent --plan --research-details -p "Use FastAPI 0.115 documentation to explain how dependency injection should be implemented in this repository. Inspect the relevant files, identify the applicable documentation, cite the evidence, and propose a verification plan."
+$env:SEARCH_PROVIDER = "tavily"
+uv run --project backend forge research doctor --live
+uv run --project backend forge --model gemini --agent --plan --research-details -p "Use FastAPI 0.115 documentation to review dependency injection in this repository. Inspect backend/src/forge/api/routes/health.py and backend/tests/test_api.py, cite retrieved evidence, explicitly state if version compatibility is unverified, and give concrete pytest verification commands using existing files."
 ```
 
-Check that the displayed initial query retains `FastAPI 0.115` and dependency terms, that only retrieved exact excerpts receive report-qualified citations, and that unavailable or blocked sources remain exclusions. The result is a live-provider observation, not a CI test: report retrieval, quota, or provider failures honestly rather than treating metadata or search snippets as evidence.
+This example requires configured Tavily and Gemini credentials and may use their quotas. For SearXNG, configure `SEARXNG_URL` and set `SEARCH_PROVIDER` to `searxng` instead. Check the query, exact excerpts, citation labels, nonzero context tokens, inspected paths, verification commands, and version-specific claims against the supplied evidence. The result is a live-provider observation, not a CI test: report retrieval, quota, or provider failures honestly rather than treating metadata or search snippets as evidence. Current known limitations and the recorded acceptance result are in [Implementation](IMPLEMENTATION.md).
 
 ### Research security limitations and guarantees
 

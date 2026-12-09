@@ -16,6 +16,7 @@ class ToolCall(BaseModel):
     id: str = Field(default_factory=lambda: uuid4().hex)
     name: str = Field(min_length=1, max_length=64)
     arguments: dict[str, Any] = Field(default_factory=dict)
+    thought_signature: str | None = Field(default=None, exclude=True)
 
 
 class ToolResult(BaseModel):

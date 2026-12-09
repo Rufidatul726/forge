@@ -41,7 +41,7 @@ The provider-neutral models for structured tool calling are:
 The provider adapters are `OllamaProvider`, `GeminiProvider`, and `OpenRouterProvider`:
 
 - Ollama reads the server-only `OLLAMA_HOST` setting and uses `/api/tags` to list installed models and `/api/chat` for generation and native structured tool calling via the `tools` array.
-- Gemini uses the server-only `GEMINI_API_KEY` with the Gemini REST API (`generateContent` with `functionDeclarations` and `functionCall`/`functionResponse` mapping).
+- Gemini uses the server-only `GEMINI_API_KEY` with the Gemini REST API (`generateContent` with `functionDeclarations` and `functionCall`/`functionResponse` mapping). The adapter omits `additionalProperties` from Gemini declarations and carries thought signatures through tool turns; dispatcher validation still enforces the original strict schemas.
 - OpenRouter uses the server-only `OPENROUTER_API_KEY` with its OpenAI-compatible REST API (`chat/completions` with native tool definitions and `tool_calls`).
 - All adapters implement `list_models()`, `generate()`, and `stream_generate()` yielding `GenerationChunk` objects.
 - Requests have a 30-second timeout, generation is capped at 8,192 tokens, and response bodies are limited to 2 MiB.

@@ -62,9 +62,9 @@ class ResearchService:
             max_cache_bytes=self.settings.research_max_cache_bytes,
         )
 
-    async def fetch_url(self, url: str) -> RetrievedDocument:
+    async def fetch_url(self, url: str, *, force_refresh: bool = False) -> RetrievedDocument:
         """Retrieve and extract a single document, consulting the persistent cache first."""
-        cached = None if self.refresh_cache else self.cache.get(url)
+        cached = None if self.refresh_cache or force_refresh else self.cache.get(url)
         if cached is not None:
             logger.info("Research document cache hit")
             return cached

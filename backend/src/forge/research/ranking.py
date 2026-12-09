@@ -129,6 +129,12 @@ def _version_mentions(value: str, label: str) -> list[tuple[str, str]]:
             prefix = value[max(0, match.start() - 24):match.start()]
             if re.search(r"\b(?:python|node(?:\.js)?|django|npm)\s+$", prefix, re.I):
                 continue
+            # An introduction or minimum version is historical feature
+            # metadata, not a label for the version of the entire page.
+            sentence_start = max(value.rfind("\n", 0, match.start()), value.rfind(". ", 0, match.start())) + 1
+            context = value[sentence_start:match.start()].lower()
+            if re.search(r"\b(?:added support|introduced|since|at least|minimum|starting (?:with|in))\b", context) or re.match(r"(?:least|since|minimum)\s", match.group(0), re.I):
+                continue
             mentions.append((match.group(1).lower().lstrip("v"), f"{label}: {match.group(0)}"))
     return mentions
 

@@ -189,6 +189,28 @@ The agent now makes one bounded, no-tools attempt to repair an answer with missi
 
 The initial documentation query removes coding-workflow wording while retaining the package, version, and technical identifiers (for example `Annotated`, `Depends`, and dependency injection). Repository-only documentation edits remain offline. Evidence extraction retains its verified-content gate and exact-offset citation validation; for line-normalized retrieved documents it can recover a bounded exact-text window when blank-line paragraph matching finds no candidate. Search snippets and metadata are still never evidence. Research diagnostics distinguish duplicate-query reuse (no call consumed), quota denial, retrieval failure, unavailable official evidence, and agent step exhaustion. Agent prompts require repository paths, observed patterns, assumptions, exact citation labels for external claims, and concrete verification commands where available.
 
+### M4.4.1.1 cached-evidence recovery and tool-budget efficiency
+
+A cached report is reusable as evidence only when it contributes at least one provenance-validated citation that fits the normal agent evidence budget. A report with no eligible excerpt triggers a recovery pass for the exact query unless a recent matching report already records an attempt; that report can be reused as an incomplete result, with no evidence. `--research-details` exposes the decision through `cache_decision`, `recovery_attempted`, and `recovery_reason`. Recovery continues to use the bounded document cache where appropriate.
+
+The observed `no_valid_excerpt` report contained only `Skip to content` (15 characters) for the official page, an incomplete cached extraction. A fresh secure fetch on 2026-12-09 extracted 12,432 characters and produced exact-offset excerpts. Recovery refreshes at most one verified source shorter than 200 characters and records the attempt in a successfully returned report to avoid another refresh on every invocation within its TTL. If search raises before a report is returned, that attempt is not marked and may recur. The previous extraction failure's precise parser cause has not been reproduced; it may reflect an older parser or response. Metadata and search snippets remain excluded.
+
+The autonomous loop directs the model to use supplied context first and reuses an identical read-only repository inspection result during a task. A repeated-only tool turn triggers a no-tools synthesis rather than continuing the loop; a write or command clears cached inspection results. Writes, commands, and research are never memoized. The fixed tool-step limit remains in place.
+
+Gemini tool declarations omit unsupported `additionalProperties` fields while the dispatcher still strictly validates arguments. Gemini thought signatures are preserved across function-call turns. A version in a feature-introduction or minimum-version sentence is not treated as the version of the whole documentation page; unversioned evidence remains insufficient to establish requested-version compatibility.
+
+Live acceptance (PowerShell; requires an already configured provider):
+
+```powershell
+$env:SEARCH_PROVIDER = "tavily"
+uv run --project backend forge research doctor --live
+uv run --project backend forge --model gemini --agent --plan --research-details -p "Use FastAPI 0.115 documentation to review dependency injection in this repository. Inspect backend/src/forge/api/routes/health.py and backend/tests/test_api.py, cite retrieved evidence, explicitly state if version compatibility is unverified, and give concrete pytest verification commands using existing files."
+```
+
+Configure Tavily and Gemini first. To use SearXNG instead, configure `SEARXNG_URL` and set `SEARCH_PROVIDER` to `searxng`. The result must show a fresh or recovered report, a report-qualified citation from `fastapi.tiangolo.com`, nonzero `context_tokens`, inspected paths, and a concrete verification plan. Inspect generated claims and test names against their actual sources. If provider or website retrieval fails, report its actual failure; do not replace it with metadata.
+
+Live observation, 2026-12-09: Gemini Flash-Lite completed a tool-call round trip. Report `0c8689a356a440ab` included official FastAPI evidence with 343 context tokens, a citation in the answer, and no tool-step exhaustion. The answer explicitly noted version uncertainty and named existing health tests, but also asserted an unsupported version-specific recommendation. An earlier answer invented a test path. These runs therefore do not satisfy the full live acceptance criteria; citation provenance and a prompted uncertainty check do not establish semantic support. Windows backend tests passed locally; Windows and Ubuntu CI have not been verified for these changes.
+
 ## Change checklist
 
 For each implementation step:

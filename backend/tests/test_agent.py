@@ -366,7 +366,8 @@ def test_provider_failures_propagate(tmp_path):
 
 
 def test_maximum_iteration_limits(tmp_path):
-    (tmp_path / "loop.txt").write_text("data", encoding="utf-8")
+    for index in range(4):
+        (tmp_path / f"loop{index}.txt").write_text("data", encoding="utf-8")
 
     class EndlessProvider:
         def __init__(self):
@@ -378,7 +379,7 @@ def test_maximum_iteration_limits(tmp_path):
                 return ProviderResponse(
                     model=payload.model,
                     content="",
-                    tool_calls=[ToolCall(name="read_file", arguments={"path": "loop.txt"})],
+                    tool_calls=[ToolCall(name="read_file", arguments={"path": f"loop{self.calls - 1}.txt"})],
                     done=True,
                 )
             # Final summary call

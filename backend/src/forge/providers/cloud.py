@@ -31,6 +31,15 @@ GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
 
+def _gemini_schema(value: Any) -> Any:
+    """Translate schemas for Gemini's OpenAPI subset; dispatch still validates strictly."""
+    if isinstance(value, dict):
+        return {k: _gemini_schema(v) for k, v in value.items() if k != "additionalProperties"}
+    if isinstance(value, list):
+        return [_gemini_schema(item) for item in value]
+    return value
+
+
 class _CloudProvider:
     name: str
 
@@ -153,7 +162,10 @@ class GeminiProvider(_CloudProvider):
                 if message.content:
                     parts.append({"text": message.content})
                 for tc in message.tool_calls:
-                    parts.append({"functionCall": {"name": tc.name, "args": tc.arguments}})
+                    part: dict[str, Any] = {"functionCall": {"name": tc.name, "args": tc.arguments}}
+                    if tc.thought_signature:
+                        part["thoughtSignature"] = tc.thought_signature
+                    parts.append(part)
                 contents.append({"role": "model", "parts": parts})
             else:
                 contents.append(
@@ -165,7 +177,7 @@ class GeminiProvider(_CloudProvider):
                 {
                     "name": tool.name,
                     "description": tool.description,
-                    "parameters": tool.parameters,
+                    "parameters": _gemini_schema(tool.parameters),
                 }
                 for tool in request.tools
             ]
@@ -216,7 +228,8 @@ class GeminiProvider(_CloudProvider):
                     fn_args = fc.get("args") or {}
                     if not isinstance(fn_args, Mapping):
                         fn_args = {}
-                    tool_calls.append(ToolCall(id=uuid4().hex, name=fn_name, arguments=dict(fn_args)))
+                    signature = part.get("thoughtSignature")
+                    tool_calls.append(ToolCall(id=uuid4().hex, name=fn_name, arguments=dict(fn_args), thought_signature=signature if isinstance(signature, str) else None))
 
         text = "".join(text_parts)
         if not text and not tool_calls:
@@ -307,7 +320,7 @@ class GeminiProvider(_CloudProvider):
                                                     if not isinstance(fn_args, Mapping):
                                                         fn_args = {}
                                                     chunk_tool_calls.append(
-                                                        ToolCall(id=uuid4().hex, name=fn_name, arguments=dict(fn_args))
+                                                        ToolCall(id=uuid4().hex, name=fn_name, arguments=dict(fn_args), thought_signature=p.get("thoughtSignature") if isinstance(p.get("thoughtSignature"), str) else None)
                                                     )
                                         text = "".join(text_parts)
                                         if text or chunk_tool_calls:

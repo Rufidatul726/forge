@@ -85,3 +85,39 @@ async def test_empty_search_and_empty_extraction_are_distinct(tmp_path: Path):
     assert report.status == ResearchStatus.FAILED
     assert report.sources[0].retrieval_status == "extraction_failed"
     assert any("extractable" in warning for warning in report.warnings)
+
+
+@pytest.mark.anyio
+async def test_html_evidence_offsets_survive_storage_and_cache_recovery(tmp_path: Path):
+    from forge.agent.research import prepare_research_context
+    from forge.config import ForgeSettings
+    from forge.research.citations import CitationValidator
+    from forge.research.models import ResearchReport, ResearchSource
+
+    url = "https://fastapi.tiangolo.com/tutorial/dependencies/"
+    hit = SearchResult(url=url, title="Dependencies", snippet="not evidence", rank=1, domain="fastapi.tiangolo.com")
+
+    class Fetcher:
+        calls = 0
+
+        async def fetch(self, requested):
+            self.calls += 1
+            return url, "text/html", '<html><main><h1>Dependencies</h1><p>FastAPI has a dependency injection system.</p><p>Use <code>Depends</code> to declare dependencies.</p></main></html>'
+
+    fetcher = Fetcher()
+    service = ResearchService(tmp_path, search_provider=MockSearchProvider(canned_results=[hit]), fetcher=fetcher)
+    query = ResearchQuery(query="FastAPI 0.115 dependency", package="FastAPI", version="0.115", limit=5, domain_restrictions=["fastapi.tiangolo.com"])
+    stale = RetrievedDocument(canonical_url=url, original_url=url, title="Dependencies", domain="fastapi.tiangolo.com", content_type="text/html", extracted_text="Skip to content", content_hash="old", status="success")
+    service.cache.put(stale)
+    service.store.save_report(ResearchReport(query=query, sources=[ResearchSource(source_id="src_1", canonical_url=url, original_url=url, page_title="Dependencies", domain="fastapi.tiangolo.com", retrieval_timestamp=stale.retrieval_timestamp, content_type="text/html", extracted_text=stale.extracted_text, content_hash=stale.content_hash)]))
+    settings = ForgeSettings()
+    rendered, diagnostics = await prepare_research_context("Use FastAPI 0.115 documentation for a dependency.", service, settings)
+    assert rendered and diagnostics.recovery_attempted and fetcher.calls == 1
+    report = service.get_report(diagnostics.report_ids[0])
+    assert report and report.citations
+    sources = {source.source_id: source for source in report.sources}
+    for citation in report.citations:
+        assert CitationValidator.validate_citation(citation, sources)
+        assert sources[citation.source_id].extracted_text[citation.start_offset:citation.end_offset] == citation.relevant_excerpt
+    rendered_again, next_diagnostics = await prepare_research_context("Use FastAPI 0.115 documentation for a dependency.", service, settings)
+    assert rendered_again and next_diagnostics.reused_report and fetcher.calls == 1

@@ -294,6 +294,122 @@ def test_repeated_query_does_not_consume_research_quota(tmp_path: Path):
     assert ctx.research_diagnostics.quota_denials == 1
 
 
+def test_eligible_cached_report_is_reused_without_retrieval():
+    from forge.agent.research import prepare_research_context
+
+    verified = source()
+    citation = Citation(source_id=verified.source_id, source_title=verified.page_title, canonical_url=verified.canonical_url, domain=verified.domain, retrieval_date=verified.retrieval_timestamp, relevant_excerpt=verified.extracted_text, start_offset=0, end_offset=len(verified.extracted_text), provenance_verified=True)
+    cached = ResearchReport(query=ResearchQuery(query="FastAPI 0.115 dependency", package="FastAPI", version="0.115", limit=5, domain_restrictions=["fastapi.tiangolo.com"]), sources=[verified], citations=[citation])
+
+    class Cached(FakeResearch):
+        def list_reports(self, limit=50):
+            return [{"research_id": cached.research_id, "query": cached.query.query}]
+
+        def get_report(self, report_id):
+            return cached
+
+    service = Cached()
+    rendered, diagnostics = run(prepare_research_context("Use FastAPI 0.115 documentation for a dependency.", service, settings()))
+    assert rendered and diagnostics.reused_report
+    assert diagnostics.cache_decision == "reused_eligible_report"
+    assert service.calls == []
+
+
+def test_incomplete_cached_report_recovers_once_and_records_reason():
+    from forge.agent.research import prepare_research_context
+
+    incomplete = ResearchReport(
+        query=ResearchQuery(query="FastAPI 0.115 dependency", package="FastAPI", version="0.115", limit=5, domain_restrictions=["fastapi.tiangolo.com"]),
+        sources=[source()],
+    )
+    verified = source(text="FastAPI dependency injection uses Depends.")
+    citation = Citation(source_id=verified.source_id, source_title=verified.page_title, canonical_url=verified.canonical_url, domain=verified.domain, retrieval_date=verified.retrieval_timestamp, relevant_excerpt=verified.extracted_text, start_offset=0, end_offset=len(verified.extracted_text), provenance_verified=True)
+    recovered = ResearchReport(query=incomplete.query, sources=[verified], citations=[citation])
+
+    class Cached(FakeResearch):
+        def list_reports(self, limit=50):
+            return [{"research_id": incomplete.research_id, "query": incomplete.query.query}]
+
+        def get_report(self, report_id):
+            return incomplete
+
+        async def research(self, query):
+            self.calls.append(query)
+            return recovered
+
+    service = Cached()
+    rendered, diagnostics = run(prepare_research_context("Use FastAPI 0.115 documentation for a dependency.", service, settings()))
+    assert rendered and not diagnostics.reused_report
+    assert diagnostics.recovery_attempted
+    assert diagnostics.recovery_reason == "cached_report_has_no_eligible_evidence"
+    assert diagnostics.cache_decision == "recover_incomplete_report"
+    assert len(service.calls) == 1
+
+
+def test_recent_failed_recovery_is_not_retried():
+    from forge.agent.research import prepare_research_context
+
+    report = ResearchReport(query=ResearchQuery(query="FastAPI 0.115 dependency", package="FastAPI", version="0.115", limit=5, domain_restrictions=["fastapi.tiangolo.com"]), sources=[source()], warnings=["Agent evidence recovery attempted."])
+
+    class Cached(FakeResearch):
+        def list_reports(self, limit=50):
+            return [{"research_id": report.research_id, "query": report.query.query}]
+
+        def get_report(self, report_id):
+            return report
+
+    service = Cached()
+    rendered, diagnostics = run(prepare_research_context("Use FastAPI 0.115 documentation for a dependency.", service, settings()))
+    assert not rendered and diagnostics.cache_decision == "reuse_recent_failed_recovery"
+    assert diagnostics.incomplete_reason and not service.calls
+
+
+def test_identical_repository_inspection_is_not_dispatched_twice(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("forge.agent.service.get_settings", settings)
+
+    class RepeatsRead:
+        def __init__(self):
+            self.calls = 0
+
+        async def generate(self, request):
+            self.calls += 1
+            if self.calls < 3:
+                return GenerationResult(model=request.model, tool_calls=[ToolCall(name="list_files", arguments={})])
+            return GenerationResult(model=request.model, content="Inspected repository paths; verify with pytest.")
+
+    result = run(AgentService(tmp_path, RepeatsRead(), research_service=FakeResearch()).run_autonomous(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Inspect this repository.")]),
+        approve_write=lambda _: False, approve_command=lambda _: False,
+    ))
+    assert len(result.tool_outcomes) == 2
+    assert "Reused result" in result.tool_outcomes[1].result
+    assert not result.research_diagnostics["step_limit_reached"]
+
+
+def test_write_invalidates_previous_read_result(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("forge.agent.service.get_settings", settings)
+    (tmp_path / "example.txt").write_text("before", encoding="utf-8")
+
+    class Provider:
+        def __init__(self):
+            self.turn = 0
+
+        async def generate(self, request):
+            self.turn += 1
+            if self.turn == 2:
+                return GenerationResult(model=request.model, tool_calls=[ToolCall(name="write_file", arguments={"path": "example.txt", "content": "after"})])
+            if self.turn in {1, 3}:
+                return GenerationResult(model=request.model, tool_calls=[ToolCall(name="read_file", arguments={"path": "example.txt"})])
+            return GenerationResult(model=request.model, content="Finished.")
+
+    result = run(AgentService(tmp_path, Provider()).run_autonomous(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Update this repository file.")]),
+        approve_write=lambda _: True, approve_command=lambda _: False,
+    ))
+    assert result.tool_outcomes[0].result == "before"
+    assert result.tool_outcomes[2].result == "after"
+
+
 def test_step_limit_returns_no_tools_clarification(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("forge.agent.service.get_settings", settings)
 

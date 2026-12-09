@@ -156,8 +156,11 @@ class AgentService:
                 "For repository questions, name the repository paths you inspected, describe the implementation patterns actually present, "
                 "separate verified facts from assumptions, and give concrete verification commands or tests. "
                 "For external claims cite the exact report-qualified citation label as [report_id:citation_id]; "
-                "cite only excerpts actually supplied. If evidence is insufficient or conflicting, state uncertainty. "
+                "Use a separate bracket pair for each citation; cite only excerpts actually supplied. If evidence is insufficient or conflicting, state uncertainty. "
                 "If official documentation is unavailable, say so explicitly and do not present community sources as official guidance. "
+                "A citation only establishes excerpt provenance, not truth or compatibility. Do not make version-specific claims unless the excerpt directly supports them; explicitly state when documentation is unversioned. "
+                "Only propose verification commands using paths observed in repository context or tool results; label unverified commands and assumptions. "
+                "Use supplied context before calling tools, and do not repeat an identical read-only tool call. "
                 "Ask for clarification if the requested implementation is materially ambiguous."
                 f"{policy_note}\n\n"
                 f"{context}"
@@ -168,6 +171,10 @@ class AgentService:
         tools = self._registry.get_definitions()
         is_read_only = active_policy.policy == ExecutionPolicy.PLAN
         research_plan_acknowledged = False
+        # Replaying the same read-only request cannot reveal new repository
+        # state during one task. Memoize it so a model retry does not spend its
+        # limited tool turns before it can produce the final synthesis.
+        read_only_tool_results: dict[str, Any] = {}
 
         for _ in range(max_steps):
             response = await self._provider.generate(
@@ -221,12 +228,27 @@ class AgentService:
             )
 
             # Dispatch each tool call sequentially
+            all_repeated = True
             for call in tool_calls:
-                if call.name == "write_file" and research_diagnostics.performed and not research_plan_acknowledged:
+                tool_key = None
+                if call.name in {"list_files", "read_file", "search_text", "search_symbols", "inspect_research"}:
+                    tool_key = json.dumps([call.name, call.arguments], sort_keys=True, separators=(",", ":"), default=str)
+                if tool_key is not None and tool_key in read_only_tool_results:
+                    original = read_only_tool_results[tool_key]
+                    tool_result = original.model_copy(update={
+                        "content": "Reused result of an identical read-only tool call; no additional inspection was performed.\n" + original.content
+                    })
+                elif call.name == "write_file" and research_diagnostics.performed and not research_plan_acknowledged:
+                    all_repeated = False
                     from forge.providers.models import ToolResult
                     tool_result = ToolResult(name=call.name, ok=False, content="Before requesting a write, provide a plan citing supplied documentation, or explicitly acknowledge unavailable evidence.")
                 else:
+                    all_repeated = False
                     tool_result = await dispatcher.dispatch(call)
+                    if call.name in {"write_file", "run_command"}:
+                        read_only_tool_results.clear()
+                    if tool_key is not None:
+                        read_only_tool_results[tool_key] = tool_result
                 outcomes.append(
                     AgentToolOutcome(
                         name=tool_result.name,
@@ -243,8 +265,12 @@ class AgentService:
                     )
                 )
 
+            if all_repeated:
+                research_diagnostics.stopped_for_repeated_tools = True
+                break
+
         # Max steps reached: prompt provider for a concise summary without tools
-        research_diagnostics.step_limit_reached = True
+        research_diagnostics.step_limit_reached = not research_diagnostics.stopped_for_repeated_tools
         final_response = await self._provider.generate(
             GenerationRequest(
                 model=task.model,
@@ -252,7 +278,7 @@ class AgentService:
                     *messages,
                     ChatMessage(
                         role="user",
-                        content="The tool step limit was reached. Return only a concise summary "
+                        content=("Repeated tool requests returned no new information. " if research_diagnostics.stopped_for_repeated_tools else "The tool step limit was reached. ") + "Return only a concise summary "
                         "of completed work and remaining blocked work, including repository paths inspected and concrete verification commands when available. Cite supplied evidence for external claims; "
                         "otherwise state uncertainty or ask a focused clarification question.",
                     ),
@@ -495,7 +521,10 @@ class AgentService:
     async def _repair_research_answer(self, task: AgentTaskRequest, messages: list[ChatMessage], response: ProviderResponse, diagnostics: ResearchDiagnostics) -> ProviderResponse:
         prior_uncertainty = diagnostics.incomplete_reason
         checked = self._validate_research_answer(response, diagnostics)
-        if not checked.content.startswith("Research was performed, but the answer could not be verified against the supplied citation labels."):
+        citation_problem = checked.content.startswith("Research was performed, but the answer could not be verified against the supplied citation labels.")
+        version_uncertain = bool(prior_uncertainty and "version-specific" in prior_uncertainty)
+        version_acknowledged = bool(re.search(r"\b(unverified|uncertain|unversioned|cannot verify|not verified)\b", response.content or "", re.I))
+        if not citation_problem and (not version_uncertain or version_acknowledged):
             return checked
         # A single no-tools retry avoids dropping an otherwise useful answer.
         # Never accept the repair without passing the same provenance check.
@@ -505,15 +534,21 @@ class AgentService:
                 messages=[*messages, ChatMessage(role="assistant", content=response.content or "No answer was provided."), ChatMessage(role="user", content=(
                     "Your previous answer could not be checked against supplied citation labels. "
                     "Correct it using only exact supplied [report_id:citation_id] labels for external claims, "
+                    "Put each citation in its own brackets. Use only observed repository paths for verification commands. "
+                    "If the documentation is not version-specific, explicitly state that requested-version compatibility is unverified and do not claim the source documents that version. "
                     "or ask one concise clarification question. If evidence is insufficient, state uncertainty. "
                     "Do not make unsupported claims or invoke tools."
                 ))], max_tokens=task.max_tokens,
             ))
             validated = self._validate_research_answer(repaired, diagnostics)
+            if version_uncertain and not re.search(r"\b(unverified|uncertain|unversioned|cannot verify|not verified)\b", validated.content or "", re.I):
+                validated = validated.model_copy(update={"content": validated.content + "\n\nThe documentation is not version-specific; compatibility with the requested version remains unverified."})
             if validated.content == repaired.content:
                 diagnostics.incomplete_reason = prior_uncertainty
             return validated
         except Exception:
+            if version_uncertain and not citation_problem:
+                return checked.model_copy(update={"content": checked.content + "\n\nThe documentation is not version-specific; compatibility with the requested version remains unverified."})
             return checked
 
     def _build_context(

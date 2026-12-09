@@ -10,6 +10,14 @@ from forge.research.ranking import (
 import pytest
 
 
+def test_feature_introduction_version_is_not_page_version():
+    text = '# Dependencies\n\nFastAPI has a dependency injection system.\n\nFastAPI added support for Annotated in version 0.95.0.\n\nUpgrade FastAPI to at least 0.95.1.'
+    source = ResearchSource(source_id='src_1', canonical_url='https://fastapi.tiangolo.com/tutorial/dependencies/', original_url='https://fastapi.tiangolo.com/tutorial/dependencies/', page_title='Dependencies - FastAPI', domain='fastapi.tiangolo.com', retrieval_timestamp='2026-01-01', content_type='text/html', extracted_text=text, content_hash='hash')
+    classify_version(source, ResearchQuery(query='FastAPI 0.115 dependency Annotated', package='FastAPI', version='0.115'))
+    assert source.version_relevance == 'feature_relevant'
+    assert source.version_status != 'mismatch'
+
+
 @pytest.mark.parametrize("url,title,requested,status,detected,unpinned", [
     ("https://example.com/v2.3/docs", "Guide", "2.3", "match", "2.3", False),
     ("https://example.com/v2.3/docs", "Guide", "2", "match", "2.3", False),

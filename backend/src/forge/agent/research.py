@@ -14,6 +14,7 @@ from forge.config import ForgeSettings
 from forge.intelligence.context import estimate_tokens
 from forge.research import ResearchQuery, ResearchReport, has_verified_content, escape_metadata_field, escape_untrusted_content
 from forge.research.citations import CitationValidator, CitationValidationError
+from forge.research.ranking import classify_version
 
 
 _EXTERNAL_CUES = re.compile(
@@ -28,12 +29,14 @@ _OFFICIAL_DOC_DOMAINS = {"fastapi": "fastapi.tiangolo.com", "pydantic": "docs.py
 # discovery.  Keep this list deliberately small: identifiers such as Depends,
 # Annotated, and dependency injection must survive query construction.
 _SEARCH_NOISE = frozenset("a add use using existing documentation docs show cited plan request approval before making changes endpoint read only implement implemented implementation create update code project repository application need please for the and with that this into from to how be in version verify verification tests explain explanation should would could inspect relevant applicable identify propose provide task file files workflow actual".split())
+_RECOVERY_MARKER = "Agent evidence recovery attempted."
 
 
 def build_documentation_query(task_text: str) -> str:
     """Keep the technical topic while dropping coding-workflow instructions."""
     package, version = _extract_package_version(task_text)
-    words = re.findall(r"[A-Za-z][A-Za-z0-9_.-]*|\d+(?:\.\d+)+", task_text)
+    text_without_paths = re.sub(r"\b[\w.-]+(?:[/\\][\w.-]+)+", " ", task_text)
+    words = re.findall(r"[A-Za-z][A-Za-z0-9_.-]*|\d+(?:\.\d+)+", text_without_paths)
     result: list[str] = []
     for word in ([package] if package else []) + ([version] if version else []) + words:
         word = word.strip("._-")
@@ -59,11 +62,15 @@ class ResearchDiagnostics:
     excluded_source_ids: list[str] = field(default_factory=list)
     citation_ids: list[str] = field(default_factory=list)
     reused_report: bool = False
+    cache_decision: str | None = None
+    recovery_attempted: bool = False
+    recovery_reason: str | None = None
     context_tokens: int = 0
     reports: list[dict[str, Any]] = field(default_factory=list)
     available_citations: dict[str, dict[str, str]] = field(default_factory=dict)
     used_citations: list[str] = field(default_factory=list)
     step_limit_reached: bool = False
+    stopped_for_repeated_tools: bool = False
     quota_denials: int = 0
     query_keys: list[str] = field(default_factory=list)
 
@@ -182,6 +189,17 @@ def record_report(report: ResearchReport, diagnostics: ResearchDiagnostics, sett
     return rendered
 
 
+def has_eligible_evidence(report: ResearchReport, settings: ForgeSettings) -> bool:
+    """Whether a saved report can actually contribute citable task context.
+
+    A successful retrieval alone is intentionally insufficient: reports are
+    reused only when at least one persisted citation still validates against
+    the retrieved source and fits the normal evidence budget.
+    """
+    rendered, _included, _excluded, citations = _bounded_evidence(report, settings)
+    return bool(rendered and citations)
+
+
 def query_key(query: ResearchQuery) -> str:
     """Only identical normalized queries and constraints qualify as duplicates."""
     import json
@@ -202,6 +220,7 @@ async def prepare_research_context(task_text: str, service: Any, settings: Forge
     domain = _OFFICIAL_DOC_DOMAINS.get((package or "").lower())
     domains = [domain] if domain else []
     report = None
+    incomplete = None
     # Exact normalized queries are safe to reuse; close matches are not treated
     # as equivalent because package/version wording may be material.
     normalized = " ".join(query_text.lower().split())
@@ -209,14 +228,50 @@ async def prepare_research_context(task_text: str, service: Any, settings: Forge
         for saved in service.list_reports(limit=50):
             if " ".join(str(saved["query"]).lower().split()) == normalized:
                 candidate = service.get_report(saved["research_id"])
-                if candidate and datetime.fromisoformat(candidate.created_at) >= datetime.now(UTC) - timedelta(days=settings.research_cache_ttl_days) and (candidate.query.package or '').lower() == (package or '').lower() and candidate.query.version == version and candidate.query.limit == settings.agent_research_max_sources_per_call and candidate.query.domain_restrictions == domains and not candidate.query.recency and any(has_verified_content(s) for s in candidate.sources):
-                    report, diagnostics.reused_report = candidate, True
-                    break
+                if candidate and datetime.fromisoformat(candidate.created_at) >= datetime.now(UTC) - timedelta(days=settings.research_cache_ttl_days) and (candidate.query.package or '').lower() == (package or '').lower() and candidate.query.version == version and candidate.query.limit == settings.agent_research_max_sources_per_call and candidate.query.domain_restrictions == domains and not candidate.query.recency:
+                    for source in candidate.sources:
+                        classify_version(source, candidate.query)
+                    if has_eligible_evidence(candidate, settings):
+                        report, diagnostics.reused_report = candidate, True
+                        diagnostics.cache_decision = "reused_eligible_report"
+                        diagnostics.recovery_attempted = False
+                        diagnostics.recovery_reason = None
+                        break
+                    if incomplete is None:
+                        incomplete = candidate
+                    # The report remains historical provenance, but it cannot
+                    # satisfy this task. Do one normal research pass; document
+                    # fetch_url will still reuse any valid document cache.
+                    diagnostics.recovery_attempted = True
+                    diagnostics.recovery_reason = "cached_report_has_no_eligible_evidence"
+                    diagnostics.cache_decision = "recover_incomplete_report"
+        if report is None and incomplete and _RECOVERY_MARKER in incomplete.warnings:
+            report = incomplete
+            diagnostics.reused_report = True
+            diagnostics.recovery_attempted = False
+            diagnostics.cache_decision = "reuse_recent_failed_recovery"
         if report is None:
+            # A tiny extracted document is a concrete sign of incomplete HTML
+            # extraction (e.g. a cached navigation fragment). Refresh at most
+            # one such source; do not refetch normal, merely irrelevant text.
+            if incomplete and hasattr(service, "fetch_url"):
+                for source in incomplete.sources:
+                    if has_verified_content(source) and len(source.extracted_text.strip()) < 200:
+                        try:
+                            await service.fetch_url(source.original_url, force_refresh=True)
+                        except Exception:
+                            pass
+                        break
             report = await service.research(ResearchQuery(
                 query=query_text, package=package, version=version,
                 limit=settings.agent_research_max_sources_per_call, domain_restrictions=domains,
             ))
+            if diagnostics.recovery_attempted:
+                report.warnings.append(_RECOVERY_MARKER)
+                if hasattr(service, "store"):
+                    service.store.save_report(report)
+            if diagnostics.cache_decision is None:
+                diagnostics.cache_decision = "fresh_report"
     except Exception:
         diagnostics.performed = True
         diagnostics.queries.append(query_text)
@@ -224,4 +279,6 @@ async def prepare_research_context(task_text: str, service: Any, settings: Forge
         return "", diagnostics
 
     rendered = record_report(report, diagnostics, settings)
+    if diagnostics.recovery_attempted and not rendered:
+        diagnostics.incomplete_reason = "Cached report had no eligible evidence and one recovery attempt produced no eligible evidence."
     return rendered, diagnostics

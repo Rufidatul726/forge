@@ -535,6 +535,25 @@ def test_gemini_generate_with_tools_and_function_call_response():
     assert result.tool_calls[0].arguments == {"query": "auth"}
 
 
+def test_gemini_tool_schema_and_signature_round_trip():
+    from forge.agent.registry import create_default_registry
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        data = json.loads(request.content)
+        assert "additionalProperties" not in json.dumps(data["tools"])
+        if len(data["contents"]) > 1:
+            assert data["contents"][1]["parts"][0]["thoughtSignature"] == "opaque-signature"
+            return httpx.Response(200, json={"candidates": [{"content": {"role": "model", "parts": [{"text": "Done"}]}}]})
+        return httpx.Response(200, json={"candidates": [{"content": {"role": "model", "parts": [{"functionCall": {"name": "list_files", "args": {}}, "thoughtSignature": "opaque-signature"}]}}]})
+
+    instance = gemini_provider(respond)
+    tools = create_default_registry().get_definitions()
+    first = asyncio.run(instance.generate(GenerationRequest(model="test", messages=[ChatMessage(role="user", content="List files")], tools=tools)))
+    assert first.tool_calls[0].thought_signature == "opaque-signature"
+    result = asyncio.run(instance.generate(GenerationRequest(model="test", messages=[ChatMessage(role="user", content="List files"), ChatMessage(role="assistant", content="", tool_calls=first.tool_calls), ChatMessage(role="tool", name="list_files", content="a.py")], tools=tools)))
+    assert result.content == "Done"
+
+
 def test_openrouter_generate_with_tools_and_tool_call_response():
     from forge.providers.models import ToolDefinition
 
