@@ -1,7 +1,7 @@
 import asyncio
 from pathlib import Path
 
-from forge.agent import AgentService, AgentTaskRequest
+from forge.agent import AgentService, AgentTaskRequest, AgentToolOutcome
 from forge.config import ForgeSettings
 from forge.providers.models import ChatMessage, GenerationResult, ToolCall
 from forge.research.models import Citation, ResearchQuery, ResearchReport, ResearchSource, ResearchStatus
@@ -220,6 +220,69 @@ def test_unobserved_repository_path_is_not_accepted_as_a_test_target():
     )
     assert "not inspected" in response.content
     assert diagnostics.repository_inspection_incomplete
+
+
+def test_structured_tool_paths_accept_root_nested_and_windows_references(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("forge.agent.service.get_settings", settings)
+    (tmp_path / "README.md").write_text("root", encoding="utf-8")
+    nested = tmp_path / "backend" / "tests"
+    nested.mkdir(parents=True)
+    (nested / "test_health.py").write_text("test", encoding="utf-8")
+
+    class InspectsPaths:
+        def __init__(self):
+            self.turn = 0
+
+        async def generate(self, request):
+            self.turn += 1
+            if self.turn == 1:
+                return GenerationResult(model=request.model, tool_calls=[
+                    ToolCall(name="read_file", arguments={"path": "README.md"}),
+                    ToolCall(name="list_files", arguments={"pattern": "backend/tests/*.py"}),
+                ])
+            return GenerationResult(
+                model=request.model,
+                content="Inspected README.md and backend\\tests\\test_health.py.",
+            )
+
+    result = run(AgentService(tmp_path, InspectsPaths()).run_autonomous(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Inspect files.")]),
+        approve_write=lambda _: False, approve_command=lambda _: False,
+    ))
+    assert [outcome.observed_paths for outcome in result.tool_outcomes] == [["README.md"], ["backend/tests/test_health.py"]]
+    assert "not inspected" not in result.generation.content
+
+
+def test_path_validator_does_not_treat_tool_prose_or_external_links_as_inspection():
+    from forge.agent.research import ResearchDiagnostics
+
+    # Source text can mention a repository-looking name, but only the typed
+    # metadata from a repository tool establishes inspection provenance.
+    outcomes = [AgentToolOutcome(name="read_file", ok=True, result="See invented.py", observed_paths=[])]
+    built = type("Built", (), {"manifest": type("Manifest", (), {"included_items": []})()})()
+    assert AgentService._observed_paths(built, outcomes) == set()
+    response = AgentService._validate_research_answer(
+        GenerationResult(model="test", content="See https://example.test/docs/invented.py and run invented.py."),
+        ResearchDiagnostics(),
+        set(),
+    )
+    assert "not inspected" in response.content
+
+
+def test_path_validator_accepts_observed_absolute_path_and_rejects_similar_name():
+    from forge.agent.research import ResearchDiagnostics
+
+    observed = {"E:/repo/backend/tests/test_health.py"}
+    accepted = AgentService._validate_research_answer(
+        GenerationResult(model="test", content="Run E:\\repo\\backend\\tests\\test_health.py."),
+        ResearchDiagnostics(), observed,
+    )
+    rejected = AgentService._validate_research_answer(
+        GenerationResult(model="test", content="Run backend/tests/test_health.py."),
+        ResearchDiagnostics(), observed,
+    )
+    assert accepted.content.startswith("Run")
+    assert "not inspected" in rejected.content
 
 
 def test_fabricated_excerpt_never_enters_evidence():

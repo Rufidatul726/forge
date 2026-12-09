@@ -24,6 +24,10 @@ class ToolResult(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     content: str = Field(default="", max_length=64_000)
     ok: bool = True
+    # Repository tools populate this from their typed result/arguments.  It is
+    # deliberately separate from content: tool output can contain source code,
+    # URLs, and prose which must not become repository-path provenance.
+    observed_paths: list[str] = Field(default_factory=list, exclude=True)
 
 
 class AssistantMessage(BaseModel):

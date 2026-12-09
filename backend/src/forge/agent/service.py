@@ -66,6 +66,7 @@ class AgentToolOutcome(BaseModel):
     name: str
     ok: bool
     result: str = Field(max_length=64_000)
+    observed_paths: list[str] = Field(default_factory=list)
 
 
 class AgentTaskResult(BaseModel):
@@ -254,6 +255,7 @@ class AgentService:
                         name=tool_result.name,
                         ok=tool_result.ok,
                         result=tool_result.content,
+                        observed_paths=tool_result.observed_paths,
                     )
                 )
                 messages.append(
@@ -502,32 +504,45 @@ class AgentService:
 
     @staticmethod
     def _observed_paths(built_context: BuiltContext, outcomes: list[AgentToolOutcome]) -> set[str]:
-        """Return paths actually supplied to the model or returned by a tool.
+        """Return paths actually supplied to the model or structured tool metadata.
 
         This is intentionally conservative.  It is a final-answer guard, not
         a substitute for the tool dispatcher or a repository-wide scan.
         """
-        paths = {item.path.replace("\\", "/") for item in built_context.manifest.included_items
+        paths = {AgentService._normalize_path(item.path) for item in built_context.manifest.included_items
                  if item.path not in {"PROJECT_INSTRUCTIONS", "REPOSITORY_MAP"}}
         for outcome in outcomes:
             if outcome.ok:
-                paths.update(match.replace("\\", "/") for match in re.findall(
-                    r"(?<![\w:])(?:[\w.-]+/)+[\w.-]+", outcome.result
-                ))
-        return paths
+                paths.update(AgentService._normalize_path(path) for path in outcome.observed_paths)
+        return {path for path in paths if path}
+
+    @staticmethod
+    def _normalize_path(path: str) -> str:
+        """Normalize a repository path without resolving it against the host."""
+        value = path.strip().strip("`'\"").replace("\\", "/")
+        while value.startswith("./"):
+            value = value[2:]
+        # Tool paths are workspace-relative, but retain absolute paths verbatim
+        # (apart from separators) so an explicitly observed absolute path can
+        # only match that exact path, never a similarly named repository file.
+        return value.rstrip("/" if value != "/" else "")
 
     @staticmethod
     def _unsupported_paths(content: str, observed_paths: set[str] | None) -> list[str]:
         if observed_paths is None:
             return []
+        # URLs and Markdown link targets are external references, not claims
+        # that a repository file was inspected.  Remove them before looking
+        # for path-shaped repository references.
+        local_content = re.sub(r"https?://[^\s)>\]]+", "", content, flags=re.I)
         candidates = re.findall(
-            r"(?<![\w:])(?:[\w.-]+[\\/])+[\w.-]+|\b[\w.-]+\.(?:pyi?|tsx?|jsx?|json|md|toml|ya?ml)\b",
-            content,
+            r"(?<![\w:])(?:[A-Za-z]:[\\/])?(?:[\w.-]+[\\/])+[\w-]+(?:\.[\w-]+)+|(?<![\w./\\-])\b[\w.-]+\.(?:pyi?|tsx?|jsx?|json|md|toml|ya?ml)\b",
+            local_content,
             re.I,
         )
-        observed = {path.casefold() for path in observed_paths}
-        return sorted({candidate.replace("\\", "/") for candidate in candidates
-                       if candidate.replace("\\", "/").casefold() not in observed})
+        observed = {AgentService._normalize_path(path).casefold() for path in observed_paths}
+        return sorted({normalized for candidate in candidates
+                       if (normalized := AgentService._normalize_path(candidate)).casefold() not in observed})
 
     @staticmethod
     def _has_unsupported_version_claim(content: str, diagnostics: ResearchDiagnostics) -> bool:

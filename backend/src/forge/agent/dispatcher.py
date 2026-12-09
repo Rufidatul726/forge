@@ -50,4 +50,5 @@ class ToolDispatcher:
             name=result.name,
             ok=result.ok,
             content=result.content,
+            observed_paths=result.observed_paths,
         )

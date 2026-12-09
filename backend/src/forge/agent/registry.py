@@ -106,7 +106,7 @@ class ToolRegistry:
 async def _handle_read_file(args: ReadFileArgs, ctx: ToolExecutionContext) -> ToolResult:
     try:
         content = ctx.workspace.read_text(args.path)
-        return ToolResult(name="read_file", ok=True, content=content[:64_000])
+        return ToolResult(name="read_file", ok=True, content=content[:64_000], observed_paths=[args.path])
     except WorkspaceError as error:
         return ToolResult(
             name="read_file",
@@ -128,6 +128,7 @@ async def _handle_search_text(args: SearchTextArgs, ctx: ToolExecutionContext) -
             name="search_text",
             ok=True,
             content="\n".join(lines) or "No matches found.",
+            observed_paths=[match.path for match in results.matches],
         )
     except WorkspaceError as error:
         return ToolResult(
@@ -173,6 +174,7 @@ async def _handle_write_file(args: WriteFileArgs, ctx: ToolExecutionContext) -> 
                 f"{'Updated' if result.changed else 'No change needed for'} "
                 f"{result.path}; bytes_written={result.bytes_written}"
             ),
+            observed_paths=[str(result.path)],
         )
     except WorkspaceError as error:
         return ToolResult(
@@ -197,6 +199,7 @@ async def _handle_search_symbols(args: SearchSymbolsArgs, ctx: ToolExecutionCont
             name="search_symbols",
             ok=True,
             content="\n".join(lines) or "No matching symbols found.",
+            observed_paths=[match.path for match in results.matches],
         )
     except WorkspaceError as error:
         return ToolResult(
@@ -213,6 +216,7 @@ async def _handle_list_files(args: ListFilesArgs, ctx: ToolExecutionContext) -> 
             name="list_files",
             ok=True,
             content="\n".join(listing.paths) or "No matching files found.",
+            observed_paths=listing.paths,
         )
     except WorkspaceError as error:
         return ToolResult(
