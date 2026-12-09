@@ -68,6 +68,15 @@ def test_query_drops_workflow_language_and_keeps_dependency_terms():
     assert query == "FastAPI 0.115 dependency injection Annotated Depends"
     assert task_requires_research("Use FastAPI 0.115 documentation for Depends.")
     assert not task_requires_research("Update documentation in this repository with the local health endpoint.")
+    assert not task_requires_research("Review the repository health route. Inspect backend/src/forge/api/routes/health.py and propose a read-only verification command.")
+
+
+def test_partial_report_still_marks_version_uncertain():
+    from forge.agent.research import ResearchDiagnostics, record_report
+    report = ResearchReport(query=ResearchQuery(query="FastAPI 0.115", version="0.115"), status=ResearchStatus.PARTIAL, sources=[])
+    diagnostics = ResearchDiagnostics()
+    record_report(report, diagnostics, settings())
+    assert diagnostics.version_compatibility_uncertain
 
 
 def test_line_normalized_official_content_produces_exact_evidence():

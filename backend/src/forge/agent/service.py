@@ -560,6 +560,7 @@ class AgentService:
     def _validate_research_answer(response: ProviderResponse, diagnostics: ResearchDiagnostics, observed_paths: set[str] | None = None) -> ProviderResponse:
         """Do not present unsupported or invented references as a grounded answer."""
         content = response.content or ""
+        diagnostics.repository_inspection_incomplete = False
         labels = re.findall(r"\[([0-9a-f]{16}:[0-9a-f]{8})\]", content)
         invalid = [label for label in labels if label not in diagnostics.available_citations]
         legacy = re.search(r"\[S\d+\]", content, re.I)
@@ -570,14 +571,17 @@ class AgentService:
         unsupported_paths = AgentService._unsupported_paths(content, observed_paths)
         unsupported_version = AgentService._has_unsupported_version_claim(content, diagnostics)
         if unsupported_paths:
+            diagnostics.used_citations = []
             diagnostics.repository_inspection_incomplete = True
             diagnostics.incomplete_reason = "Repository inspection incomplete: final answer referenced paths not observed in context or tool results."
             return response.model_copy(update={"content": "The answer referenced repository paths that were not inspected or returned by a tool. Inspect those paths before proposing them as implementation or verification targets."})
         if unsupported_version:
+            diagnostics.used_citations = []
             diagnostics.version_compatibility_uncertain = True
             diagnostics.incomplete_reason = "Version compatibility uncertainty: supplied evidence is not version-specific."
             return response.model_copy(update={"content": "The supplied documentation evidence is not version-specific, so compatibility with the requested version cannot be verified. Repository analysis may still be used, but do not present this documentation as proof of version compatibility."})
         if diagnostics.performed and (invalid or legacy or (diagnostics.available_citations and not labels and not clarification)):
+            diagnostics.used_citations = []
             diagnostics.incomplete_reason = "Answer omitted valid research citations or used an invalid citation."
             return response.model_copy(update={"content": "Research was performed, but the answer could not be verified against the supplied citation labels. Please refine the task or inspect the research diagnostics before relying on external claims."})
         if diagnostics.performed and not diagnostics.available_citations:
@@ -590,7 +594,8 @@ class AgentService:
         citation_problem = checked.content.startswith("Research was performed, but the answer could not be verified against the supplied citation labels.")
         version_uncertain = diagnostics.version_compatibility_uncertain or bool(prior_uncertainty and "version-specific" in prior_uncertainty)
         version_acknowledged = bool(re.search(r"\b(unverified|uncertain|unversioned|cannot verify|not verified)\b", response.content or "", re.I))
-        if not citation_problem and (not version_uncertain or version_acknowledged):
+        validation_problem = checked.content != (response.content or "") and (citation_problem or checked.content.startswith(("The answer referenced repository paths", "The supplied documentation evidence")))
+        if not validation_problem and (not version_uncertain or version_acknowledged):
             return checked
         # A single no-tools retry avoids dropping an otherwise useful answer.
         # Never accept the repair without passing the same provenance check.

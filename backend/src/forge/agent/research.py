@@ -28,7 +28,7 @@ _OFFICIAL_DOC_DOMAINS = {"fastapi": "fastapi.tiangolo.com", "pydantic": "docs.py
 # These are directions about the *workflow*, not terms that improve document
 # discovery.  Keep this list deliberately small: identifiers such as Depends,
 # Annotated, and dependency injection must survive query construction.
-_SEARCH_NOISE = frozenset("a add use using existing documentation docs show cited plan request approval before making changes endpoint read only implement implemented implementation create update code project repository application need please for the and with that this into from to how be in version verify verification tests explain explanation should would could inspect relevant applicable identify propose provide task file files workflow actual".split())
+_SEARCH_NOISE = frozenset("a add use using existing documentation docs show cited cite retrieved evidence explicitly state review plan request approval before making changes endpoint read only implement implemented implementation create update code project repository application need please for the and with that this into from to how be in version verify verification tests explain explanation should would could inspect relevant applicable identify propose provide task file files workflow actual if compatibility is unverified give".split())
 _RECOVERY_MARKER = "Agent evidence recovery attempted."
 
 
@@ -94,6 +94,9 @@ def task_requires_research(task_text: str) -> bool:
     """Use a conservative heuristic; repository-only work stays offline."""
     if not task_text.strip():
         return False
+    # Path components such as api/routes and filenames are repository context,
+    # not requests for external API documentation.
+    task_text = re.sub(r"\b[\w.-]+(?:[/\\][\w.-]+)+", " ", task_text)
     package_version = bool(_PACKAGE.search(task_text) and _VERSION.search(task_text))
     # "Documentation" by itself commonly means a repository README or local
     # developer guide.  Do not spend an external call on those tasks. Explicit
@@ -196,8 +199,9 @@ def record_report(report: ResearchReport, diagnostics: ResearchDiagnostics, sett
         diagnostics.evidence_status = "eligible"
     if not citations or report.status.value in {"failed", "partial"} or report.conflicting_sources:
         diagnostics.incomplete_reason = "Research is incomplete or uncertain; inspect report diagnostics."
-    elif report.query.version and not any(s.source_id in included and s.version_relevance == "version_specific" for s in report.sources):
-        diagnostics.incomplete_reason = "No supplied source was classified as version-specific; compatibility remains unverified."
+    if report.query.version and not any(s.source_id in included and s.version_relevance == "version_specific" for s in report.sources):
+        if not diagnostics.incomplete_reason:
+            diagnostics.incomplete_reason = "No supplied source was classified as version-specific; compatibility remains unverified."
         diagnostics.version_compatibility_uncertain = True
     return rendered
 
