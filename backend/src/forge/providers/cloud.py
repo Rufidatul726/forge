@@ -221,15 +221,19 @@ class GeminiProvider(_CloudProvider):
                 continue
             if "text" in part and isinstance(part["text"], str):
                 text_parts.append(part["text"])
+            if "functionCall" in part and not isinstance(part["functionCall"], Mapping):
+                raise ProviderResponseError
             if "functionCall" in part and isinstance(part["functionCall"], Mapping):
                 fc = part["functionCall"]
                 fn_name = fc.get("name")
-                if isinstance(fn_name, str) and fn_name:
-                    fn_args = fc.get("args") or {}
-                    if not isinstance(fn_args, Mapping):
-                        fn_args = {}
-                    signature = part.get("thoughtSignature")
-                    tool_calls.append(ToolCall(id=uuid4().hex, name=fn_name, arguments=dict(fn_args), thought_signature=signature if isinstance(signature, str) else None))
+                fn_args = fc.get("args") or {}
+                if not isinstance(fn_name, str) or not fn_name or not isinstance(fn_args, Mapping):
+                    # Do not silently turn malformed provider output into an
+                    # empty call. The agent must never dispatch a weakened
+                    # approximation of the provider's requested contract.
+                    raise ProviderResponseError
+                signature = part.get("thoughtSignature")
+                tool_calls.append(ToolCall(id=uuid4().hex, name=fn_name, arguments=dict(fn_args), thought_signature=signature if isinstance(signature, str) else None))
 
         text = "".join(text_parts)
         if not text and not tool_calls:
@@ -312,16 +316,17 @@ class GeminiProvider(_CloudProvider):
                                                 continue
                                             if "text" in p and isinstance(p["text"], str):
                                                 text_parts.append(p["text"])
+                                            if "functionCall" in p and not isinstance(p["functionCall"], Mapping):
+                                                raise ProviderResponseError
                                             if "functionCall" in p and isinstance(p["functionCall"], Mapping):
                                                 fc = p["functionCall"]
                                                 fn_name = fc.get("name")
-                                                if isinstance(fn_name, str) and fn_name:
-                                                    fn_args = fc.get("args") or {}
-                                                    if not isinstance(fn_args, Mapping):
-                                                        fn_args = {}
-                                                    chunk_tool_calls.append(
-                                                        ToolCall(id=uuid4().hex, name=fn_name, arguments=dict(fn_args), thought_signature=p.get("thoughtSignature") if isinstance(p.get("thoughtSignature"), str) else None)
-                                                    )
+                                                fn_args = fc.get("args") or {}
+                                                if not isinstance(fn_name, str) or not fn_name or not isinstance(fn_args, Mapping):
+                                                    raise ProviderResponseError
+                                                chunk_tool_calls.append(
+                                                    ToolCall(id=uuid4().hex, name=fn_name, arguments=dict(fn_args), thought_signature=p.get("thoughtSignature") if isinstance(p.get("thoughtSignature"), str) else None)
+                                                )
                                         text = "".join(text_parts)
                                         if text or chunk_tool_calls:
                                             yield GenerationChunk(

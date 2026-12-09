@@ -200,7 +200,7 @@ class AgentService:
                     tool_calls.append(parsed_call)
 
             if not tool_calls:
-                response = await self._repair_research_answer(task, messages, response, research_diagnostics)
+                response = await self._repair_research_answer(task, messages, response, research_diagnostics, self._observed_paths(built_context, outcomes))
                 included_paths = [
                     item.path
                     for item in built_context.manifest.included_items
@@ -286,7 +286,7 @@ class AgentService:
                 max_tokens=task.max_tokens,
             )
         )
-        final_response = await self._repair_research_answer(task, messages, final_response, research_diagnostics)
+        final_response = await self._repair_research_answer(task, messages, final_response, research_diagnostics, self._observed_paths(built_context, outcomes))
         included_paths = [
             item.path
             for item in built_context.manifest.included_items
@@ -341,7 +341,7 @@ class AgentService:
                 max_tokens=task.max_tokens,
             )
         )
-        generation = await self._repair_research_answer(task, [system_message, *task.messages], generation, research_diagnostics)
+        generation = await self._repair_research_answer(task, [system_message, *task.messages], generation, research_diagnostics, self._observed_paths(built_context, []))
         included_paths = [
             item.path
             for item in built_context.manifest.included_items
@@ -501,7 +501,48 @@ class AgentService:
         return built_context, context, diagnostics
 
     @staticmethod
-    def _validate_research_answer(response: ProviderResponse, diagnostics: ResearchDiagnostics) -> ProviderResponse:
+    def _observed_paths(built_context: BuiltContext, outcomes: list[AgentToolOutcome]) -> set[str]:
+        """Return paths actually supplied to the model or returned by a tool.
+
+        This is intentionally conservative.  It is a final-answer guard, not
+        a substitute for the tool dispatcher or a repository-wide scan.
+        """
+        paths = {item.path.replace("\\", "/") for item in built_context.manifest.included_items
+                 if item.path not in {"PROJECT_INSTRUCTIONS", "REPOSITORY_MAP"}}
+        for outcome in outcomes:
+            if outcome.ok:
+                paths.update(match.replace("\\", "/") for match in re.findall(
+                    r"(?<![\w:])(?:[\w.-]+/)+[\w.-]+", outcome.result
+                ))
+        return paths
+
+    @staticmethod
+    def _unsupported_paths(content: str, observed_paths: set[str] | None) -> list[str]:
+        if observed_paths is None:
+            return []
+        candidates = re.findall(
+            r"(?<![\w:])(?:[\w.-]+[\\/])+[\w.-]+|\b[\w.-]+\.(?:pyi?|tsx?|jsx?|json|md|toml|ya?ml)\b",
+            content,
+            re.I,
+        )
+        observed = {path.casefold() for path in observed_paths}
+        return sorted({candidate.replace("\\", "/") for candidate in candidates
+                       if candidate.replace("\\", "/").casefold() not in observed})
+
+    @staticmethod
+    def _has_unsupported_version_claim(content: str, diagnostics: ResearchDiagnostics) -> bool:
+        if not diagnostics.version_compatibility_uncertain:
+            return False
+        # This only detects a narrow class of affirmative compatibility
+        # assertions. It does not pretend to verify general semantic support.
+        return bool(re.search(
+            r"\b(?:version\s*)?\d+(?:\.\d+){1,3}\b[^.\n]{0,100}\b(?:supports?|compatible|works?|available|introduced|documents?)\b"
+            r"|\b(?:supports?|compatible|works?|available|introduced|documents?)\b[^.\n]{0,100}\b(?:version\s*)?\d+(?:\.\d+){1,3}\b",
+            content, re.I,
+        ))
+
+    @staticmethod
+    def _validate_research_answer(response: ProviderResponse, diagnostics: ResearchDiagnostics, observed_paths: set[str] | None = None) -> ProviderResponse:
         """Do not present unsupported or invented references as a grounded answer."""
         content = response.content or ""
         labels = re.findall(r"\[([0-9a-f]{16}:[0-9a-f]{8})\]", content)
@@ -511,6 +552,16 @@ class AgentService:
         # choice without pretending that documentation establishes a claim.
         clarification = bool(re.fullmatch(r"\s*(?:what|which|where|how|could|can|would)\b[^\n?!]{0,220}\?\s*", content, re.I))
         diagnostics.used_citations = list(dict.fromkeys(label for label in labels if label in diagnostics.available_citations))
+        unsupported_paths = AgentService._unsupported_paths(content, observed_paths)
+        unsupported_version = AgentService._has_unsupported_version_claim(content, diagnostics)
+        if unsupported_paths:
+            diagnostics.repository_inspection_incomplete = True
+            diagnostics.incomplete_reason = "Repository inspection incomplete: final answer referenced paths not observed in context or tool results."
+            return response.model_copy(update={"content": "The answer referenced repository paths that were not inspected or returned by a tool. Inspect those paths before proposing them as implementation or verification targets."})
+        if unsupported_version:
+            diagnostics.version_compatibility_uncertain = True
+            diagnostics.incomplete_reason = "Version compatibility uncertainty: supplied evidence is not version-specific."
+            return response.model_copy(update={"content": "The supplied documentation evidence is not version-specific, so compatibility with the requested version cannot be verified. Repository analysis may still be used, but do not present this documentation as proof of version compatibility."})
         if diagnostics.performed and (invalid or legacy or (diagnostics.available_citations and not labels and not clarification)):
             diagnostics.incomplete_reason = "Answer omitted valid research citations or used an invalid citation."
             return response.model_copy(update={"content": "Research was performed, but the answer could not be verified against the supplied citation labels. Please refine the task or inspect the research diagnostics before relying on external claims."})
@@ -518,11 +569,11 @@ class AgentService:
             return response.model_copy(update={"content": content + "\n\nExternal documentation evidence was unavailable; version-specific claims remain unverified."})
         return response
 
-    async def _repair_research_answer(self, task: AgentTaskRequest, messages: list[ChatMessage], response: ProviderResponse, diagnostics: ResearchDiagnostics) -> ProviderResponse:
+    async def _repair_research_answer(self, task: AgentTaskRequest, messages: list[ChatMessage], response: ProviderResponse, diagnostics: ResearchDiagnostics, observed_paths: set[str] | None = None) -> ProviderResponse:
         prior_uncertainty = diagnostics.incomplete_reason
-        checked = self._validate_research_answer(response, diagnostics)
+        checked = self._validate_research_answer(response, diagnostics, observed_paths)
         citation_problem = checked.content.startswith("Research was performed, but the answer could not be verified against the supplied citation labels.")
-        version_uncertain = bool(prior_uncertainty and "version-specific" in prior_uncertainty)
+        version_uncertain = diagnostics.version_compatibility_uncertain or bool(prior_uncertainty and "version-specific" in prior_uncertainty)
         version_acknowledged = bool(re.search(r"\b(unverified|uncertain|unversioned|cannot verify|not verified)\b", response.content or "", re.I))
         if not citation_problem and (not version_uncertain or version_acknowledged):
             return checked
@@ -540,7 +591,7 @@ class AgentService:
                     "Do not make unsupported claims or invoke tools."
                 ))], max_tokens=task.max_tokens,
             ))
-            validated = self._validate_research_answer(repaired, diagnostics)
+            validated = self._validate_research_answer(repaired, diagnostics, observed_paths)
             if version_uncertain and not re.search(r"\b(unverified|uncertain|unversioned|cannot verify|not verified)\b", validated.content or "", re.I):
                 validated = validated.model_copy(update={"content": validated.content + "\n\nThe documentation is not version-specific; compatibility with the requested version remains unverified."})
             if validated.content == repaired.content:

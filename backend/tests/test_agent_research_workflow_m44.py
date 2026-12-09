@@ -193,6 +193,35 @@ def test_missing_or_fabricated_citation_is_rejected():
         assert "could not be verified" in response.content
 
 
+def test_unversioned_evidence_cannot_support_an_affirmative_version_claim():
+    from forge.agent.research import ResearchDiagnostics
+
+    diagnostics = ResearchDiagnostics(
+        performed=True,
+        version_compatibility_uncertain=True,
+        available_citations={"0123456789abcdef:12345678": {"version_relevance": "feature_relevant"}},
+    )
+    response = AgentService._validate_research_answer(
+        GenerationResult(model="test", content="FastAPI 0.115 supports this pattern [0123456789abcdef:12345678]."),
+        diagnostics,
+    )
+    assert "not version-specific" in response.content
+    assert diagnostics.version_compatibility_uncertain
+
+
+def test_unobserved_repository_path_is_not_accepted_as_a_test_target():
+    from forge.agent.research import ResearchDiagnostics
+
+    diagnostics = ResearchDiagnostics()
+    response = AgentService._validate_research_answer(
+        GenerationResult(model="test", content="Run pytest backend/tests/test_invented.py."),
+        diagnostics,
+        {"backend/tests/test_agent.py"},
+    )
+    assert "not inspected" in response.content
+    assert diagnostics.repository_inspection_incomplete
+
+
 def test_fabricated_excerpt_never_enters_evidence():
     from forge.agent.research import _bounded_evidence
     verified = source(text="Legitimate source text.")

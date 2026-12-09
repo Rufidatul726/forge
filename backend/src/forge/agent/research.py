@@ -73,6 +73,11 @@ class ResearchDiagnostics:
     stopped_for_repeated_tools: bool = False
     quota_denials: int = 0
     query_keys: list[str] = field(default_factory=list)
+    # These flags deliberately describe evidence boundaries, rather than
+    # suggesting that a citation has established semantic entailment.
+    evidence_status: str | None = None
+    version_compatibility_uncertain: bool = False
+    repository_inspection_incomplete: bool = False
 
     def summary(self) -> str:
         if not self.performed:
@@ -180,12 +185,20 @@ def record_report(report: ResearchReport, diagnostics: ResearchDiagnostics, sett
     diagnostics.context_tokens += estimate_tokens(rendered)
     for label in citations:
         cit = next(c for c in report.citations if label == f"{report.research_id}:{c.citation_id}")
-        diagnostics.available_citations[label] = {"source_id": cit.source_id, "title": cit.source_title[:160], "url": cit.canonical_url[:1000], "excerpt": cit.relevant_excerpt[:240]}
+        source = next(s for s in report.sources if s.source_id == cit.source_id)
+        diagnostics.available_citations[label] = {"source_id": cit.source_id, "title": cit.source_title[:160], "url": cit.canonical_url[:1000], "excerpt": cit.relevant_excerpt[:240], "version_relevance": source.version_relevance}
     diagnostics.reports.append({"report_id": report.research_id, "query": report.query.query, "status": report.status.value, "included": included, "excluded": excluded, "sources": [{"source_id": s.source_id, "title": s.page_title[:160], "url": s.canonical_url[:1000], "retrieval_status": s.retrieval_status, "failure": s.retrieval_failure_category.value if s.retrieval_failure_category else None, "http_status": s.retrieval_http_status, "version_relevance": s.version_relevance, "exclusion_reason": reasons.get(s.source_id)} for s in report.sources], "warnings": [w[:300] for w in report.warnings], "conflicts": report.conflicting_sources})
+    if not citations:
+        diagnostics.evidence_status = "retrieved_but_ineligible"
+    elif report.status.value in {"failed", "partial"} or report.conflicting_sources:
+        diagnostics.evidence_status = "eligible_but_incomplete"
+    else:
+        diagnostics.evidence_status = "eligible"
     if not citations or report.status.value in {"failed", "partial"} or report.conflicting_sources:
         diagnostics.incomplete_reason = "Research is incomplete or uncertain; inspect report diagnostics."
     elif report.query.version and not any(s.source_id in included and s.version_relevance == "version_specific" for s in report.sources):
         diagnostics.incomplete_reason = "No supplied source was classified as version-specific; compatibility remains unverified."
+        diagnostics.version_compatibility_uncertain = True
     return rendered
 
 
@@ -276,6 +289,7 @@ async def prepare_research_context(task_text: str, service: Any, settings: Forge
         diagnostics.performed = True
         diagnostics.queries.append(query_text)
         diagnostics.incomplete_reason = "documentation research was unavailable"
+        diagnostics.evidence_status = "unavailable"
         return "", diagnostics
 
     rendered = record_report(report, diagnostics, settings)

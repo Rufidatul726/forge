@@ -211,6 +211,22 @@ Configure Tavily and Gemini first. To use SearXNG instead, configure `SEARXNG_UR
 
 Live observation, 2026-12-09: Gemini Flash-Lite completed a tool-call round trip. Report `0c8689a356a440ab` included official FastAPI evidence with 343 context tokens, a citation in the answer, and no tool-step exhaustion. The answer explicitly noted version uncertainty and named existing health tests, but also asserted an unsupported version-specific recommendation. An earlier answer invented a test path. These runs therefore do not satisfy the full live acceptance criteria; citation provenance and a prompted uncertainty check do not establish semantic support. Windows backend tests passed locally; Windows and Ubuntu CI have not been verified for these changes.
 
+### M4.4.1.2 evidence-grounded answer reliability
+
+The final-answer guard now rejects an affirmative requested-version compatibility statement when the eligible evidence is not `version_specific`, even if the answer has a valid provenance citation and also contains an uncertainty disclaimer. It records `version_compatibility_uncertain`; this is a conservative boundary check, not semantic entailment verification. It also rejects repository paths in a final implementation or verification recommendation unless they were present in the supplied context manifest or a successful tool result, recording `repository_inspection_incomplete`. Repository analysis remains available when external evidence is unavailable.
+
+The Gemini adapter now rejects malformed function-call names or non-object arguments rather than silently converting them to `{}`. The original dispatcher remains the authority for registered-tool lookup, strict argument-schema validation, policy checks, and execution. Non-streaming multiple calls, function-response/thought-signature round trips, streaming structured calls, provider failures, timeout/cancellation, and malformed response paths are covered with mock-transport tests. Streaming SSE framing is parsed by HTTPX line iteration; a live provider run is still required before claiming operational reliability for a specific Gemini model.
+
+Audit findings and regression coverage:
+
+| Finding | Root cause and minimal fix | Regression coverage |
+| --- | --- | --- |
+| Valid citation accompanied an unsupported FastAPI 0.115 recommendation | Provenance-label validation did not block affirmative compatibility language when only feature-relevant/unversioned evidence existed. Add per-citation relevance metadata and deterministic compatibility guard. | `test_unversioned_evidence_cannot_support_an_affirmative_version_claim` |
+| Answer could invent a pytest target | Prompt instruction alone did not constrain final prose to inspected paths. Compare path-like final-answer references against context/tool observations. | `test_unobserved_repository_path_is_not_accepted_as_a_test_target` |
+| Malformed Gemini tool arguments became an empty object | Provider parser normalized invalid `args`, obscuring a provider integration failure. Reject malformed calls before the dispatcher; retain dispatcher validation for valid provider payloads. | `test_gemini_rejects_malformed_function_call_arguments` |
+
+Automated result for this change: `uv run --project backend --extra dev pytest backend/tests/test_agent_research_workflow_m44.py backend/tests/test_providers.py` passed (61 tests) on Windows. This is separate from the 2026-12-09 live observation above; no new live network evaluation or Ubuntu CI run was performed in this change. Deterministic validation does not establish whether an otherwise valid excerpt semantically supports a general claim, and a model can still require human review for that boundary.
+
 ## Change checklist
 
 For each implementation step:

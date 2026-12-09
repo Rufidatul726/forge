@@ -535,6 +535,33 @@ def test_gemini_generate_with_tools_and_function_call_response():
     assert result.tool_calls[0].arguments == {"query": "auth"}
 
 
+def test_gemini_generate_preserves_multiple_function_calls():
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"candidates": [{"content": {"role": "model", "parts": [
+            {"functionCall": {"name": "list_files", "args": {}}},
+            {"functionCall": {"name": "read_file", "args": {"path": "README.md"}}},
+        ]}}]})
+
+    result = asyncio.run(gemini_provider(respond).generate(
+        GenerationRequest(model="gemini-2.5-pro", messages=[ChatMessage(role="user", content="Inspect")])
+    ))
+    assert [(call.name, call.arguments) for call in result.tool_calls] == [
+        ("list_files", {}), ("read_file", {"path": "README.md"}),
+    ]
+
+
+def test_gemini_rejects_malformed_function_call_arguments():
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"candidates": [{"content": {"role": "model", "parts": [
+            {"functionCall": {"name": "read_file", "args": "not-an-object"}},
+        ]}}]})
+
+    with pytest.raises(ProviderResponseError):
+        asyncio.run(gemini_provider(respond).generate(
+            GenerationRequest(model="gemini-2.5-pro", messages=[ChatMessage(role="user", content="Inspect")])
+        ))
+
+
 def test_gemini_tool_schema_and_signature_round_trip():
     from forge.agent.registry import create_default_registry
 
@@ -647,6 +674,28 @@ def test_gemini_streaming_structured_tool_calls():
     assert chunks[1].tool_calls[0].name == "read_file"
     assert chunks[1].tool_calls[0].arguments == {"path": "main.py"}
     assert chunks[2].done is True
+
+
+def test_gemini_streaming_function_call_survives_transport_chunk_splitting():
+    class SplitStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'data: {"candidates": [{"content": {"role": "model", "parts": [{"functionCall": '
+            yield b'{"name": "read_file", "args": {"path": "main.py"}}}]}}]}\n\n'
+
+        async def aclose(self):
+            return None
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=SplitStream())
+
+    async def collect():
+        return [chunk async for chunk in gemini_provider(respond).stream_generate(
+            GenerationRequest(model="gemini-2.5-pro", messages=[ChatMessage(role="user", content="Read main.py")])
+        )]
+
+    chunks = asyncio.run(collect())
+    assert chunks[0].tool_calls[0].arguments == {"path": "main.py"}
+    assert chunks[-1].done
 
 
 def test_ollama_streaming_structured_tool_calls():
