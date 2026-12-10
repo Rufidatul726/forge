@@ -278,7 +278,7 @@ class GeminiProvider(_CloudProvider):
                     json=payload,
                 ) as response:
                     if response.status_code >= 400:
-                        raise ProviderRequestError
+                        raise ProviderRequestError(response.status_code)
                     total_bytes = 0
                     async for line in response.aiter_lines():
                         line = line.strip()

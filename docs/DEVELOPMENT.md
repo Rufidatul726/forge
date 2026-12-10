@@ -269,6 +269,8 @@ This example requires configured Tavily and Gemini credentials and may use their
 
 ## Troubleshooting
 
+- **Model provider rejects a CLI prompt:** Forge displays the upstream HTTP status when available, without printing the provider response body. HTTP 503 indicates the provider reported a service failure; retry later and check provider availability. A status alone does not identify the cause, and retries may consume quota.
+
 - **Research reports a partial result:** Search and page retrieval are separate. A
   source warning identifies the stable source ID and, when available, its safe
   failure category and HTTP status. Use `forge research sources <research_id>`

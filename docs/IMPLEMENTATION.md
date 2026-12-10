@@ -251,6 +251,8 @@ Live Windows observation, 2026-12-09: the earlier Gemini rejection did not repro
 
 Live Windows observation, 2026-12-10: Tavily's live doctor returned one normalized result. The documented Gemini agent prompt was rejected by the model provider before completion, so no inspection trace or citation-bearing answer was obtained and full live acceptance remains open. No provider response body was exposed. Automated tests use mocked network access.
 
+Follow-up on the same date: another attempt returned HTTP 503 from Gemini. The CLI now displays the upstream status when available without exposing the response body, and Gemini streaming retains its HTTP status in the provider error. This establishes the response for that attempt only; the cause of earlier failures remains unknown. Live acceptance remains open.
+
 For each implementation step:
 
 1. Update this document and [Architecture](ARCHITECTURE.md) if component boundaries or API contracts change.

@@ -383,6 +383,8 @@ def test_stream_http_errors_raise_provider_request_error(status_code: int):
         with pytest.raises(ProviderRequestError) as exc_info:
             asyncio.run(consume(p))
         assert "sensitive upstream text" not in exc_info.value.public_message
+        if p is gemini:
+            assert exc_info.value.status_code == status_code
 
 
 @pytest.mark.parametrize(

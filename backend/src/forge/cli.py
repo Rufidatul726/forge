@@ -24,7 +24,7 @@ from forge.agent import (
     ExecutionPolicyConfig,
     load_execution_policy_config,
 )
-from forge.providers import ProviderError, get_provider
+from forge.providers import ProviderError, ProviderRequestError, get_provider
 from forge.providers.models import ChatMessage
 from forge.sessions import SessionNotFoundError, SessionStore
 from forge.intelligence.context import TokenBudgetBuilder
@@ -266,6 +266,8 @@ def main(
         except (ProviderError, WorkspaceError, CommandError, SessionNotFoundError, ValueError) as error:
             message = getattr(error, "public_message", str(error))
             console.print(f"[red]Could not run prompt:[/] {message}")
+            if isinstance(error, ProviderRequestError) and error.status_code is not None:
+                console.print(f"Provider HTTP status: {error.status_code}")
             raise typer.Exit(code=1) from error
         return
 

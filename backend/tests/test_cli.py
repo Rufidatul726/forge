@@ -40,6 +40,20 @@ def test_prompt_runs_read_only_agent_task_and_persists_session(tmp_path, monkeyp
     assert "Session:" in result.stdout
 
 
+def test_prompt_provider_error_shows_status_without_upstream_body(tmp_path, monkeypatch):
+    from forge.providers import ProviderRequestError
+
+    class UnavailableProvider:
+        async def generate(self, payload):
+            raise ProviderRequestError(503)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("forge.cli.get_provider", lambda name, settings: UnavailableProvider())
+    result = runner.invoke(app, ["-p", "Explain this repository"])
+    assert result.exit_code == 1
+    assert "Provider HTTP status: 503" in result.stdout
+
+
 def test_agent_prompt_runs_bounded_agent_loop(tmp_path, monkeypatch):
     (tmp_path / "main.py").write_text("print('hello')\n", encoding="utf-8")
 
