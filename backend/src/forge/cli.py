@@ -237,6 +237,12 @@ def main(
                 )
             store.append_outcome(session_id, "research", result.research_diagnostics)
             console.print(result.generation.content, markup=False)
+            if research_details:
+                inspection = {
+                    "context_paths": [item.path for item in result.context_manifest.included_items if item.path not in {"PROJECT_INSTRUCTIONS", "REPOSITORY_MAP"}] if result.context_manifest else [],
+                    "tool_calls": [{"name": outcome.name, "ok": outcome.ok, "reused": outcome.reused, "observed_paths": outcome.observed_paths} for outcome in result.tool_outcomes],
+                }
+                console.print(Panel(Text(json.dumps(inspection, indent=2)), title="Inspection diagnostics", border_style="dim"))
             research = result.research_diagnostics
             if research:
                 if research.get("performed"):

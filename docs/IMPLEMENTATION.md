@@ -245,6 +245,12 @@ Live Windows observation, 2026-12-09: the earlier Gemini rejection did not repro
 
 ## Change checklist
 
+### M4.4 inspection and freshness diagnostics follow-up
+
+`--research-details` now displays context-manifest paths separately from ordered tool outcomes, including observed paths and whether an identical inspection was reused. Newly produced research reports display each successful document's retrieval origin (network or document cache) and retrieval timestamp. Origin is currently transient: reports reloaded from SQLite show `unknown`. This avoids inferring freshness from a report creation date. Paths and timestamps do not establish semantic correctness or page currency.
+
+Live Windows observation, 2026-12-10: Tavily's live doctor returned one normalized result. The documented Gemini agent prompt was rejected by the model provider before completion, so no inspection trace or citation-bearing answer was obtained and full live acceptance remains open. No provider response body was exposed. Automated tests use mocked network access.
+
 For each implementation step:
 
 1. Update this document and [Architecture](ARCHITECTURE.md) if component boundaries or API contracts change.

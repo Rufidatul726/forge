@@ -94,6 +94,7 @@ class RetrievedDocument(BaseModel):
     content_hash: str = ""
     retrieval_timestamp: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
     status: str = "success"  # "success", "failed", "cached"
+    retrieval_origin: Literal["network", "cache", "unknown"] = "unknown"
     error_message: str | None = None
     publication_date: str | None = None
     modification_date: str | None = None
@@ -112,6 +113,7 @@ class ResearchSource(BaseModel):
     extracted_text: str
     content_hash: str
     retrieval_status: str = "success"
+    retrieval_origin: Literal["network", "cache", "unknown"] = "unknown"
     retrieval_http_status: int | None = None
     retrieval_failure_category: RetrievalFailureCategory | None = None
     search_rank: int | None = None

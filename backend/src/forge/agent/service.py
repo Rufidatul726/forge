@@ -67,6 +67,7 @@ class AgentToolOutcome(BaseModel):
     ok: bool
     result: str = Field(max_length=64_000)
     observed_paths: list[str] = Field(default_factory=list)
+    reused: bool = False
 
 
 class AgentTaskResult(BaseModel):
@@ -234,7 +235,8 @@ class AgentService:
                 tool_key = None
                 if call.name in {"list_files", "read_file", "search_text", "search_symbols", "inspect_research"}:
                     tool_key = json.dumps([call.name, call.arguments], sort_keys=True, separators=(",", ":"), default=str)
-                if tool_key is not None and tool_key in read_only_tool_results:
+                reused = tool_key is not None and tool_key in read_only_tool_results
+                if reused:
                     original = read_only_tool_results[tool_key]
                     tool_result = original.model_copy(update={
                         "content": "Reused result of an identical read-only tool call; no additional inspection was performed.\n" + original.content
@@ -256,6 +258,7 @@ class AgentService:
                         ok=tool_result.ok,
                         result=tool_result.content,
                         observed_paths=tool_result.observed_paths,
+                        reused=reused,
                     )
                 )
                 messages.append(

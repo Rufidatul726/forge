@@ -67,7 +67,7 @@ class ResearchService:
         cached = None if self.refresh_cache or force_refresh else self.cache.get(url)
         if cached is not None:
             logger.info("Research document cache hit")
-            return cached
+            return cached.model_copy(update={"retrieval_origin": "cache"})
         logger.info("Research document cache miss")
 
         final_url, content_type, raw_text = await self.fetcher.fetch(url)
@@ -95,6 +95,7 @@ class ResearchService:
             content_hash=extracted.content_hash,
             retrieval_timestamp=datetime.now(UTC).isoformat(),
             status="success",
+            retrieval_origin="network",
             extraction_warnings=extracted.warnings,
         )
 
@@ -158,6 +159,7 @@ class ResearchService:
                         extracted_text=doc.extracted_text,
                         content_hash=doc.content_hash,
                         retrieval_status="success",
+                        retrieval_origin=doc.retrieval_origin,
                         search_rank=item.rank,
                         source_type=item.source_type,
                         extraction_warnings=doc.extraction_warnings,

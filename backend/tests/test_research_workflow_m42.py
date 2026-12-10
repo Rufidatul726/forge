@@ -67,6 +67,23 @@ async def test_cancellation_propagates(tmp_path: Path):
 
 
 @pytest.mark.anyio
+async def test_document_origin_distinguishes_network_cache_and_historical_reports(tmp_path: Path):
+    url = "https://example.com/doc"
+    hit = SearchResult(url=url, title="Page", snippet="", rank=1, domain="example.com")
+
+    class Fetcher:
+        async def fetch(self, requested):
+            return requested, "text/plain", "keyword source text"
+
+    service = ResearchService(tmp_path, search_provider=MockSearchProvider(canned_results=[hit]), fetcher=Fetcher())
+    first = await service.research(ResearchQuery(query="keyword"))
+    second = await service.research(ResearchQuery(query="keyword"))
+    assert first.sources[0].retrieval_origin == "network"
+    assert second.sources[0].retrieval_origin == "cache"
+    assert service.get_report(first.research_id).sources[0].retrieval_origin == "unknown"
+
+
+@pytest.mark.anyio
 async def test_empty_search_and_empty_extraction_are_distinct(tmp_path: Path):
     class EmptyProvider:
         name = "empty"
