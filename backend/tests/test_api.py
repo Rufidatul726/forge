@@ -1201,6 +1201,15 @@ def test_metrics_endpoint_records_requests(app: FastAPI, settings: ForgeSettings
     assert f'forge_http_requests_in_flight{{instance_id="{settings.instance_id}"}} 1' in body
 
 
+def test_metrics_collapse_unmatched_paths(app: FastAPI, settings: ForgeSettings):
+    response = request(app, "GET", "/scanner/%22label%3D%22injected")
+    assert response.status_code == 404
+
+    metrics = request(app, "GET", "/api/v1/metrics")
+    assert f'forge_http_requests_total{{method="GET",path="/unmatched",status="404",instance_id="{settings.instance_id}"}}' in metrics.text
+    assert "injected" not in metrics.text
+
+
 def test_structured_json_logging():
     captured = []
 

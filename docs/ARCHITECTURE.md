@@ -221,7 +221,7 @@ Forge is structured for single-tenant or isolated team environments:
 
 ### Metrics endpoint
 
-`GET /api/v1/metrics` exposes Prometheus-compatible text metrics (`text/plain; version=0.0.4; charset=utf-8`) for scraping across multi-instance clusters. It reports `forge_instance_info` (with instance ID, environment, and version), `forge_http_requests_total` partitioned by method, path, status code, and instance ID, `forge_http_request_duration_seconds` latency histograms and counts, `forge_http_requests_in_flight` active request gauges, and `forge_rate_limited_requests_total` counters.
+`GET /api/v1/metrics` exposes Prometheus-compatible text metrics (`text/plain; version=0.0.4; charset=utf-8`) for scraping across multi-instance clusters. It reports `forge_instance_info` (with instance ID, environment, and version), `forge_http_requests_total` partitioned by method, canonical route, status code, and instance ID, `forge_http_request_duration_seconds` latency histograms and counts, `forge_http_requests_in_flight` active request gauges, and `forge_rate_limited_requests_total` counters. Dynamic session and research identifiers are replaced with route templates; unrecognised paths are collected under `/unmatched`. This bounds metric cardinality, prevents opaque IDs from leaking into telemetry, and means a scanner cannot grow the in-memory metric registry with arbitrary URL paths.
 
 ## Error and request tracing contract
 

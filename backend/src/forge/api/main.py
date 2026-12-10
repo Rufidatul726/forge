@@ -18,6 +18,7 @@ from forge.api.errors import (
 from forge.api.observability import (
     JsonLogFormatter,
     TraceContext,
+    canonical_metric_path,
     get_metrics_registry,
     sanitize_header_id,
 )
@@ -91,6 +92,7 @@ def create_app(settings: ForgeSettings | None = None) -> FastAPI:
             metrics_registry.inc_in_flight()
 
         started_at = perf_counter()
+        metric_path = canonical_metric_path(request.url.path)
         try:
             protected_path = request.url.path in {
                 "/api/v1/generate",
@@ -124,10 +126,10 @@ def create_app(settings: ForgeSettings | None = None) -> FastAPI:
                     )
                     duration_ms = (perf_counter() - started_at) * 1000
                     if active_settings.metrics_enabled:
-                        metrics_registry.record_rate_limited(request.url.path)
+                        metrics_registry.record_rate_limited(metric_path)
                         metrics_registry.record_request(
                             request.method,
-                            request.url.path,
+                            metric_path,
                             429,
                             duration_ms / 1000.0,
                         )
@@ -136,7 +138,7 @@ def create_app(settings: ForgeSettings | None = None) -> FastAPI:
                         instance_id,
                         request_id,
                         request.method,
-                        request.url.path,
+                        metric_path,
                         client_id,
                         retry_after,
                         extra={
@@ -146,7 +148,7 @@ def create_app(settings: ForgeSettings | None = None) -> FastAPI:
                             "trace_id": trace_context.trace_id,
                             "client": client_id,
                             "method": request.method,
-                            "path": request.url.path,
+                            "path": metric_path,
                             "status_code": 429,
                         },
                     )
@@ -163,7 +165,7 @@ def create_app(settings: ForgeSettings | None = None) -> FastAPI:
             if active_settings.metrics_enabled:
                 metrics_registry.record_request(
                     request.method,
-                    request.url.path,
+                    metric_path,
                     response.status_code,
                     duration_ms / 1000.0,
                 )
@@ -172,7 +174,7 @@ def create_app(settings: ForgeSettings | None = None) -> FastAPI:
                 instance_id,
                 request_id,
                 request.method,
-                request.url.path,
+                metric_path,
                 response.status_code,
                 duration_ms,
                 extra={
@@ -182,7 +184,7 @@ def create_app(settings: ForgeSettings | None = None) -> FastAPI:
                     "trace_id": trace_context.trace_id,
                     "span_id": trace_context.parent_id,
                     "method": request.method,
-                    "path": request.url.path,
+                    "path": metric_path,
                     "status_code": response.status_code,
                     "duration_ms": round(duration_ms, 2),
                 },

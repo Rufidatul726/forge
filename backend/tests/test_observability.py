@@ -10,6 +10,7 @@ from forge.api.observability import (
     JsonLogFormatter,
     MetricsRegistry,
     TraceContext,
+    canonical_metric_path,
     sanitize_header_id,
 )
 from forge.config import ForgeSettings
@@ -42,6 +43,13 @@ def test_sanitize_header_id():
     assert sanitize_header_id("has space") is None
     assert sanitize_header_id("injection\r\nX-Bad: 1") is None
     assert sanitize_header_id("a" * 129) is None
+
+
+def test_metric_paths_are_canonical_and_bounded():
+    assert canonical_metric_path("/api/v1/health") == "/api/v1/health"
+    assert canonical_metric_path("/api/v1/sessions/opaque-id") == "/api/v1/sessions/{session_id}"
+    assert canonical_metric_path("/api/v1/research/report-id/sources") == "/api/v1/research/{research_id}"
+    assert canonical_metric_path('/scanner/\"label=\"injected\n') == "/unmatched"
 
 
 def test_json_log_formatter():
@@ -104,6 +112,17 @@ def test_metrics_registry_prometheus_rendering():
     assert 'forge_http_request_duration_seconds_bucket{method="GET",path="/api/v1/health",instance_id="node-test-1",le="0.005"} 1' in rendered
     assert 'forge_http_request_duration_seconds_bucket{method="GET",path="/api/v1/health",instance_id="node-test-1",le="+Inf"} 2' in rendered
     assert 'forge_http_request_duration_seconds_count{method="GET",path="/api/v1/health",instance_id="node-test-1"} 2' in rendered
+
+
+def test_metrics_escape_label_values():
+    registry = MetricsRegistry()
+    registry.record_request('GET\nmalicious', '/path/\"quoted', 200, 0.001)
+
+    rendered = registry.render_prometheus(instance_id='node\"test')
+
+    assert 'instance_id="node\\\"test"' in rendered
+    assert 'method="GET\\nmalicious"' in rendered
+    assert 'path="/path/\\\"quoted"' in rendered
 
 
 def test_settings_instance_id_validation():

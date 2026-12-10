@@ -199,6 +199,16 @@ npm run build
 The CI workflow runs the same backend tests/build and frontend tests/lint/build
 on pushes and pull requests.
 
+## Operations and metrics
+
+`GET /api/v1/metrics` is intended for a trusted Prometheus scraper. It is not
+an authentication or authorization surface, so restrict it at the reverse
+proxy or network layer when the API is reachable outside a private network.
+Metric paths are deliberately canonicalized: session and research IDs are not
+labels, and unmatched URLs are grouped as `/unmatched`. Alert on sustained
+`/unmatched` traffic through access logs or edge telemetry rather than relying
+on a per-URL metric series.
+
 ## Research security and verification (Forge M4.1.1)
 
 Research tests use mock transports and a loopback TLS server without public DNS, public websites, or API keys. The TLS test diverts the final socket route to loopback and asserts the numeric IPv4 or IPv6 destination passed to TCP. HTTP, SNI, and certificate checks run through the real transport. Native IPv6 socket connectivity is outside that fixture's coverage.

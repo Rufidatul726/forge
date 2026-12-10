@@ -12,6 +12,31 @@ from uuid import uuid4
 _TRACEPARENT_PATTERN = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
 _HEADER_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_\-\.]{1,128}$")
 
+# Request paths are attacker-controlled. Never use a raw path as a metric
+# label: apart from allowing Prometheus exposition injection, each distinct
+# unknown path would create another in-memory time series.
+_EXACT_METRIC_PATHS = frozenset({
+    "/api/v1/health", "/api/v1/ready", "/api/v1/providers", "/api/v1/metrics",
+    "/api/v1/generate", "/api/v1/agent/tasks", "/api/v1/agent/tasks/stream",
+    "/api/v1/sessions", "/api/v1/research",
+})
+
+
+def canonical_metric_path(path: str) -> str:
+    """Return a bounded, non-user-controlled path label for observability."""
+    if path in _EXACT_METRIC_PATHS:
+        return path
+    if path.startswith("/api/v1/sessions/"):
+        return "/api/v1/sessions/{session_id}"
+    if path.startswith("/api/v1/research/"):
+        return "/api/v1/research/{research_id}"
+    return "/unmatched"
+
+
+def _escape_prometheus_label(value: object) -> str:
+    """Escape a label value according to the Prometheus text format."""
+    return str(value).replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
 DEFAULT_LATENCY_BUCKETS = (
     0.005,
     0.01,
@@ -152,20 +177,20 @@ class MetricsRegistry:
         lines: list[str] = [
             "# HELP forge_instance_info Instance metadata and status.",
             "# TYPE forge_instance_info gauge",
-            f'forge_instance_info{{instance_id="{instance_id}",environment="{environment}",version="{version}"}} 1',
+            f'forge_instance_info{{instance_id="{_escape_prometheus_label(instance_id)}",environment="{_escape_prometheus_label(environment)}",version="{_escape_prometheus_label(version)}"}} 1',
             "# HELP forge_http_requests_in_flight Current number of HTTP requests being processed.",
             "# TYPE forge_http_requests_in_flight gauge",
         ]
         with self._lock:
             lines.append(
-                f'forge_http_requests_in_flight{{instance_id="{instance_id}"}} {self._requests_in_flight}'
+                f'forge_http_requests_in_flight{{instance_id="{_escape_prometheus_label(instance_id)}"}} {self._requests_in_flight}'
             )
 
             lines.append("# HELP forge_http_requests_total Total number of HTTP requests processed.")
             lines.append("# TYPE forge_http_requests_total counter")
             for (method, path, status), count in sorted(self._requests_total.items()):
                 lines.append(
-                    f'forge_http_requests_total{{method="{method}",path="{path}",status="{status}",instance_id="{instance_id}"}} {count}'
+                    f'forge_http_requests_total{{method="{_escape_prometheus_label(method)}",path="{_escape_prometheus_label(path)}",status="{status}",instance_id="{_escape_prometheus_label(instance_id)}"}} {count}'
                 )
 
             lines.append("# HELP forge_http_request_duration_seconds HTTP request duration in seconds.")
@@ -176,25 +201,25 @@ class MetricsRegistry:
                     cumulative += int(data[i])
                     bound_str = f"{bound:.3f}".rstrip("0").rstrip(".") if bound < 1 else str(bound)
                     lines.append(
-                        f'forge_http_request_duration_seconds_bucket{{method="{method}",path="{path}",instance_id="{instance_id}",le="{bound_str}"}} {cumulative}'
+                        f'forge_http_request_duration_seconds_bucket{{method="{_escape_prometheus_label(method)}",path="{_escape_prometheus_label(path)}",instance_id="{_escape_prometheus_label(instance_id)}",le="{bound_str}"}} {cumulative}'
                     )
                 total_count = int(data[len(self._buckets) + 1])
                 lines.append(
-                    f'forge_http_request_duration_seconds_bucket{{method="{method}",path="{path}",instance_id="{instance_id}",le="+Inf"}} {total_count}'
+                    f'forge_http_request_duration_seconds_bucket{{method="{_escape_prometheus_label(method)}",path="{_escape_prometheus_label(path)}",instance_id="{_escape_prometheus_label(instance_id)}",le="+Inf"}} {total_count}'
                 )
                 dur_sum = data[len(self._buckets)]
                 lines.append(
-                    f'forge_http_request_duration_seconds_sum{{method="{method}",path="{path}",instance_id="{instance_id}"}} {dur_sum:.6f}'
+                    f'forge_http_request_duration_seconds_sum{{method="{_escape_prometheus_label(method)}",path="{_escape_prometheus_label(path)}",instance_id="{_escape_prometheus_label(instance_id)}"}} {dur_sum:.6f}'
                 )
                 lines.append(
-                    f'forge_http_request_duration_seconds_count{{method="{method}",path="{path}",instance_id="{instance_id}"}} {total_count}'
+                    f'forge_http_request_duration_seconds_count{{method="{_escape_prometheus_label(method)}",path="{_escape_prometheus_label(path)}",instance_id="{_escape_prometheus_label(instance_id)}"}} {total_count}'
                 )
 
             lines.append("# HELP forge_rate_limited_requests_total Total number of rate-limited requests.")
             lines.append("# TYPE forge_rate_limited_requests_total counter")
             for path, count in sorted(self._rate_limited_total.items()):
                 lines.append(
-                    f'forge_rate_limited_requests_total{{path="{path}",instance_id="{instance_id}"}} {count}'
+                    f'forge_rate_limited_requests_total{{path="{_escape_prometheus_label(path)}",instance_id="{_escape_prometheus_label(instance_id)}"}} {count}'
                 )
 
         return "\n".join(lines) + "\n"
