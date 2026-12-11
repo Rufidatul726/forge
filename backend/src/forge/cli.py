@@ -1,6 +1,8 @@
 import asyncio
 import json
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import typer
 from git import InvalidGitRepositoryError, Repo
@@ -73,6 +75,92 @@ def resolve_workspace(path: Path) -> Path:
     return resolved
 
 
+def _inspection_trace(result: Any) -> dict[str, Any]:
+    return {
+        "context_paths": [
+            item.path
+            for item in result.context_manifest.included_items
+            if item.path not in {"PROJECT_INSTRUCTIONS", "REPOSITORY_MAP"}
+        ] if result.context_manifest else [],
+        "tool_calls": [
+            {
+                "name": outcome.name,
+                "ok": outcome.ok,
+                "reused": outcome.reused,
+                "observed_paths": outcome.observed_paths,
+            }
+            for outcome in result.tool_outcomes
+        ],
+    }
+
+
+def _write_acceptance_record(
+    output: Path,
+    *,
+    prompt: str,
+    provider: str,
+    model: str,
+    session_id: str,
+    result: Any,
+) -> Path:
+    """Write a reviewable live-acceptance artifact without inferring human approval."""
+    inspection = _inspection_trace(result)
+    research = result.research_diagnostics
+    observed_paths = sorted({
+        *inspection["context_paths"],
+        *(path for call in inspection["tool_calls"] for path in call["observed_paths"]),
+    })
+    record = {
+        "schema_version": 1,
+        "recorded_at": datetime.now(UTC).isoformat(),
+        "task": {"prompt": prompt, "provider": provider, "model": model, "session_id": session_id},
+        "report_ids": research.get("report_ids", []),
+        "research_queries": research.get("queries", []),
+        "inspection_trace": inspection,
+        "cache_decisions": {
+            "report": research.get("cache_decision"),
+            "reused_report": research.get("reused_report", False),
+            "recovery_attempted": research.get("recovery_attempted", False),
+            "recovery_reason": research.get("recovery_reason"),
+            "source_retrieval": [
+                {
+                    "report_id": report.get("report_id"),
+                    "source_id": source.get("source_id"),
+                    "origin": source.get("retrieval_origin", "unknown"),
+                    "timestamp": source.get("retrieval_timestamp"),
+                }
+                for report in research.get("reports", [])
+                for source in report.get("sources", [])
+            ],
+        },
+        "citations": {
+            "available": research.get("available_citations", {}),
+            "used": research.get("used_citations", []),
+        },
+        "final_answer": result.generation.content,
+        "manual_verification": {
+            "status": "pending_human_review",
+            "claim_review": {
+                "citation_ids": research.get("used_citations", []),
+                "instruction": "Verify each material claim against its cited excerpt and source; provenance alone does not prove entailment.",
+            },
+            "path_review": {
+                "observed_paths": observed_paths,
+                "repository_inspection_incomplete": research.get("repository_inspection_incomplete", False),
+                "unsupported_paths": research.get("unsupported_paths", []),
+                "instruction": "Verify every repository path and proposed verification command in the final answer against this trace and the workspace.",
+            },
+            "version_compatibility_uncertain": research.get("version_compatibility_uncertain", False),
+        },
+    }
+    resolved = output.expanduser().resolve()
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    temporary = resolved.with_name(f"{resolved.name}.tmp")
+    temporary.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    temporary.replace(resolved)
+    return resolved
+
+
 @app.callback(invoke_without_command=True)
 def main(
     ctx: typer.Context,
@@ -84,6 +172,7 @@ def main(
     policy: str | None = typer.Option(None, "--policy", help="Execution policy: plan, normal, or autonomous."),
     allow_tool: list[str] | None = typer.Option(None, "--allow-tool", help="Allow specific tool autonomously without interactive prompt."),
     research_details: bool = typer.Option(False, "--research-details", help="Show research queries, evidence eligibility, and citations after a task."),
+    acceptance_record: Path | None = typer.Option(None, "--acceptance-record", help="Write a JSON artifact for manual live-acceptance review."),
     rollback: str | None = typer.Option(None, "--rollback", help="Rollback changes made in a specific task/checkpoint ID."),
 ) -> None:
     if ctx.invoked_subcommand is not None:
@@ -144,8 +233,8 @@ def main(
         )
         model_name = {
             "ollama": "qwen2.5-coder:7b",
-            "gemini": "gemini-3.1-flash-lite",
-            "openrouter": "qwen/qwen3-coder",
+            "gemini": settings.gemini_model,
+            "openrouter": settings.openrouter_model,
         }.get(settings.default_model, settings.default_model)
         try:
             provider = get_provider(settings.default_model, settings)
@@ -237,11 +326,18 @@ def main(
                 )
             store.append_outcome(session_id, "research", result.research_diagnostics)
             console.print(result.generation.content, markup=False)
+            if acceptance_record is not None:
+                written = _write_acceptance_record(
+                    acceptance_record,
+                    prompt=prompt,
+                    provider=settings.default_model,
+                    model=model_name,
+                    session_id=session_id,
+                    result=result,
+                )
+                console.print(f"[green]Acceptance record:[/] {written}")
             if research_details:
-                inspection = {
-                    "context_paths": [item.path for item in result.context_manifest.included_items if item.path not in {"PROJECT_INSTRUCTIONS", "REPOSITORY_MAP"}] if result.context_manifest else [],
-                    "tool_calls": [{"name": outcome.name, "ok": outcome.ok, "reused": outcome.reused, "observed_paths": outcome.observed_paths} for outcome in result.tool_outcomes],
-                }
+                inspection = _inspection_trace(result)
                 console.print(Panel(Text(json.dumps(inspection, indent=2)), title="Inspection diagnostics", border_style="dim"))
             research = result.research_diagnostics
             if research:
@@ -268,6 +364,8 @@ def main(
             console.print(f"[red]Could not run prompt:[/] {message}")
             if isinstance(error, ProviderRequestError) and error.status_code is not None:
                 console.print(f"Provider HTTP status: {error.status_code}")
+                if error.operator_hint:
+                    console.print(f"[yellow]{error.operator_hint}[/]")
             raise typer.Exit(code=1) from error
         return
 
@@ -1066,7 +1164,7 @@ def research_evaluate_live_command(
     output: Path = typer.Option(..., "--output", help="Write live observations and human review template as JSON."),
     judge: bool = typer.Option(False, "--judge", help="Enable model-assisted answer/judgment calls; may use network and incur model-provider costs."),
     judge_provider: str = typer.Option("openrouter", "--judge-provider", help="Model provider used only with --judge: ollama, gemini, or openrouter."),
-    judge_model: str = typer.Option("qwen/qwen3-coder", "--judge-model", help="Model used only with --judge for answer generation and judging."),
+    judge_model: str = typer.Option("recursive/flint-v1.1:free", "--judge-model", help="Model used only with --judge for answer generation and judging."),
     no_judge: bool = typer.Option(False, "--no-judge", help="Deprecated compatibility flag; collect observations without model calls."),
     fresh: bool = typer.Option(False, "--fresh", help="Refetch pages instead of using cached documents."),
     cases_file: Path | None = typer.Option(None, "--cases-file", help="Validated local JSON cases; defaults to Forge's three cases."),

@@ -67,7 +67,7 @@ async def test_cancellation_propagates(tmp_path: Path):
 
 
 @pytest.mark.anyio
-async def test_document_origin_distinguishes_network_cache_and_historical_reports(tmp_path: Path):
+async def test_document_origin_persists_for_network_and_cache_reports(tmp_path: Path):
     url = "https://example.com/doc"
     hit = SearchResult(url=url, title="Page", snippet="", rank=1, domain="example.com")
 
@@ -80,7 +80,8 @@ async def test_document_origin_distinguishes_network_cache_and_historical_report
     second = await service.research(ResearchQuery(query="keyword"))
     assert first.sources[0].retrieval_origin == "network"
     assert second.sources[0].retrieval_origin == "cache"
-    assert service.get_report(first.research_id).sources[0].retrieval_origin == "unknown"
+    assert service.get_report(first.research_id).sources[0].retrieval_origin == "network"
+    assert service.get_report(second.research_id).sources[0].retrieval_origin == "cache"
 
 
 @pytest.mark.anyio

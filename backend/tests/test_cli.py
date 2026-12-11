@@ -1,3 +1,5 @@
+import json
+
 from forge.cli import app
 from typer.testing import CliRunner
 
@@ -52,6 +54,66 @@ def test_prompt_provider_error_shows_status_without_upstream_body(tmp_path, monk
     result = runner.invoke(app, ["-p", "Explain this repository"])
     assert result.exit_code == 1
     assert "Provider HTTP status: 503" in result.stdout
+
+
+def test_prompt_uses_configured_free_openrouter_model(tmp_path, monkeypatch):
+    from forge.config import ForgeSettings
+    from forge.providers.models import GenerationResult
+
+    class FakeProvider:
+        async def generate(self, payload):
+            assert payload.model == "recursive/flint-v1.1:free"
+            return GenerationResult(model=payload.model, content="ok", done=True)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "forge.cli.ForgeSettings",
+        lambda: ForgeSettings(_env_file=None, default_model="openrouter"),
+    )
+    monkeypatch.setattr("forge.cli.get_provider", lambda name, settings: FakeProvider())
+    result = runner.invoke(app, ["--model", "openrouter", "-p", "Explain this repository"])
+    assert result.exit_code == 0
+    assert "ok" in result.stdout
+
+
+def test_prompt_writes_repeatable_acceptance_record(tmp_path, monkeypatch):
+    from forge.providers.models import GenerationResult
+
+    class FakeProvider:
+        async def generate(self, payload):
+            return GenerationResult(model=payload.model, content="Review complete.", done=True)
+
+    record_path = tmp_path / "acceptance.json"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("forge.cli.get_provider", lambda name, settings: FakeProvider())
+    result = runner.invoke(
+        app,
+        ["-p", "Explain this repository", "--acceptance-record", str(record_path)],
+    )
+
+    assert result.exit_code == 0
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    assert record["schema_version"] == 1
+    assert record["task"]["prompt"] == "Explain this repository"
+    assert record["task"]["provider"] == "openrouter"
+    assert record["final_answer"] == "Review complete."
+    assert "inspection_trace" in record
+    assert "cache_decisions" in record
+    assert record["manual_verification"]["status"] == "pending_human_review"
+
+
+def test_prompt_shows_safe_provider_specific_hint(tmp_path, monkeypatch):
+    from forge.providers import ProviderRequestError
+
+    class RejectedProvider:
+        async def generate(self, payload):
+            raise ProviderRequestError(402, "openrouter")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("forge.cli.get_provider", lambda name, settings: RejectedProvider())
+    result = runner.invoke(app, ["-p", "Explain this repository"])
+    assert result.exit_code == 1
+    assert "account or API-key budget restriction" in result.stdout
 
 
 def test_agent_prompt_runs_bounded_agent_loop(tmp_path, monkeypatch):

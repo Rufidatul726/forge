@@ -92,6 +92,18 @@ def test_provider_http_errors_do_not_expose_upstream_body():
     assert "sensitive upstream response" not in error.value.public_message
 
 
+def test_cloud_provider_errors_include_only_fixed_safe_hints():
+    def openrouter_rejected(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(402, text="sensitive upstream response")
+
+    with pytest.raises(ProviderRequestError) as error:
+        asyncio.run(openrouter_provider(openrouter_rejected).list_models())
+
+    assert error.value.provider_name == "openrouter"
+    assert "budget restriction" in (error.value.operator_hint or "")
+    assert "sensitive upstream response" not in (error.value.operator_hint or "")
+
+
 def test_provider_connection_and_timeout_errors_are_mapped():
     def connection_failure(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("sensitive connection detail", request=request)

@@ -78,6 +78,7 @@ class ResearchDiagnostics:
     evidence_status: str | None = None
     version_compatibility_uncertain: bool = False
     repository_inspection_incomplete: bool = False
+    unsupported_paths: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
         if not self.performed:

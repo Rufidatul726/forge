@@ -29,6 +29,7 @@ def test_research_store_save_and_get_report(tmp_path: Path):
         extracted_text="FastAPI provides OAuth2 with password bearer flow.",
         content_hash="abc123hash",
         retrieval_status="success",
+        retrieval_origin="network",
         search_rank=1,
         relevance_score=85.5,
         source_type="official_doc",
@@ -76,6 +77,8 @@ def test_research_store_save_and_get_report(tmp_path: Path):
     assert len(loaded.sources) == 1
     assert loaded.sources[0].source_id == "src_1"
     assert loaded.sources[0].ranking_signals["title_relevance"] == 30.0
+    assert loaded.sources[0].retrieval_origin == "network"
+    assert loaded.sources[0].retrieval_timestamp == source.retrieval_timestamp
     assert len(loaded.evidence_excerpts) == 1
     assert loaded.evidence_excerpts[0].exact_text == "OAuth2 with password bearer flow"
     assert len(loaded.citations) == 1
@@ -84,6 +87,29 @@ def test_research_store_save_and_get_report(tmp_path: Path):
     reports_list = store.list_reports()
     assert len(reports_list) == 1
     assert reports_list[0]["research_id"] == "rep_test_01"
+
+
+def test_research_store_preserves_unknown_provenance_for_historical_records(tmp_path: Path):
+    store = ResearchStore(tmp_path)
+    source = ResearchSource(
+        source_id="src_legacy",
+        canonical_url="https://example.com/legacy",
+        original_url="https://example.com/legacy",
+        page_title="Legacy source",
+        domain="example.com",
+        retrieval_timestamp="2025-01-01T00:00:00Z",
+        content_type="text/html",
+        extracted_text="Legacy content",
+        content_hash="legacy-hash",
+        retrieval_origin="unknown",
+    )
+    report = ResearchReport(research_id="rep_legacy_01", query=ResearchQuery(query="Legacy"), sources=[source])
+    store.save_report(report)
+
+    loaded = store.get_report(report.research_id)
+    assert loaded is not None
+    assert loaded.sources[0].retrieval_origin == "unknown"
+    assert loaded.sources[0].retrieval_timestamp == "2025-01-01T00:00:00Z"
 
 
 def test_research_cache_ttl_and_eviction(tmp_path: Path):

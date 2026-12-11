@@ -124,7 +124,7 @@ uv run --project backend forge context "Add validation to user registration"
 
 Ollama, Gemini, and OpenRouter support bounded text generation, native structured tool calling (including streaming structured tool calls), and real-time streaming through the backend provider interface and authenticated API. Set `DEFAULT_MODEL` to `ollama`, `gemini`, or `openrouter` to select the generation provider. `POST /api/v1/agent/tasks/stream` streams responses via Server-Sent Events, and the web UI supports real-time streaming responses with typing indicators. `forge -p ...` runs a bounded, read-only repository task and persists it to a local session.
 
-For CLI prompts, `--model gemini` selects Gemini using `gemini-3.1-flash-lite`; `--model` selects the provider rather than an arbitrary model ID. A successful `forge models` result confirms model discovery, not that a particular model can generate or use tools for the configured account.
+For CLI prompts, `--model` selects a provider, while `GEMINI_MODEL` and `OPENROUTER_MODEL` select its concrete model ID. The defaults are `gemini-3.1-flash-lite` and `recursive/flint-v1.1:free`, respectively. The OpenRouter default is explicitly zero-priced, but free routes can still be rate-limited or unavailable. A successful `forge models` result confirms model discovery, not that a particular model can generate or use tools for the configured account.
 
 Add `--agent` to enable a bounded CLI tool loop with native structured tool calling:
 
@@ -139,6 +139,8 @@ For an external documentation question, run a read-only plan with research diagn
 ```powershell
 uv run --project backend forge --agent --plan --research-details -p "Explain how FastAPI 0.115 dependency injection relates to this repository; identify relevant files and cite the documentation."
 ```
+
+Add `--acceptance-record .forge/live-acceptance.json` to write a repeatable JSON record for manual review. It captures the task/provider/model, report IDs and queries, inspection trace, cache/retrieval provenance, citations, final answer, and explicit pending claim/path checks. It records observations; it does not mark claims or paths as human-verified.
 
 Research uses the configured search provider and may consume provider quota. The initial search decision and version classifications are heuristic; a source citation verifies excerpt provenance, not a claim's truth or compatibility. In normal agent mode, proposed writes show a diff and require approval; explicit autonomous permissions follow the autonomous policy described above. See [Development](docs/DEVELOPMENT.md) for limits, diagnostics, and security boundaries.
 
@@ -250,7 +252,7 @@ Validation errors may include sanitized field locations and messages. Unexpected
 
 ## Backend configuration
 
-`backend/.env.local` accepts `ENVIRONMENT` (`development`, `test`, or `production`), provider settings, `DEFAULT_MODEL`, `CORS_ORIGINS`, `INSTANCE_ID`, `LOG_FORMAT` (`text` or `json`), `METRICS_ENABLED`, and `LOG_LEVEL` (`DEBUG`, `INFO`, `WARNING`, or `ERROR`). Environment variables override the local file.
+`backend/.env.local` accepts `ENVIRONMENT` (`development`, `test`, or `production`), provider settings, `DEFAULT_MODEL`, `GEMINI_MODEL`, `OPENROUTER_MODEL`, `CORS_ORIGINS`, `INSTANCE_ID`, `LOG_FORMAT` (`text` or `json`), `METRICS_ENABLED`, and `LOG_LEVEL` (`DEBUG`, `INFO`, `WARNING`, or `ERROR`). `DEFAULT_MODEL` selects the provider; the two provider-specific settings select its model ID. Environment variables override the local file.
 
 `FORGE_API_KEY` must be at least 32 characters when set. Generate one with `uv run --project backend python -c "import secrets; print(secrets.token_urlsafe(32))"` and keep it server-side. For production, set `ENVIRONMENT=production`, configure `FORGE_API_KEY`, and explicitly configure HTTPS origins in `CORS_ORIGINS`. The backend rejects wildcard, malformed, and localhost production origins. The development defaults are intended only for local use.
 

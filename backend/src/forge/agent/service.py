@@ -564,6 +564,7 @@ class AgentService:
         """Do not present unsupported or invented references as a grounded answer."""
         content = response.content or ""
         diagnostics.repository_inspection_incomplete = False
+        diagnostics.unsupported_paths = []
         labels = re.findall(r"\[([0-9a-f]{16}:[0-9a-f]{8})\]", content)
         invalid = [label for label in labels if label not in diagnostics.available_citations]
         legacy = re.search(r"\[S\d+\]", content, re.I)
@@ -576,6 +577,7 @@ class AgentService:
         if unsupported_paths:
             diagnostics.used_citations = []
             diagnostics.repository_inspection_incomplete = True
+            diagnostics.unsupported_paths = unsupported_paths
             diagnostics.incomplete_reason = "Repository inspection incomplete: final answer referenced paths not observed in context or tool results."
             return response.model_copy(update={"content": "The answer referenced repository paths that were not inspected or returned by a tool. Inspect those paths before proposing them as implementation or verification targets."})
         if unsupported_version:
@@ -603,12 +605,19 @@ class AgentService:
         # A single no-tools retry avoids dropping an otherwise useful answer.
         # Never accept the repair without passing the same provenance check.
         try:
+            allowed_paths = "\n".join(f"- {path}" for path in sorted(observed_paths or set())) or "- (no repository paths were observed)"
+            rejected_paths = "\n".join(f"- {path}" for path in diagnostics.unsupported_paths) or "- (none recorded)"
+            citation_labels = ", ".join(sorted(diagnostics.available_citations)) or "(no citations available)"
             repaired = await self._provider.generate(GenerationRequest(
                 model=task.model,
                 messages=[*messages, ChatMessage(role="assistant", content=response.content or "No answer was provided."), ChatMessage(role="user", content=(
                     "Your previous answer could not be checked against supplied citation labels. "
                     "Correct it using only exact supplied [report_id:citation_id] labels for external claims, "
-                    "Put each citation in its own brackets. Use only observed repository paths for verification commands. "
+                    "Put each citation in its own brackets. Use only the observed repository paths listed below for verification commands; "
+                    "do not mention a rejected path or invent another path.\n"
+                    f"Observed repository paths:\n{allowed_paths}\n"
+                    f"Rejected path references from the previous answer:\n{rejected_paths}\n"
+                    f"Available citation labels: {citation_labels}\n"
                     "If the documentation is not version-specific, explicitly state that requested-version compatibility is unverified and do not claim the source documents that version. "
                     "or ask one concise clarification question. If evidence is insufficient, state uncertainty. "
                     "Do not make unsupported claims or invoke tools."

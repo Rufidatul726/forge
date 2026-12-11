@@ -41,6 +41,10 @@ class ForgeSettings(BaseSettings):
     agent_research_context_max_tokens: int = 1_200
     ollama_host: str = "http://127.0.0.1:11434"
     default_model: str = "ollama"
+    gemini_model: str = "gemini-3.1-flash-lite"
+    # Use OpenRouter's explicitly zero-priced route by default.  Selecting
+    # `openrouter` chooses a provider; this setting chooses its model ID.
+    openrouter_model: str = "recursive/flint-v1.1:free"
     agent_workspace_root: Path | None = None
     cors_origins: str = "http://localhost:5173"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
@@ -68,6 +72,16 @@ class ForgeSettings(BaseSettings):
     @classmethod
     def empty_api_key_is_unset(cls, value: object) -> object:
         return None if value == "" else value
+
+    @field_validator("gemini_model", "openrouter_model")
+    @classmethod
+    def validate_cloud_model_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value or len(value) > 255:
+            raise ValueError("Cloud model name must contain 1-255 characters")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", value):
+            raise ValueError("Cloud model name contains unsupported characters")
+        return value
 
     @field_validator("searxng_url")
     @classmethod

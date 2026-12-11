@@ -26,7 +26,7 @@ from forge.research.models import (
 
 logger = logging.getLogger("forge.research.storage")
 
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 5
 
 SENSITIVE_URL_PARAMS = {
     "api_key",
@@ -269,6 +269,23 @@ def init_store_schema(conn: sqlite3.Connection) -> None:
             "INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (4, ?);",
             (datetime.now(UTC).isoformat(),),
         )
+        current_version = 4
+    if current_version < 5:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(research_sources)")}
+        if "retrieval_origin" not in columns:
+            # Historical rows did not record whether their document was fetched
+            # from the network or the cache.  Do not infer it from timestamps.
+            conn.execute(
+                "ALTER TABLE research_sources ADD COLUMN retrieval_origin TEXT NOT NULL DEFAULT 'unknown';"
+            )
+        conn.execute(
+            "UPDATE research_sources SET retrieval_origin = 'unknown' "
+            "WHERE retrieval_origin IS NULL OR retrieval_origin NOT IN ('network', 'cache', 'unknown');"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (5, ?);",
+            (datetime.now(UTC).isoformat(),),
+        )
 
     # Ensure start_offset and end_offset exist in citations table
     try:
@@ -469,14 +486,15 @@ class ResearchStore:
                         """
                         INSERT INTO research_sources
                         (id, canonical_url, original_url, page_title, domain, publication_date,
-                         retrieval_timestamp, content_type, extracted_text, content_hash,
+                         retrieval_timestamp, retrieval_origin, content_type, extracted_text, content_hash,
                          retrieval_status, search_rank, relevance_score, source_type,
                          extraction_warnings, ranking_signals, retrieval_http_status, retrieval_failure_category)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(id) DO UPDATE SET
                           canonical_url=excluded.canonical_url, original_url=excluded.original_url,
                           page_title=excluded.page_title, domain=excluded.domain,
                           publication_date=excluded.publication_date, retrieval_timestamp=excluded.retrieval_timestamp,
+                          retrieval_origin=excluded.retrieval_origin,
                           content_type=excluded.content_type, extracted_text=excluded.extracted_text,
                           content_hash=excluded.content_hash, retrieval_status=excluded.retrieval_status,
                           search_rank=excluded.search_rank, relevance_score=excluded.relevance_score,
@@ -493,6 +511,7 @@ class ResearchStore:
                             s.domain,
                             s.publication_or_modification_date,
                             s.retrieval_timestamp,
+                            s.retrieval_origin,
                             s.content_type,
                             s.extracted_text if content_verified else "",
                             s.content_hash if content_verified else "",
@@ -656,7 +675,7 @@ class ResearchStore:
             s_cursor = conn.execute(
                 """
                 SELECT s.id, s.canonical_url, s.original_url, s.page_title, s.domain,
-                       s.publication_date, s.retrieval_timestamp, s.content_type, s.extracted_text,
+                       s.publication_date, s.retrieval_timestamp, s.retrieval_origin, s.content_type, s.extracted_text,
                        s.content_hash, s.retrieval_status, s.search_rank, s.relevance_score,
                        s.source_type, s.extraction_warnings, s.ranking_signals,
                        s.retrieval_http_status, s.retrieval_failure_category,
@@ -672,8 +691,8 @@ class ResearchStore:
             sources: list[ResearchSource] = []
             for s_row in s_cursor.fetchall():
                 content_verified = (
-                    s_row[10] == "success" and s_row[24] == "content_verified"
-                    and bool((s_row[8] or "").strip()) and bool(s_row[9])
+                    s_row[11] == "success" and s_row[25] == "content_verified"
+                    and bool((s_row[9] or "").strip()) and bool(s_row[10])
                 )
                 sources.append(
                     ResearchSource(
@@ -684,19 +703,20 @@ class ResearchStore:
                         domain=s_row[4],
                         publication_or_modification_date=s_row[5],
                         retrieval_timestamp=s_row[6],
-                        content_type=s_row[7],
-                        extracted_text=s_row[8] if content_verified else "",
-                        content_hash=s_row[9] if content_verified else "",
-                        retrieval_status=s_row[10],
-                        search_rank=s_row[11],
-                        relevance_score=s_row[12],
-                        source_type=s_row[13],
-                        extraction_warnings=json.loads(s_row[14]),
-                        ranking_signals=json.loads(s_row[15]),
-                        retrieval_http_status=s_row[16], retrieval_failure_category=s_row[17],
-                        requested_version=s_row[18], detected_version=s_row[19],
-                        version_status=s_row[20], version_relevance=s_row[21], version_evidence=s_row[22],
-                        version_unpinned=bool(s_row[23]),
+                        retrieval_origin=s_row[7] if s_row[7] in {"network", "cache", "unknown"} else "unknown",
+                        content_type=s_row[8],
+                        extracted_text=s_row[9] if content_verified else "",
+                        content_hash=s_row[10] if content_verified else "",
+                        retrieval_status=s_row[11],
+                        search_rank=s_row[12],
+                        relevance_score=s_row[13],
+                        source_type=s_row[14],
+                        extraction_warnings=json.loads(s_row[15]),
+                        ranking_signals=json.loads(s_row[16]),
+                        retrieval_http_status=s_row[17], retrieval_failure_category=s_row[18],
+                        requested_version=s_row[19], detected_version=s_row[20],
+                        version_status=s_row[21], version_relevance=s_row[22], version_evidence=s_row[23],
+                        version_unpinned=bool(s_row[24]),
                         evidence_basis="content_verified" if content_verified else "metadata_only",
                     )
                 )

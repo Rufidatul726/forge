@@ -229,6 +229,7 @@ def test_unobserved_repository_path_is_not_accepted_as_a_test_target():
     )
     assert "not inspected" in response.content
     assert diagnostics.repository_inspection_incomplete
+    assert diagnostics.unsupported_paths == ["backend/tests/test_invented.py"]
 
 
 def test_structured_tool_paths_accept_root_nested_and_windows_references(tmp_path: Path, monkeypatch):
@@ -367,6 +368,36 @@ def test_uncited_answer_gets_one_bounded_repair(tmp_path: Path, monkeypatch):
     assert len(provider.calls) == 2 and not provider.calls[1].tools
     assert result.research_diagnostics["used_citations"] == [f"{report.research_id}:{citation.citation_id}"]
     assert "unsupported claim" not in result.generation.content
+
+
+def test_path_repair_receives_exact_observed_and_rejected_paths(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("forge.agent.service.get_settings", settings)
+    observed = tmp_path / "backend" / "tests"
+    observed.mkdir(parents=True)
+    (observed / "test_api.py").write_text("test", encoding="utf-8")
+    verified = source()
+    citation = Citation(source_id=verified.source_id, source_title=verified.page_title, canonical_url=verified.canonical_url, domain=verified.domain, retrieval_date=verified.retrieval_timestamp, relevant_excerpt=verified.extracted_text, start_offset=0, end_offset=len(verified.extracted_text), provenance_verified=True)
+    report = ResearchReport(query=ResearchQuery(query="FastAPI dependency"), sources=[verified], citations=[citation])
+
+    class PathRepairingProvider:
+        def __init__(self):
+            self.calls = []
+
+        async def generate(self, request):
+            self.calls.append(request)
+            if len(self.calls) == 1:
+                return GenerationResult(model=request.model, content="Run pytest backend/tests/test_invented.py.")
+            repair_prompt = request.messages[-1].content
+            assert "- backend/tests/test_api.py" in repair_prompt
+            assert "- backend/tests/test_invented.py" in repair_prompt
+            return GenerationResult(model=request.model, content=f"Run pytest backend/tests/test_api.py. [{report.research_id}:{citation.citation_id}]")
+
+    provider = PathRepairingProvider()
+    result = run(AgentService(tmp_path, provider, research_service=FakeResearch(report)).run(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="FastAPI dependency documentation")])
+    ))
+    assert result.generation.content.startswith("Run pytest backend/tests/test_api.py")
+    assert not result.research_diagnostics["repository_inspection_incomplete"]
 
 
 def test_exclusion_reasons_distinguish_failure_mismatch_and_missing_excerpt():
