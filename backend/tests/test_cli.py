@@ -77,6 +77,7 @@ def test_prompt_uses_configured_free_openrouter_model(tmp_path, monkeypatch):
 
 
 def test_prompt_writes_repeatable_acceptance_record(tmp_path, monkeypatch):
+    from forge.config import ForgeSettings
     from forge.providers.models import GenerationResult
 
     class FakeProvider:
@@ -85,6 +86,10 @@ def test_prompt_writes_repeatable_acceptance_record(tmp_path, monkeypatch):
 
     record_path = tmp_path / "acceptance.json"
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "forge.cli.ForgeSettings",
+        lambda: ForgeSettings(_env_file=None, default_model="openrouter"),
+    )
     monkeypatch.setattr("forge.cli.get_provider", lambda name, settings: FakeProvider())
     result = runner.invoke(
         app,
