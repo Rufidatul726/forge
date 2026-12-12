@@ -187,6 +187,8 @@ The agent now makes one bounded, no-tools attempt to repair an answer with missi
 
 ### M4.4.1 evidence recovery
 
+Status: complete as of the successful 2026-12-12 live acceptance recorded below.
+
 The initial documentation query removes coding-workflow wording while retaining the package, version, and technical identifiers (for example `Annotated`, `Depends`, and dependency injection). Repository-only documentation edits remain offline. Evidence extraction retains its verified-content gate and exact-offset citation validation; for line-normalized retrieved documents it can recover a bounded exact-text window when blank-line paragraph matching finds no candidate. Search snippets and metadata are still never evidence. Research diagnostics distinguish duplicate-query reuse (no call consumed), quota denial, retrieval failure, unavailable official evidence, and agent step exhaustion. Agent prompts require repository paths, observed patterns, assumptions, exact citation labels for external claims, and concrete verification commands where available.
 
 ### M4.4.1.1 cached-evidence recovery and tool-budget efficiency
@@ -255,7 +257,7 @@ Follow-up live Windows observation, 2026-12-11: the repair prompt now supplies t
 
 ### M4.4.1.5 live-acceptance completion fix
 
-Status: implementation and deterministic regression coverage are complete; repeatable live acceptance remains pending a new provider run. The 2026-12-11 artifact `live-acceptance-gemini-retry-2026-12-11.json` is explicitly not a pass: it reused report `9e2f4a046d684718`, whose historical source origins are correctly `unknown`; it recorded successful reads of `backend/src/forge/api/routes/health.py` and `backend/tests/test_api.py`, but the answer was withheld after it described a context-only path as inspected. The withheld answer also caused the previous diagnostic to discard valid citation labels, so it cannot satisfy the citation criterion. The localized Spanish, German, Ukrainian, and French FastAPI mirrors in that record were one translated documentation family, not independent corroboration.
+Status: complete. The 2026-12-11 artifact `live-acceptance-gemini-retry-2026-12-11.json` is explicitly not a pass: it reused report `9e2f4a046d684718`, whose historical source origins are correctly `unknown`; it recorded successful reads of `backend/src/forge/api/routes/health.py` and `backend/tests/test_api.py`, but the answer was withheld after it described a context-only path as inspected. The withheld answer also caused the previous diagnostic to discard valid citation labels, so it cannot satisfy the citation criterion. The localized Spanish, German, Ukrainian, and French FastAPI mirrors in that record were one translated documentation family, not independent corroboration.
 
 The follow-up distinguishes `context_paths`, `inspected_paths`, and `context_only_paths` in final diagnostics and acceptance records. A context-only path remains usable as supplied repository context, but cannot be called tool-inspected. Valid labels remain in `used_citations` even when a separate path or version guard rejects the answer; unrecognized labels are recorded in `rejected_citations` with a non-provenance reason. Citation provenance still does not establish semantic entailment.
 
@@ -272,7 +274,9 @@ Accept only an artifact that shows an official FastAPI source, non-`unknown` fre
 
 Live Windows observation, 2026-12-10: Tavily's live doctor returned one normalized result. The documented Gemini agent prompt was rejected by the model provider before completion, so no inspection trace or citation-bearing answer was obtained and full live acceptance remains open. No provider response body was exposed. Automated tests use mocked network access.
 
-Follow-up on the same date: another attempt returned HTTP 503 from Gemini. The CLI now displays the upstream status when available without exposing the response body, and Gemini streaming retains its HTTP status in the provider error. This establishes the response for that attempt only; the cause of earlier failures remains unknown. Live acceptance remains open.
+Follow-up on the same date: another attempt returned HTTP 503 from Gemini. The CLI now displays the upstream status when available without exposing the response body, and Gemini streaming retains its HTTP status in the provider error. This establishes the response for that attempt only; the cause of earlier failures remains unknown.
+
+Successful live acceptance, 2026-12-12 (Windows): `live-acceptance-gemini-2026-12-12.json` records a fresh Gemini (`gemini-3.1-flash-lite`) run with report `32fec25af79e40cb`. Both requested repository paths were tool-inspected, two official FastAPI sources were retrieved from the network, and the final answer used three citation labels while explicitly leaving FastAPI 0.115 compatibility unverified. The proposed command, run locally as `uv run --project backend --extra dev pytest backend/tests/test_api.py`, passed: **43 passed in 8.34s** (Python 3.12.0, pytest 9.2.0). This closes M4.4.1's live acceptance; it does not turn the unversioned documentation into proof of FastAPI 0.115 compatibility or make citation provenance alone proof of semantic entailment.
 
 For each implementation step:
 
