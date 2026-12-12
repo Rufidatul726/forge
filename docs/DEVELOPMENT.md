@@ -195,6 +195,8 @@ The optional `forge --agent --planned -p "..."` workflow prepares and displays a
 
 Planned runs display a deterministic completion report derived from tool results rather than the model's final prose. It lists modified and unchanged files, step states, command outcomes, and planned checks whose execution has not been matched to the plan. A zero exit is reported as a command result, not proof that tests passed. Session summaries omit command arguments and working directories.
 
+The report also matches the original repository-derived suggestions against command attempts by exact argument vector and working-directory text. It records the latest attempt's status and whether that attempt followed the last successful changed write; denied or failed attempts never become passes. A pass before a subsequent write is marked as preceding the write. Free-text plan verification descriptions remain unconfirmed, and a matching zero-exit command does not establish test coverage.
+
 Planned CLI runs display actual command results, including exit status, timeouts, and output truncation. Denied or invalid commands are identified as not executed. Commands are not automatically classified as tests, and a nonzero exit is not assumed to be caused by the change. Command output is bounded and may be sensitive; review it before sharing.
 
 Command outcome categories distinguish approval denial, policy rejection, invalid requests, startup failure, timeout, zero exit, and nonzero exit. They use execution metadata and typed errors; they do not infer whether a nonzero exit reflects the change, an existing baseline, dependencies, or the environment. Bounded capture reserves space for both stdout and stderr.

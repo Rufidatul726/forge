@@ -277,10 +277,12 @@ def main(
                 research_fresh=fresh_research,
             )
             agent_service = AgentService(root, provider)
+            verification_candidates = []
             if agent:
                 approved_plan = None
                 if planned:
                     prepared = asyncio.run(agent_service.prepare_implementation_plan(task))
+                    verification_candidates = prepared.verification_candidates
                     if prepared.plan is None:
                         console.print("[red]Plan validation failed; no execution was started.[/]")
                         for error in prepared.errors:
@@ -333,11 +335,15 @@ def main(
                 result = asyncio.run(agent_service.run(task))
             if result.plan_execution is not None:
                 from forge.agent.reporting import planned_run_report
-                recorded_report = planned_run_report(result)
+                recorded_report = planned_run_report(result, verification_candidates)
                 session_report = dict(recorded_report)
                 session_report["commands"] = [
                     {key: value for key, value in command.items() if key not in {"argv", "cwd"}}
                     for command in recorded_report["commands"]
+                ]
+                session_report["suggested_checks"] = [
+                    {key: value for key, value in check.items() if key not in {"argv", "cwd"}}
+                    for check in recorded_report["suggested_checks"]
                 ]
                 session_answer = json.dumps(session_report, ensure_ascii=False)[:63_000]
             else:

@@ -389,6 +389,62 @@ def test_planned_report_distinguishes_actual_commands_and_unconfirmed_checks():
     assert "All tests passed" not in str(report)
 
 
+def test_suggested_checks_match_exact_command_and_latest_attempt():
+    from forge.agent import AgentTaskResult, AgentToolOutcome, ImplementationPlan, PlanExecution, PlanStep
+    from forge.agent.reporting import planned_run_report
+    from forge.agent.verification import VerificationCandidate
+
+    plan = ImplementationPlan(task_summary="Fix", steps=[PlanStep(id="step-1", summary="Edit", paths=["app.py"], verification=["Run tests"])])
+    candidate = VerificationCandidate(argv=["pytest", "--", "test_app.py"], cwd=".", evidence=["test_app.py", "pyproject.toml"])
+    def command(argv, cwd, status):
+        return AgentToolOutcome(name="run_command", ok=status == "passed", result=status, command_argv=argv, command_cwd=cwd, command_status=status)
+    write = AgentToolOutcome(name="write_file", ok=True, result="updated", observed_paths=["app.py"], write_changed=True)
+    result = AgentTaskResult(generation=GenerationResult(model="test", content="Done"), workspace_root=".", context_paths=[], plan_execution=PlanExecution.start(plan), tool_outcomes=[])
+    assert planned_run_report(result, [candidate])["suggested_checks"][0]["latest_status"] == "not_run"
+    result.tool_outcomes = [command(candidate.argv, ".", "passed"), write]
+    before = planned_run_report(result, [candidate])["suggested_checks"][0]
+    assert before["latest_status"] == "passed" and before["attempt_after_last_recorded_write"] is False
+    result.tool_outcomes += [command(candidate.argv, "other", "passed"), command(candidate.argv, ".", "approval_denied")]
+    denied = planned_run_report(result, [candidate])["suggested_checks"][0]
+    assert denied["latest_status"] == "approval_denied" and denied["attempts"] == 2
+    assert denied["attempt_after_last_recorded_write"] is True
+    result.tool_outcomes.append(command(candidate.argv, ".", "nonzero_exit"))
+    assert planned_run_report(result, [candidate])["suggested_checks"][0]["latest_status"] == "nonzero_exit"
+    result.tool_outcomes.append(command(candidate.argv, ".", "passed"))
+    assert planned_run_report(result, [candidate])["suggested_checks"][0]["latest_status"] == "passed"
+    assert planned_run_report(result, [candidate])["planned_checks_unconfirmed"]
+
+
+def test_planned_cli_displays_unrun_suggestions_without_persisting_argv(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+    from forge.agent import AgentService, PlanPreparationResult
+    from forge.agent.verification import VerificationCandidate
+    from forge.cli import app
+    from forge.sessions.store import SessionStore
+
+    (tmp_path / "app.py").write_text("def greet(): pass\n", encoding="utf-8")
+    plan = parse_implementation_plan(plan_json(), ["app.py"], ["greet"])
+    candidate = VerificationCandidate(argv=["pytest", "--", "test_app.py"], cwd=".", evidence=["test_app.py"])
+
+    async def prepare(self, task):
+        return PlanPreparationResult(plan=plan, verification_candidates=[candidate])
+
+    class Provider:
+        async def generate(self, request):
+            return GenerationResult(model=request.model, content="Done.")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(AgentService, "prepare_implementation_plan", prepare)
+    monkeypatch.setattr("forge.cli.get_provider", lambda *_: Provider())
+    result = CliRunner().invoke(app, ["--agent", "--planned", "-p", "Update app.py"], input="y\n")
+    assert result.exit_code == 0, result.output
+    assert '"latest_status": "not_run"' in result.output
+    store = SessionStore(tmp_path)
+    stored = store.get(store.list()[0].id).turns[-1].content
+    assert '"latest_status": "not_run"' in stored
+    assert '"argv"' not in stored
+
+
 def test_planned_cli_does_not_display_or_persist_unverified_model_success(tmp_path, monkeypatch):
     from typer.testing import CliRunner
     from forge.cli import app

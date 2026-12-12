@@ -15,6 +15,7 @@ This document is the implementation checklist and handoff point for the project.
 - [x] Compare separately approved command outcomes before and after a recorded write when arguments, working directory, and timeout match, while retaining explicit causal uncertainty.
 - [x] Bound total and identical command dispatch attempts, stop further tool use when exceeded, and report potentially unresolved verification.
 - [x] Display a deterministic planned-run report from write and command outcomes, with planned verification explicitly unconfirmed; omit unverified model completion prose in this workflow.
+- [x] Match repository-derived verification suggestions to exact command attempts in planned-run reports, retaining latest status and timing relative to the last recorded write.
 - [x] Allow one explicitly approved append-only plan revision in normal planned runs; preserve earlier steps and their execution states, and retain individual approval for correction and re-verification.
 - [ ] Expand the initial offline plan-reference metrics into a representative planning, execution, and verification quality suite.
 - [x] Add an offline, versioned parser-boundary benchmark and expose its per-case acceptance and rejection counts via `forge evaluate-planning`.

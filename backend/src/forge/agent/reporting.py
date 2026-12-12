@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from forge.agent.verification import classify_command_failure, compare_command_outcomes
+from forge.agent.verification import VerificationCandidate, classify_command_failure, compare_command_outcomes
 
 if TYPE_CHECKING:
     from forge.agent.service import AgentTaskResult
 
 
-def planned_run_report(result: AgentTaskResult) -> dict[str, Any]:
+def planned_run_report(result: AgentTaskResult, candidates: list[VerificationCandidate] | None = None) -> dict[str, Any]:
     if result.plan_execution is None:
         raise ValueError("A planned run is required")
     modified = sorted({path for outcome in result.tool_outcomes if outcome.name == "write_file" and outcome.ok and outcome.write_changed is True for path in outcome.observed_paths})
@@ -51,15 +51,33 @@ def planned_run_report(result: AgentTaskResult) -> dict[str, Any]:
         {"step_id": step.id, "description": check}
         for step in result.plan_execution.plan.steps for check in step.verification
     ]
+    last_write = max((index for index, outcome in enumerate(result.tool_outcomes) if outcome.name == "write_file" and outcome.ok and outcome.write_changed is True), default=-1)
+    suggested_checks = []
+    for candidate in candidates or []:
+        matched = [
+            (index, outcome) for index, outcome in enumerate(result.tool_outcomes)
+            if outcome.name == "run_command" and outcome.command_argv == candidate.argv and outcome.command_cwd == candidate.cwd
+        ]
+        index, latest = matched[-1] if matched else (-1, None)
+        status = latest.command_status or "not_started" if latest else "not_run"
+        suggested_checks.append({
+            "argv": candidate.argv,
+            "cwd": candidate.cwd,
+            "evidence": candidate.evidence,
+            "latest_status": status,
+            "attempts": len(matched),
+            "attempt_after_last_recorded_write": index > last_write if latest and last_write >= 0 else None,
+        })
     return {
         "modified_files": modified,
         "unchanged_files": unchanged,
         "steps": [{"id": step.step_id, "state": step.state.value} for step in result.plan_execution.steps],
         "commands": commands,
+        "suggested_checks": suggested_checks,
         "planned_checks_unconfirmed": planned_checks,
         "recovery_limit_reached": result.recovery_limit_reached,
         "risks": result.plan_execution.plan.risks,
         "assumptions": result.plan_execution.plan.assumptions,
         "uncertainties": result.plan_execution.plan.uncertainties,
-        "note": "Step completion records file operations, not semantic completion. Commands are not automatically matched to planned checks.",
+        "note": "Step completion records file operations, not semantic completion. Free-text planned checks are not automatically matched to commands. Suggested checks match exact arguments and working directory; a zero exit is not proof of test coverage.",
     }
