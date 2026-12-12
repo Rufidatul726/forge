@@ -25,9 +25,12 @@ from forge.agent.service import (
 )
 from forge.agent.planning import (
     ImplementationPlan,
+    PlanExecution,
     PlanFinding,
     PlanPreparationResult,
     PlanStep,
+    PlanStepExecution,
+    PlanStepState,
     PlanValidationError,
     parse_implementation_plan,
 )
@@ -39,9 +42,12 @@ __all__ = [
     "AgentToolCall",
     "AgentToolOutcome",
     "ImplementationPlan",
+    "PlanExecution",
     "PlanFinding",
     "PlanPreparationResult",
     "PlanStep",
+    "PlanStepExecution",
+    "PlanStepState",
     "PlanValidationError",
     "ExecutionPolicy",
     "ExecutionPolicyConfig",

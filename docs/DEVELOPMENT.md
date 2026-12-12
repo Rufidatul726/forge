@@ -185,6 +185,8 @@ Sources record the requested version, any single version detected in a `v`-prefi
 
 `AgentService.prepare_implementation_plan()` uses the existing bounded repository-context and optional research preparation paths, but does not dispatch tools or grant execution permission. It accepts one strict JSON plan, validates referenced paths against the supplied context manifest, and allows one no-tools correction. A returned plan remains advisory until later execution work preserves the existing policy and approval boundaries.
 
+`run_autonomous(..., approved_plan=plan)` revalidates the plan against current context. A `write_file` call must target a dependency-ready step; the established write approval, policy, and checkpoint flows still run. Step state changes only after the tool result is available. Verification-command binding and plan revision remain future work.
+
 From the repository root:
 
 ```powershell

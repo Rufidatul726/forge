@@ -8,7 +8,8 @@ This document is the implementation checklist and handoff point for the project.
 
 - [x] Add provider-neutral implementation-plan models with strict schema and dependency validation.
 - [x] Add bounded plan preparation over existing repository context, including rejection of unobserved repository paths and one no-tools repair attempt for malformed provider output.
-- [ ] Bind approved plan steps to mutating tool operations, record execution states, select and classify verification, and add deterministic execution-quality evaluation.
+- [x] Bind explicitly supplied approved plans to `write_file` paths and record pending/completed/failed step state from actual tool results while preserving policy, approval, and checkpoint enforcement.
+- [ ] Bind verification commands and plan revisions, classify verification failures, and add deterministic execution-quality evaluation.
 
 ### Completed foundation
 

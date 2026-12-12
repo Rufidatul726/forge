@@ -106,3 +106,54 @@ def test_plan_cli_prints_validated_advisory_plan(tmp_path, monkeypatch):
     assert result.exit_code == 0
     assert '"task_summary": "Add a greeting option."' in result.stdout
     assert "does not authorize file writes or commands" in result.stdout
+
+
+def test_approved_plan_tracks_write_result_and_blocks_unplanned_paths(tmp_path):
+    (tmp_path / "app.py").write_text("def greet():\n    return 'hello'\n", encoding="utf-8")
+    (tmp_path / "other.py").write_text("before\n", encoding="utf-8")
+    plan = parse_implementation_plan(plan_json(), ["app.py"], ["greet"])
+
+    class Provider:
+        def __init__(self):
+            self.calls = 0
+
+        async def generate(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                assert "APPROVED IMPLEMENTATION PLAN" in request.messages[0].content
+                return GenerationResult(model=request.model, tool_calls=[ToolCall(name="write_file", arguments={"path": "app.py", "content": "def greet():\n    return 'hi'\n"})])
+            if self.calls == 2:
+                return GenerationResult(model=request.model, tool_calls=[ToolCall(name="write_file", arguments={"path": "other.py", "content": "after\n"})])
+            return GenerationResult(model=request.model, content="Done.")
+
+    approvals = []
+    result = run(AgentService(tmp_path, Provider()).run_autonomous(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Update app.py and other.py")], context_paths=["app.py", "other.py"]),
+        approve_write=lambda proposal: approvals.append(proposal) or True,
+        approve_command=lambda _: False,
+        approved_plan=plan,
+    ))
+    assert len(approvals) == 1
+    assert result.tool_outcomes[0].plan_step_id == "step-1"
+    assert result.tool_outcomes[0].plan_step_state == "completed"
+    assert result.plan_execution.steps[0].state.value == "completed"
+    assert not result.tool_outcomes[1].ok
+    assert "not associated" in result.tool_outcomes[1].result
+    assert (tmp_path / "other.py").read_text(encoding="utf-8") == "before\n"
+
+
+def test_plan_execution_waits_for_dependencies_and_records_failure():
+    from forge.agent import ImplementationPlan, PlanExecution, PlanStep
+
+    plan = ImplementationPlan(task_summary="Update both files", steps=[
+        PlanStep(id="step-1", summary="First", paths=["a.py"]),
+        PlanStep(id="step-2", summary="Second", paths=["b.py"], depends_on=["step-1"]),
+    ])
+    execution = PlanExecution.start(plan)
+    step, error = execution.step_for_write("b.py")
+    assert step is None and "step-1" in error
+    step, error = execution.step_for_write("a.py")
+    assert error is None
+    assert execution.record_write(step, "a.py", ok=False, result="not approved").value == "failed"
+    assert execution.step_for_write("b.py")[0] is None
+    assert execution.step_for_write("a.py")[0] is None

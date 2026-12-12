@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable
+from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -137,6 +138,64 @@ class PlanPreparationResult(BaseModel):
     observed_symbols: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
     repaired: bool = False
+
+
+class PlanStepState(str, Enum):
+    PENDING = "pending"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
+
+class PlanStepExecution(BaseModel):
+    step_id: str
+    state: PlanStepState = PlanStepState.PENDING
+    completed_paths: list[str] = Field(default_factory=list)
+    result: str | None = Field(default=None, max_length=64_000)
+
+
+class PlanExecution(BaseModel):
+    """Observed execution state; only tool results can complete a step."""
+
+    plan: ImplementationPlan
+    steps: list[PlanStepExecution]
+
+    @classmethod
+    def start(cls, plan: ImplementationPlan) -> "PlanExecution":
+        return cls(plan=plan, steps=[PlanStepExecution(step_id=step.id) for step in plan.steps])
+
+    def _state(self, step_id: str) -> PlanStepExecution:
+        return next(state for state in self.steps if state.step_id == step_id)
+
+    def step_for_write(self, path: str) -> tuple[PlanStep | None, str | None]:
+        path = _normalize_path(path)
+        candidates = [step for step in self.plan.steps if path in step.paths]
+        if not candidates:
+            return None, "The write is not associated with any approved plan step."
+        for step in candidates:
+            state = self._state(step.id)
+            if state.state == PlanStepState.COMPLETED:
+                continue
+            if state.state != PlanStepState.PENDING:
+                return None, f"Plan step {step.id} is {state.state.value}; update the plan before retrying it."
+            blocked = [item for item in step.depends_on if self._state(item).state != PlanStepState.COMPLETED]
+            if blocked:
+                return None, f"Plan step {step.id} is blocked by incomplete dependencies: {', '.join(blocked)}."
+            return step, None
+        return None, "The write targets a path whose approved plan steps are already complete."
+
+    def record_write(self, step: PlanStep, path: str, *, ok: bool, result: str) -> PlanStepState:
+        state = self._state(step.id)
+        state.result = result
+        if not ok:
+            state.state = PlanStepState.FAILED
+            return state.state
+        path = _normalize_path(path)
+        if path not in state.completed_paths:
+            state.completed_paths.append(path)
+        if set(step.paths) <= set(state.completed_paths):
+            state.state = PlanStepState.COMPLETED
+        return state.state
 
 
 def parse_implementation_plan(

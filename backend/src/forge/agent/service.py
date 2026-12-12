@@ -26,7 +26,7 @@ from forge.intelligence.retrieval import (
 )
 from forge.intelligence.scanner import is_test_file
 from forge.agent.research import ResearchDiagnostics, prepare_research_context, _extract_package_version, task_requires_research
-from forge.agent.planning import PlanPreparationResult, PlanValidationError, parse_implementation_plan
+from forge.agent.planning import ImplementationPlan, PlanExecution, PlanPreparationResult, PlanStep, PlanValidationError, parse_implementation_plan
 from forge.research import ResearchService
 from forge.providers import ModelProvider
 from forge.providers.models import (
@@ -70,6 +70,8 @@ class AgentToolOutcome(BaseModel):
     result: str = Field(max_length=64_000)
     observed_paths: list[str] = Field(default_factory=list)
     reused: bool = False
+    plan_step_id: str | None = None
+    plan_step_state: str | None = None
 
 
 class AgentTaskResult(BaseModel):
@@ -83,6 +85,7 @@ class AgentTaskResult(BaseModel):
     # Task diagnostics are for the CLI/session workflow; keep the established
     # read-only HTTP response contract unchanged.
     research_diagnostics: dict[str, Any] = Field(default_factory=dict, exclude=True)
+    plan_execution: PlanExecution | None = Field(default=None, exclude=True)
 
 
 class AgentService:
@@ -182,12 +185,18 @@ class AgentService:
         policy_config: ExecutionPolicyConfig | None = None,
         max_steps: int = MAX_AGENT_STEPS,
         on_plan: Callable[[str], None] | None = None,
+        approved_plan: ImplementationPlan | None = None,
     ) -> AgentTaskResult:
         if not 1 <= max_steps <= MAX_AGENT_STEPS:
             raise ValueError(f"Agent steps must be between 1 and {MAX_AGENT_STEPS}")
 
         active_policy = policy_config or ExecutionPolicyConfig(policy=policy)
         built_context, context, research_diagnostics = await self._build_context_with_research(task)
+        plan_execution: PlanExecution | None = None
+        if approved_plan is not None:
+            observed_paths = self._context_paths(built_context)
+            approved_plan.validate_repository_facts(observed_paths, self._observed_symbols(sorted(observed_paths)))
+            plan_execution = PlanExecution.start(approved_plan)
         research_settings = get_settings()
         research_package, research_version = _extract_package_version(self._extract_task_text(task))
         task_id = task.session_id or uuid4().hex
@@ -231,7 +240,8 @@ class AgentService:
                 "Use supplied context before calling tools, and do not repeat an identical read-only tool call. "
                 "Ask for clarification if the requested implementation is materially ambiguous."
                 f"{policy_note}\n\n"
-                f"{context}"
+                + (self._render_approved_plan(approved_plan) if approved_plan else "")
+                + f"{context}"
             ),
         )
         messages = [system_message, *task.messages]
@@ -289,6 +299,7 @@ class AgentService:
                     tool_outcomes=outcomes,
                     context_manifest=built_context.manifest,
                     research_diagnostics=research_diagnostics.__dict__,
+                    plan_execution=plan_execution,
                 )
 
             # Record assistant turn with tool calls
@@ -305,6 +316,11 @@ class AgentService:
             # Dispatch each tool call sequentially
             all_repeated = True
             for call in tool_calls:
+                planned_step: PlanStep | None = None
+                plan_error: str | None = None
+                if plan_execution is not None and call.name == "write_file":
+                    path = call.arguments.get("path")
+                    planned_step, plan_error = plan_execution.step_for_write(path) if isinstance(path, str) else (None, "The write path is missing from the tool call.")
                 tool_key = None
                 if call.name in {"list_files", "read_file", "search_text", "search_symbols", "inspect_research"}:
                     tool_key = json.dumps([call.name, call.arguments], sort_keys=True, separators=(",", ":"), default=str)
@@ -314,6 +330,10 @@ class AgentService:
                     tool_result = original.model_copy(update={
                         "content": "Reused result of an identical read-only tool call; no additional inspection was performed.\n" + original.content
                     })
+                elif plan_error is not None:
+                    all_repeated = False
+                    from forge.providers.models import ToolResult
+                    tool_result = ToolResult(name=call.name, ok=False, content=plan_error)
                 elif call.name == "write_file" and research_diagnostics.performed and not research_plan_acknowledged:
                     all_repeated = False
                     from forge.providers.models import ToolResult
@@ -325,6 +345,9 @@ class AgentService:
                         read_only_tool_results.clear()
                     if tool_key is not None:
                         read_only_tool_results[tool_key] = tool_result
+                step_state = None
+                if plan_execution is not None and planned_step is not None and call.name == "write_file":
+                    step_state = plan_execution.record_write(planned_step, str(call.arguments["path"]), ok=tool_result.ok, result=tool_result.content)
                 outcomes.append(
                     AgentToolOutcome(
                         name=tool_result.name,
@@ -332,6 +355,8 @@ class AgentService:
                         result=tool_result.content,
                         observed_paths=tool_result.observed_paths,
                         reused=reused,
+                        plan_step_id=planned_step.id if planned_step else None,
+                        plan_step_state=step_state.value if step_state else None,
                     )
                 )
                 messages.append(
@@ -348,7 +373,7 @@ class AgentService:
                 break
 
             research_diagnostics.tool_steps_used += 1
-            if requested_paths and requested_paths <= self._inspected_paths(outcomes):
+            if plan_execution is None and requested_paths and requested_paths <= self._inspected_paths(outcomes):
                 completed_requested_inspection = True
                 break
 
@@ -384,6 +409,7 @@ class AgentService:
             tool_outcomes=outcomes,
             context_manifest=built_context.manifest,
             research_diagnostics=research_diagnostics.__dict__,
+            plan_execution=plan_execution,
         )
 
     async def run_loop(
@@ -395,6 +421,7 @@ class AgentService:
         policy: ExecutionPolicy = ExecutionPolicy.NORMAL,
         policy_config: ExecutionPolicyConfig | None = None,
         max_steps: int = MAX_AGENT_STEPS,
+        approved_plan: ImplementationPlan | None = None,
     ) -> AgentTaskResult:
         return await self.run_autonomous(
             task,
@@ -403,6 +430,7 @@ class AgentService:
             policy=policy,
             policy_config=policy_config,
             max_steps=max_steps,
+            approved_plan=approved_plan,
         )
 
     async def run(self, task: AgentTaskRequest) -> AgentTaskResult:
@@ -506,6 +534,13 @@ class AgentService:
         return " ".join(
             m.content for m in task.messages if m.role == "user" and m.content
         )
+
+    @staticmethod
+    def _render_approved_plan(plan: ImplementationPlan) -> str:
+        lines = ["=== APPROVED IMPLEMENTATION PLAN ===", "The plan sequences work only; policy and per-action approval still apply."]
+        for step in plan.steps:
+            lines.append(f"{step.id}: {step.summary} (paths: {', '.join(step.paths) or 'none'}; depends on: {', '.join(step.depends_on) or 'none'})")
+        return "\n".join(lines) + "\n\n"
 
     def build_context(
         self,
