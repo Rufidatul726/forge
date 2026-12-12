@@ -157,3 +157,72 @@ def test_plan_execution_waits_for_dependencies_and_records_failure():
     assert execution.record_write(step, "a.py", ok=False, result="not approved").value == "failed"
     assert execution.step_for_write("b.py")[0] is None
     assert execution.step_for_write("a.py")[0] is None
+
+
+def test_planned_cli_decline_never_dispatches_write(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+    from forge.cli import app
+
+    (tmp_path / "app.py").write_text("def greet():\n    return 'hello'\n", encoding="utf-8")
+
+    class Provider:
+        def __init__(self):
+            self.calls = 0
+
+        async def generate(self, request):
+            self.calls += 1
+            return GenerationResult(model=request.model, content=plan_json())
+
+    provider = Provider()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("forge.cli.get_provider", lambda *_: provider)
+    result = CliRunner().invoke(app, ["--agent", "--planned", "-p", "Update app.py"], input="n\n")
+    assert result.exit_code == 0, result.output
+    assert provider.calls == 1
+    assert "no execution was started" in result.output
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == "def greet():\n    return 'hello'\n"
+
+
+def test_planned_cli_rejects_autonomous_policy(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+    from forge.cli import app
+
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(app, ["--agent", "--planned", "--policy", "autonomous", "-p", "Update app.py"])
+    assert result.exit_code != 0
+    assert "normal policy" in result.output
+
+
+def test_planned_cli_approved_write_creates_checkpoint(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+    from forge.cli import app
+    from forge.context import CheckpointManager
+    from forge.sessions.store import SessionStore
+
+    original = "def greet():\n    return 'hello'\n"
+    (tmp_path / "app.py").write_text(original, encoding="utf-8")
+
+    class Provider:
+        def __init__(self):
+            self.calls = 0
+
+        async def generate(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                return GenerationResult(model=request.model, content=plan_json())
+            if self.calls == 2:
+                return GenerationResult(model=request.model, tool_calls=[ToolCall(name="write_file", arguments={"path": "app.py", "content": "def greet():\n    return 'hi'\n"})])
+            return GenerationResult(model=request.model, content="Write completed; verification was not run.")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("forge.cli.get_provider", lambda *_: Provider())
+    result = CliRunner().invoke(app, ["--agent", "--planned", "-p", "Update app.py"], input="y\ny\n")
+    assert result.exit_code == 0, result.output
+    assert "completed" in result.output
+    assert "return 'hi'" in (tmp_path / "app.py").read_text(encoding="utf-8")
+    session_id = SessionStore(tmp_path).list()[0].id
+    checkpoint = CheckpointManager(tmp_path).get_checkpoint(session_id)
+    assert checkpoint is not None and "app.py" in checkpoint.snapshots
+    rollback = CheckpointManager(tmp_path).rollback(session_id)
+    assert rollback.restored == ["app.py"]
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == original

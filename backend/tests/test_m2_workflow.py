@@ -152,13 +152,13 @@ def test_checkpoint_and_safe_rollback(tmp_path: Path):
 
     # 1. Record pre-change and post-change for modification
     mgr.record_pre_change(task_id, "hello.py", "print('version 1')\n")
-    file1.write_text("print('version 2 by forge')\n", encoding="utf-8")
+    file1.write_bytes(b"print('version 2 by forge')\n")
     mgr.record_post_change(task_id, "hello.py", "print('version 2 by forge')\n")
 
     # 2. Record pre-change and post-change for newly created file
     mgr.record_pre_change(task_id, "created.py", None)
     created = tmp_path / "created.py"
-    created.write_text("created by forge\n", encoding="utf-8")
+    created.write_bytes(b"created by forge\n")
     mgr.record_post_change(task_id, "created.py", "created by forge\n")
 
     # Verify checkpoint stored

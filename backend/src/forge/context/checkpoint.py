@@ -277,7 +277,7 @@ class CheckpointManager:
                     continue
 
                 try:
-                    current_content = target.read_text(encoding="utf-8")
+                    current_content = target.read_bytes().decode("utf-8")
                 except Exception:
                     conflicts.append(rel_path)
                     continue
@@ -299,7 +299,7 @@ class CheckpointManager:
 
                 try:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(snapshot.content, encoding="utf-8")
+                    target.write_bytes(snapshot.content.encode("utf-8"))
                     restored.append(rel_path)
                 except Exception as exc:
                     logger.warning("Failed restoring %s: %s", rel_path, exc)
@@ -314,7 +314,7 @@ class CheckpointManager:
                     continue
 
                 try:
-                    current_content = target.read_text(encoding="utf-8")
+                    current_content = target.read_bytes().decode("utf-8")
                 except Exception:
                     conflicts.append(rel_path)
                     continue

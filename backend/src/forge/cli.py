@@ -169,6 +169,7 @@ def main(
     plan: bool = typer.Option(False, "--plan", help="Start in planning mode."),
     continue_session: bool = typer.Option(False, "--continue", help="Resume the previous session."),
     agent: bool = typer.Option(False, "--agent", help="Allow a bounded tool loop with per-action approval."),
+    planned: bool = typer.Option(False, "--planned", help="Prepare and approve a plan before agent execution."),
     policy: str | None = typer.Option(None, "--policy", help="Execution policy: plan, normal, or autonomous."),
     allow_tool: list[str] | None = typer.Option(None, "--allow-tool", help="Allow specific tool autonomously without interactive prompt."),
     research_details: bool = typer.Option(False, "--research-details", help="Show research queries, evidence eligibility, and citations after a task."),
@@ -222,6 +223,9 @@ def main(
         cli_allowed_tools=allow_tool,
     )
 
+    if planned and (not agent or policy_config.policy != ExecutionPolicy.NORMAL):
+        raise typer.BadParameter("--planned requires --agent in normal policy mode")
+
     if prompt:
         console.print(
             Panel(
@@ -267,11 +271,25 @@ def main(
             task = AgentTaskRequest(
                 model=model_name,
                 messages=task_messages,
+                session_id=session_id,
                 max_tokens=1024,
                 research_fresh=fresh_research,
             )
             agent_service = AgentService(root, provider)
             if agent:
+                approved_plan = None
+                if planned:
+                    prepared = asyncio.run(agent_service.prepare_implementation_plan(task))
+                    if prepared.plan is None:
+                        console.print("[red]Plan validation failed; no execution was started.[/]")
+                        for error in prepared.errors:
+                            console.print(Text(error))
+                        raise typer.Exit(code=1)
+                    console.print_json(prepared.plan.model_dump_json(indent=2))
+                    if not typer.confirm("Use this plan for the agent task?", default=False):
+                        console.print("Plan declined; no execution was started.")
+                        return
+                    approved_plan = prepared.plan
                 def approve_write(proposal: WriteProposal) -> bool:
                     console.print(
                         Panel(
@@ -300,6 +318,7 @@ def main(
                         policy=policy_config.policy,
                         policy_config=policy_config,
                         on_plan=lambda text: console.print(Panel(Text(text), title="Proposed plan", border_style="cyan")),
+                        approved_plan=approved_plan,
                     )
                 )
             else:
@@ -327,6 +346,10 @@ def main(
                     },
                 )
             store.append_outcome(session_id, "research", result.research_diagnostics)
+            if result.plan_execution is not None:
+                plan_states = [step.model_dump(mode="json") for step in result.plan_execution.steps]
+                store.append_outcome(session_id, "plan_execution", {"steps": plan_states})
+                console.print(Panel(Text(json.dumps(plan_states, indent=2)), title="Planned write outcomes"))
             console.print(result.generation.content, markup=False)
             if acceptance_record is not None:
                 written = _write_acceptance_record(

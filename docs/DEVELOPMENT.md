@@ -187,6 +187,8 @@ Sources record the requested version, any single version detected in a `v`-prefi
 
 `run_autonomous(..., approved_plan=plan)` revalidates the plan against current context. A `write_file` call must target a dependency-ready step; the established write approval, policy, and checkpoint flows still run. Step state changes only after the tool result is available. Verification-command binding and plan revision remain future work.
 
+The optional `forge --agent --planned -p "..."` workflow prepares and displays a plan, asks for explicit plan approval, and persists step outcomes in the session. It supports normal policy only; plan approval does not authorize individual writes or commands. A completed step records successful planned file operations, not semantic completion or verification.
+
 From the repository root:
 
 ```powershell
