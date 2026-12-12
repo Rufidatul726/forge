@@ -201,6 +201,8 @@ Command outcome categories distinguish approval denial, policy rejection, invali
 
 Agent tasks allow at most eight command dispatch attempts in total and at most two attempts for identical argument vectors and working directory, regardless of timeout changes. The limit includes denied and invalid dispatches. When exceeded, remaining calls in the batch are blocked and the agent is asked to summarize without tools. This is an attempt bound, not automatic diagnosis or repair; it does not establish that a previous failure was related to the change. Each permitted command still requires the configured approval.
 
+During normal `--planned` execution the model may propose one append-only revision. Forge validates references against available repository and research evidence, preserves all earlier steps and plan metadata, and asks for explicit approval. The new step does not authorize a write or command: those use the existing approval and checkpoint boundaries. The agent may request a second execution of a failed check after correction, subject to the existing command limit. Verification relevance and failure attribution remain unverified. Offline plan-reference measurements live in `forge.agent.evaluation`; their denominators count expected or proposed references across fixtures, and zero-denominator metrics return `null`. The generic quality metrics currently test supplied fixture labels and metric calculations, not measured model quality. These initial metrics do not yet cover the full M4.5 evaluation scope.
+
 From the repository root:
 
 ```powershell

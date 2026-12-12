@@ -13,6 +13,8 @@ This document is the implementation checklist and handoff point for the project.
 - [x] Classify command outcomes using typed execution evidence and preserve bounded stdout and stderr; nonzero-exit root cause remains unknown.
 - [x] Bound total and identical command dispatch attempts, stop further tool use when exceeded, and report potentially unresolved verification.
 - [x] Display a deterministic planned-run report from write and command outcomes, with planned verification explicitly unconfirmed; omit unverified model completion prose in this workflow.
+- [x] Allow one explicitly approved append-only plan revision in normal planned runs; preserve earlier steps and their execution states, and retain individual approval for correction and re-verification.
+- [ ] Expand the initial offline plan-reference metrics into a representative planning, execution, and verification quality suite.
 - [x] Include user task messages in planning input and reject unobserved path references, file-mismatched structured symbols, and unavailable research citation labels in plans.
 - [x] Suggest bounded verification candidates for observed Python tests when a nearby `pyproject.toml` declares pytest, or an observed npm package declares a test script and lockfile. Candidates are not executed automatically.
 - [ ] Improve symbol coverage and detect unsupported free-text symbol claims; lexical path and citation checks cannot establish semantic claim support.
