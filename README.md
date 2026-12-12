@@ -125,6 +125,8 @@ uv run --project backend forge plan "Add validation to user registration"
 
 `forge plan <task>` creates a concise, provider-neutral implementation plan from bounded repository context. Forge validates its JSON structure and rejects proposed repository paths that were not supplied in that context; it permits one no-tools correction for malformed output. The result is advisory only: it neither modifies files nor authorizes a later write or command.
 
+When supported configuration and relevant files are available in context, planning also shows repository-derived test suggestions. Suggestions have not been run and still require command approval.
+
 To prepare and review a plan before running the agent, use `forge --agent --planned -p "your task"`. Approving the plan enables planned write sequencing; each write and command still requires its own approval. The displayed step outcomes track file operations, not test results or proof of task completion.
 
 `forge files`, `forge read`, and `forge search` provide bounded access to the selected workspace. `forge write` shows a diff and requires explicit confirmation before atomically creating or replacing a file. It refuses sensitive paths, symlinks, parent traversal, and paths outside the workspace. Pass `--session <32-character-id>` to record approved, hash-only workspace change metadata in an existing session. Do not pass secrets as command-line content because shells may retain command history.

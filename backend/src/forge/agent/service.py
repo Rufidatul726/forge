@@ -27,6 +27,7 @@ from forge.intelligence.retrieval import (
 from forge.intelligence.scanner import is_test_file
 from forge.agent.research import ResearchDiagnostics, prepare_research_context, _extract_package_version, task_requires_research
 from forge.agent.planning import ImplementationPlan, PlanExecution, PlanPreparationResult, PlanStep, PlanValidationError, parse_implementation_plan
+from forge.agent.verification import suggest_verification
 from forge.research import ResearchService
 from forge.providers import ModelProvider
 from forge.providers.models import (
@@ -125,6 +126,7 @@ class AgentService:
         built_context, context, diagnostics = await self._build_context_with_research(task)
         observed_paths = sorted(self._context_paths(built_context))
         observed_symbols = sorted(self._observed_symbols(observed_paths))
+        verification_candidates = suggest_verification(self._workspace, observed_paths)
         task_payload = json.dumps([m.content for m in task.messages if m.role == "user"], ensure_ascii=True)
         if len(task_payload) > 24_000:
             return PlanPreparationResult(observed_paths=observed_paths, observed_symbols=observed_symbols, errors=["User task exceeds the planning input limit; shorten it before planning."])
@@ -145,6 +147,7 @@ class AgentService:
             f"User task messages (JSON data): {task_payload}\n\n"
             f"Supplied repository paths: {json.dumps(observed_paths)}\n\n{context}"
             f"\n\nObserved symbols: {json.dumps(observed_symbols)}"
+            f"\n\nRepository-derived verification candidates (not run): {json.dumps([item.model_dump() for item in verification_candidates])}"
         )
         messages = [
             ChatMessage(role="system", content="You are Forge's planning component. Follow the requested JSON schema exactly."),
@@ -189,6 +192,7 @@ class AgentService:
                         observed_symbols=observed_symbols,
                         errors=errors,
                         repaired=attempt == 1,
+                        verification_candidates=verification_candidates,
                     )
                 except PlanValidationError as exc:
                     error = str(exc)
@@ -206,6 +210,7 @@ class AgentService:
             observed_symbols=observed_symbols,
             errors=errors,
             repaired=True,
+            verification_candidates=verification_candidates,
         )
 
     async def run_autonomous(

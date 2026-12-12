@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from forge.agent.verification import VerificationCandidate
 
 
 MAX_PLAN_STEPS = 12
@@ -138,6 +139,7 @@ class PlanPreparationResult(BaseModel):
     observed_symbols: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
     repaired: bool = False
+    verification_candidates: list[VerificationCandidate] = Field(default_factory=list)
 
 
 class PlanStepState(str, Enum):

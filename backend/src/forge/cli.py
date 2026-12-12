@@ -286,6 +286,8 @@ def main(
                             console.print(Text(error))
                         raise typer.Exit(code=1)
                     console.print_json(prepared.plan.model_dump_json(indent=2))
+                    if prepared.verification_candidates:
+                        console.print(Panel(Text(json.dumps([item.model_dump() for item in prepared.verification_candidates], indent=2)), title="Suggested checks (not run)"))
                     if not typer.confirm("Use this plan for the agent task?", default=False):
                         console.print("Plan declined; no execution was started.")
                         return
@@ -1064,6 +1066,8 @@ def plan_command(
             console.print(f"[dim]- {error}[/]")
         raise typer.Exit(code=1)
     console.print_json(prepared.plan.model_dump_json(indent=2))
+    if prepared.verification_candidates:
+        console.print(Panel(Text(json.dumps([item.model_dump() for item in prepared.verification_candidates], indent=2)), title="Suggested checks (not run)"))
     if prepared.repaired:
         console.print("[dim]The initial plan was rejected and corrected once.[/]")
     console.print("[dim]This plan is advisory; it does not authorize file writes or commands.[/]")
