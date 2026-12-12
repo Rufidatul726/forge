@@ -134,6 +134,8 @@ To prepare and review a plan before running the agent, use `forge --agent --plan
 
 If the agent proposes a correction, it can request one append-only revision to that plan. You review the revision separately, then review any proposed write or command as usual. A failed check and its rerun remain separate command results.
 
+When the same separately approved command runs before and after a recorded write, a planned-run report can compare their outcomes. This is an observation, not proof of what caused a failure: the environment and other state may also have changed.
+
 `forge files`, `forge read`, and `forge search` provide bounded access to the selected workspace. `forge write` shows a diff and requires explicit confirmation before atomically creating or replacing a file. It refuses sensitive paths, symlinks, parent traversal, and paths outside the workspace. Pass `--session <32-character-id>` to record approved, hash-only workspace change metadata in an existing session. Do not pass secrets as command-line content because shells may retain command history.
 
 `forge checkpoints` and `forge rollback` track file modifications per task and provide safe rollbacks. Checkpoint payloads are versioned with canonical SHA-256 integrity checksums to detect accidental corruption or tampering, and rollback inspects current file hashes against post-change states to never overwrite unrelated changes made by the user.

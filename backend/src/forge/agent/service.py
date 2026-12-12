@@ -83,6 +83,7 @@ class AgentToolOutcome(BaseModel):
     command_status: str | None = None
     command_argv: list[str] | None = None
     command_cwd: str | None = None
+    command_timeout_seconds: float | None = None
     write_changed: bool | None = None
 
 
@@ -296,7 +297,7 @@ class AgentService:
         tools = self._registry.get_definitions()
         if plan_execution is not None and approve_revision is not None and active_policy.policy == ExecutionPolicy.NORMAL:
             tools.append(ToolDefinition(name="revise_plan", description="Propose one append-only plan revision as a JSON string; user approval is required.", parameters={"type": "object", "properties": {"plan_json": {"type": "string", "description": "Complete revised implementation plan serialized as JSON."}}, "required": ["plan_json"], "additionalProperties": False}))
-            messages.append(ChatMessage(role="user", content="If new evidence requires a correction, propose one append-only plan revision with revise_plan. A revision and each subsequent write or command require separate approval. Re-run a relevant check after an approved correction when possible."))
+            messages.append(ChatMessage(role="user", content="When appropriate, request approval for a relevant baseline check before writing. If new evidence requires a correction, propose one append-only plan revision with revise_plan. A revision and each subsequent write or command require separate approval. Re-run a relevant check after an approved correction when possible."))
         is_read_only = active_policy.policy == ExecutionPolicy.PLAN
         research_plan_acknowledged = False
         # Replaying the same read-only request cannot reveal new repository
@@ -460,6 +461,7 @@ class AgentService:
                         command_status=tool_result.command_status,
                         command_argv=call.arguments.get("argv") if call.name == "run_command" and isinstance(call.arguments.get("argv"), list) and all(isinstance(item, str) for item in call.arguments["argv"]) else None,
                         command_cwd=call.arguments.get("cwd", ".") if call.name == "run_command" and isinstance(call.arguments.get("cwd", "."), str) else None,
+                        command_timeout_seconds=float(call.arguments.get("timeout_seconds", 30.0)) if call.name == "run_command" and isinstance(call.arguments.get("timeout_seconds", 30.0), (int, float)) and not isinstance(call.arguments.get("timeout_seconds", 30.0), bool) else None,
                         write_changed=tool_result.write_changed,
                     )
                 )

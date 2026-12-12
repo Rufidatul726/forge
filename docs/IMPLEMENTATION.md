@@ -12,6 +12,7 @@ This document is the implementation checklist and handoff point for the project.
 - [x] Preserve command exit, timeout, and truncation metadata and display actual command outcomes in planned CLI runs; denied commands are not reported as executed.
 - [x] Classify command outcomes using typed execution evidence and preserve bounded stdout and stderr; nonzero-exit root cause remains unknown.
 - [x] Surface conservative, explicitly uncertain diagnostic hints for recognized failure patterns without assigning change-related or baseline blame.
+- [x] Compare separately approved command outcomes before and after a recorded write when arguments, working directory, and timeout match, while retaining explicit causal uncertainty.
 - [x] Bound total and identical command dispatch attempts, stop further tool use when exceeded, and report potentially unresolved verification.
 - [x] Display a deterministic planned-run report from write and command outcomes, with planned verification explicitly unconfirmed; omit unverified model completion prose in this workflow.
 - [x] Allow one explicitly approved append-only plan revision in normal planned runs; preserve earlier steps and their execution states, and retain individual approval for correction and re-verification.

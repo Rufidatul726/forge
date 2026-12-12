@@ -26,6 +26,33 @@ class FailureHint(BaseModel):
     attribution: str = "unknown"
 
 
+class FailureComparison(BaseModel):
+    observation: str = "inconclusive"
+    explanation: str
+
+
+def compare_command_outcomes(
+    *, baseline_argv: list[str] | None, baseline_cwd: str | None,
+    baseline_status: str | None, baseline_output: str, baseline_truncated: bool,
+    baseline_timeout: float | None,
+    current_argv: list[str] | None, current_cwd: str | None,
+    current_status: str | None, current_output: str, current_truncated: bool,
+    current_timeout: float | None,
+) -> FailureComparison:
+    """Compare two observed runs without asserting causality or isolation."""
+    if not baseline_argv or baseline_argv != current_argv or baseline_cwd is None or baseline_cwd != current_cwd:
+        return FailureComparison(explanation="Command arguments or working directories differ or are unavailable.")
+    if baseline_timeout is None or baseline_timeout != current_timeout:
+        return FailureComparison(explanation="Command timeouts differ or are unavailable.")
+    if current_status != "nonzero_exit" or baseline_status not in {"passed", "nonzero_exit"}:
+        return FailureComparison(explanation="Both runs need completed exit results and the later run must fail.")
+    if baseline_status == "passed":
+        return FailureComparison(observation="passed_before_write_failed_after", explanation="The same command passed before a recorded write and failed afterward; environment and other state may also have changed.")
+    if not baseline_truncated and not current_truncated and baseline_output == current_output:
+        return FailureComparison(observation="same_output_before_and_after_write", explanation="The same command had identical captured failure output before and after a recorded write; this does not establish the root cause.")
+    return FailureComparison(explanation="Both runs failed, but their complete captured outputs do not match.")
+
+
 def classify_command_failure(status: str | None, output: str) -> FailureHint | None:
     """Provide bounded diagnostic hints, not a root-cause determination.
 
