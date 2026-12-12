@@ -1,0 +1,140 @@
+# Forge --- Current Project Status
+
+**Last updated:** 2026-11-29\
+**Repository:** https://github.com/Rufidatul726/forge\
+**Branch:** `main`\
+**Local workspace:** `E:\Codes\coding-helper\forge`
+
+## Current milestone
+
+**M4.2 --- Provider Integration & Research Quality Validation**
+
+Implementation and automated CI validation are complete. Live acceptance
+is partially demonstrated with Tavily. One repeatable document-retrieval
+failure remains under investigation.
+
+## Latest verified repository state
+
+-   **Commit:** `3ac68a481e6fb6d4102efa6efea5f9c277601e24` (`3ac68a4`)
+-   **Message:**
+    `Harden research provider integration and evidence provenance`
+-   **CI run:**
+    https://github.com/Rufidatul726/forge/actions/runs/46238408545
+
+CI results: - Ubuntu backend: 363 passed, 1 skipped. - Windows backend:
+364 passed. - Backend package builds passed on both platforms. -
+Frontend: 9 tests passed. - Frontend lint: passed, zero
+warnings/errors. - Frontend production build: passed.
+
+These results verify the CI run, not the user's current local working
+tree or every live third-party integration.
+
+## Live provider validation
+
+User ran:
+
+``` powershell
+$env:SEARCH_PROVIDER = "tavily"
+uv run --project backend forge research doctor --live
+```
+
+Result: Tavily configured and selected; live test succeeded and returned
+1 normalized result.
+
+Brave and SearXNG were not configured. Do not require paid provider
+subscriptions. Self-hosted SearXNG is an optional free alternative, not
+yet live-verified in this project.
+
+## Active issue: Stack Overflow retrieval
+
+The user ran twice:
+
+``` powershell
+uv run --project backend forge research "FastAPI dependency injection in version 0.115"
+```
+
+Both runs returned four successful sources and one failed Stack Overflow
+retrieval, resulting in `partial` status.
+
+Research IDs: - `b4cdc6eff2ed4ddd` - `a74e00c5b1784dc9`
+
+The CLI displayed a generic `Document retrieval failed.` warning. The
+warning's search-result rank may not match the final ranked source ID.
+
+Repository inspection found that `backend/src/forge/research/service.py`
+catches all exceptions and replaces them with a generic warning. The
+underlying failure has not yet been identified.
+
+### Next diagnostic actions
+
+Run:
+
+``` powershell
+uv run --project backend forge research sources a74e00c5b1784dc9
+```
+
+Copy the Stack Overflow URL, then run:
+
+``` powershell
+uv run --project backend forge research fetch "PASTE_URL_HERE"
+```
+
+Use the exact output to identify the failure category. Do not assume
+Stack Overflow blocking or a Forge bug until this is checked.
+
+### Potential follow-up: M4.2.1
+
+If the diagnostic confirms that observability is insufficient, make a
+small fix: - Preserve safe, specific retrieval error categories. - Keep
+secrets, sensitive headers, private addresses, and internal network
+details out of user-visible output. - Make warning identifiers
+consistent with displayed source IDs/ranks. - Add regression tests. - Do
+not weaken SSRF protections or change providers without evidence.
+
+## Milestone summary
+
+  -----------------------------------------------------------------------
+  Milestone                           Status
+  ----------------------------------- -----------------------------------
+  M1 --- Native structured tool       Complete
+  calling                             
+
+  M2 --- Reliable coding workflow and Complete
+  checkpoints                         
+
+  M3 --- Repository intelligence and  Complete for milestone; known
+  context engineering                 limitations documented
+
+  M4.1 / M4.1.1 --- Research security Complete for milestone
+  and reliability                     
+
+  M4.2 --- Provider integration and   CI complete; Tavily live test
+  research quality                    passed; one retrieval issue remains
+
+  M5 --- MCP and controlled subagent  Not started
+  orchestration                       
+
+  M6 --- Execution isolation and      Not started
+  release readiness                   
+  -----------------------------------------------------------------------
+
+## Immediate next action
+
+1.  Inspect the saved report's sources.
+2.  Run the isolated `forge research fetch` command against the failing
+    Stack Overflow URL.
+3.  Diagnose and, if justified, implement M4.2.1.
+4.  Record the result and close M4 acceptance honestly.
+5.  Only then begin M5.
+
+## Engineering constraints
+
+-   Python modular monolith; provider-neutral core.
+-   Custom agent loop; no LangChain.
+-   SQLite for local persistence.
+-   Reuse existing registry, policies, checkpoints, workspace, and
+    context systems.
+-   Keep normal CI network tests mocked.
+-   Do not require paid providers.
+-   Do not start M5/MCP/subagents before M4 is closed.
+-   Do not claim local testing unless performed on the user's machine.

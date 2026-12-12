@@ -6,7 +6,7 @@ __pycache__/
 .coverage
 htmlcov/
 backend/.venv/
-backend/dist/
+backend/.venv-verify/
 backend/build/
 *.egg-info/
 

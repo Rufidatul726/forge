@@ -15,6 +15,7 @@ from forge.providers import (
     ProviderTimeoutError,
     ProviderUnavailableError,
 )
+from forge.providers import get_provider
 from forge.providers.models import ChatMessage, GenerationRequest
 from forge.config import ForgeSettings
 
@@ -160,6 +161,20 @@ def test_generation_request_validates_model_and_token_limits():
 def test_settings_reject_invalid_ollama_hosts(ollama_host: str):
     with pytest.raises(ValidationError):
         ForgeSettings(_env_file=None, ollama_host=ollama_host)
+
+
+@pytest.mark.parametrize("timeout_seconds", [0, -1, 301])
+def test_settings_reject_invalid_ollama_timeouts(timeout_seconds: float):
+    with pytest.raises(ValidationError):
+        ForgeSettings(_env_file=None, ollama_timeout_seconds=timeout_seconds)
+
+
+def test_provider_factory_passes_configured_ollama_timeout():
+    provider_instance = get_provider(
+        "ollama",
+        ForgeSettings(_env_file=None, ollama_timeout_seconds=90),
+    )
+    assert provider_instance._timeout.read == 90
 
 
 def test_provider_does_not_swallow_cancellation():

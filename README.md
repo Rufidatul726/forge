@@ -331,11 +331,11 @@ docker compose up -d
 docker compose logs -f ollama-model
 ```
 
-The default model is `qwen2.5-coder:1.5b` (about 1 GB). Ollama remains
+The default model is `qwen2.5-coder:3b` (about 1.9 GB). Ollama remains
 available only on `127.0.0.1:11434`, and downloaded models persist in the
 `ollama-data` Docker volume. The existing local backend configuration already
 uses that address. Set `DEFAULT_MODEL=ollama` and use
-`qwen2.5-coder:1.5b` as the model name in API requests or frontend task options.
+`qwen2.5-coder:3b` as the model name in API requests or frontend task options.
 
 To use another model, set `OLLAMA_MODEL` before starting Compose, for example:
 

@@ -50,6 +50,11 @@ def test_plan_parser_rejects_malformed_and_invalid_dependencies():
         parse_implementation_plan(invalid, ["app.py"])
 
 
+def test_plan_parser_accepts_one_json_object_after_small_model_preamble():
+    plan = parse_implementation_plan("Here is the requested plan:\n" + plan_json(), ["app.py"], ["greet"])
+    assert plan.steps[0].id == "step-1"
+
+
 def test_prepare_plan_uses_repository_context_and_repairs_once(tmp_path):
     (tmp_path / "app.py").write_text("def greet():\n    return 'hello'\n", encoding="utf-8")
 

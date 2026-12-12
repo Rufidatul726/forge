@@ -28,7 +28,10 @@ def get_provider(name: str, settings: ForgeSettings | None = None) -> ModelProvi
     if name == "ollama":
         if not active_settings.ollama_host:
             raise ProviderUnavailableError
-        return OllamaProvider(active_settings.ollama_host)
+        return OllamaProvider(
+            active_settings.ollama_host,
+            timeout_seconds=active_settings.ollama_timeout_seconds,
+        )
     if name == "gemini":
         if active_settings.gemini_api_key is None:
             raise ProviderUnavailableError

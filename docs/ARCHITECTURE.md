@@ -44,7 +44,7 @@ The provider adapters are `OllamaProvider`, `GeminiProvider`, and `OpenRouterPro
 - Gemini uses the server-only `GEMINI_API_KEY` with the Gemini REST API (`generateContent` with `functionDeclarations` and `functionCall`/`functionResponse` mapping). The adapter omits `additionalProperties` from Gemini declarations and carries thought signatures through tool turns; dispatcher validation still enforces the original strict schemas.
 - OpenRouter uses the server-only `OPENROUTER_API_KEY` with its OpenAI-compatible REST API (`chat/completions` with native tool definitions and `tool_calls`).
 - All adapters implement `list_models()`, `generate()`, and `stream_generate()` yielding `GenerationChunk` objects.
-- Requests have a 30-second timeout, generation is capped at 8,192 tokens, and response bodies are limited to 2 MiB.
+- Cloud requests have a 30-second timeout; Ollama uses the bounded, configurable `OLLAMA_TIMEOUT_SECONDS` setting (30 seconds by default, maximum 300). Generation is capped at 8,192 tokens and response bodies are limited to 2 MiB.
 - Network, timeout, HTTP, malformed response, and oversized response failures map to typed provider errors without returning upstream response bodies.
 - Cancellation is not swallowed.
 - `forge models` exercises model discovery for configured providers. `POST /api/v1/generate` exposes bounded generation behind a bearer API key; `POST /api/v1/agent/tasks` and `POST /api/v1/agent/tasks/stream` expose bounded agent tasks with session persistence.

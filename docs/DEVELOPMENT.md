@@ -27,6 +27,7 @@ Backend environment variables:
 | `GEMINI_API_KEY` | empty | Gemini credential for the Gemini REST adapter |
 | `OPENROUTER_API_KEY` | empty | OpenRouter credential for the OpenRouter REST adapter |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama endpoint |
+| `OLLAMA_TIMEOUT_SECONDS` | `30` | Bounded Ollama request timeout in seconds (greater than 0 and at most 300) |
 | `OLLAMA_MODEL` | empty | Optional Ollama model ID; CLI prompts and plans otherwise use the first installed model returned by Ollama |
 | `DEFAULT_MODEL` | `ollama` | Generation provider: `ollama`, `gemini`, or `openrouter` |
 | `AGENT_WORKSPACE_ROOT` | empty | Required server-side workspace root for read-only `POST /api/v1/agent/tasks` |
@@ -63,7 +64,7 @@ The built-in rate limiter is a process-local sliding window keyed by the direct 
 uv run --project backend forge models
 ```
 
-All provider adapters use a 30-second timeout, limit response bodies to 2 MiB, and cap each generation request at 8,192 tokens. Authenticated generation is available at `POST /api/v1/generate`.
+Cloud provider adapters use a 30-second timeout. Ollama uses `OLLAMA_TIMEOUT_SECONDS` (30 seconds by default; raise it for a slower local model), while retaining a 300-second maximum. All adapters limit response bodies to 2 MiB and cap each generation request at 8,192 tokens. Authenticated generation is available at `POST /api/v1/generate`.
 
 To enable read-only API task workflows, set `AGENT_WORKSPACE_ROOT` to the repository directory on the server. The API supports both synchronous tasks (`POST /api/v1/agent/tasks`) and real-time Server-Sent Events streaming (`POST /api/v1/agent/tasks/stream`). In the frontend, configure a local API key before opening the workspace, use a suggested task or your own question to begin, and open **Task options** only when you need a model override, up to 10 safe workspace-relative context paths, or streaming responses with live typing indicators. Tasks cannot write files or execute commands.
 

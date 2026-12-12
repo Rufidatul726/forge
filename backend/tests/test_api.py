@@ -126,7 +126,13 @@ def test_generation_endpoint_requires_configured_and_valid_api_key():
     assert unauthorized.json()["error"]["code"] == "unauthorized"
 
 
-def test_expensive_routes_are_rate_limited_per_direct_client():
+def test_expensive_routes_are_rate_limited_per_direct_client(monkeypatch):
+    from forge.providers import ProviderUnavailableError
+
+    def unavailable_provider(*_args, **_kwargs):
+        raise ProviderUnavailableError
+
+    monkeypatch.setattr("forge.api.routes.generation.get_provider", unavailable_provider)
     app = create_app(
         ForgeSettings(
             _env_file=None,

@@ -308,7 +308,7 @@ def parse_implementation_plan(
     observed_paths: Iterable[str],
     observed_symbols: Iterable[str] | None = None,
 ) -> ImplementationPlan:
-    """Parse strict JSON, including a single Markdown JSON fence for provider compatibility."""
+    """Parse a plan JSON object, tolerating harmless provider preamble."""
     candidate = content.strip()
     match = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", candidate, flags=re.DOTALL | re.IGNORECASE)
     if match:
@@ -316,7 +316,16 @@ def parse_implementation_plan(
     try:
         payload = json.loads(candidate)
     except json.JSONDecodeError as exc:
-        raise PlanValidationError("Plan response must be a JSON object.") from exc
+        # Some small local models add a one-line acknowledgement despite the
+        # prompt. Accept exactly one embedded object; every subsequent schema,
+        # provenance, and verification constraint remains unchanged.
+        start = candidate.find("{")
+        if start < 0:
+            raise PlanValidationError("Plan response must be a JSON object.") from exc
+        try:
+            payload, _ = json.JSONDecoder().raw_decode(candidate[start:])
+        except json.JSONDecodeError as embedded_exc:
+            raise PlanValidationError("Plan response must be a JSON object.") from embedded_exc
     if not isinstance(payload, dict):
         raise PlanValidationError("Plan response must be a JSON object.")
     required = {"task_summary", "requirements", "acceptance_criteria", "repository_findings", "steps", "risks", "assumptions", "uncertainties"}

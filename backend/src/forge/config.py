@@ -40,6 +40,9 @@ class ForgeSettings(BaseSettings):
     agent_research_max_chars_per_source: int = 6_000
     agent_research_context_max_tokens: int = 1_200
     ollama_host: str = "http://127.0.0.1:11434"
+    # Local models can take longer than remote APIs to load and generate a
+    # tool-call response.  Keep this bounded, but make the bound operable.
+    ollama_timeout_seconds: float = 30.0
     # When unset, CLI workflows discover the first model exposed by Ollama.
     # An explicit value remains useful where a deterministic model is needed.
     ollama_model: str | None = None
@@ -146,6 +149,8 @@ class ForgeSettings(BaseSettings):
             raise ValueError("RATE_LIMIT_WINDOW_SECONDS must be at least 1")
         if not 0 < self.research_search_timeout_seconds <= 60:
             raise ValueError("RESEARCH_SEARCH_TIMEOUT_SECONDS must be between 0 and 60")
+        if not 0 < self.ollama_timeout_seconds <= 300:
+            raise ValueError("OLLAMA_TIMEOUT_SECONDS must be between 0 and 300")
         if not 0 <= self.agent_research_max_calls <= 5:
             raise ValueError("AGENT_RESEARCH_MAX_CALLS must be between 0 and 5")
         if not 1 <= self.agent_research_max_sources_per_call <= 20:
