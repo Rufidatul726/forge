@@ -291,3 +291,11 @@ def test_metadata_only_version_label_is_not_content_verified_or_ranked_as_eviden
     assert blocked.version_relevance != "version_specific"
     assert "content_relevance" not in blocked.ranking_signals
     assert "version_match" not in blocked.ranking_signals
+
+
+def test_fastapi_localized_documentation_mirrors_are_deduplicated():
+    query = ResearchQuery(query="FastAPI dependency overrides")
+    spanish = ResearchSource(source_id="src_1", canonical_url="https://fastapi.tiangolo.com/es/advanced/testing-dependencies/", original_url="https://fastapi.tiangolo.com/es/advanced/testing-dependencies/", page_title="Spanish", domain="fastapi.tiangolo.com", retrieval_timestamp="2026-01-01", content_type="text/html", extracted_text="Spanish content", content_hash="spanish", search_rank=1)
+    german = ResearchSource(source_id="src_2", canonical_url="https://fastapi.tiangolo.com/de/advanced/testing-dependencies/", original_url="https://fastapi.tiangolo.com/de/advanced/testing-dependencies/", page_title="German", domain="fastapi.tiangolo.com", retrieval_timestamp="2026-01-01", content_type="text/html", extracted_text="German content", content_hash="german", search_rank=2)
+    independent = ResearchSource(source_id="src_3", canonical_url="https://docs.example.org/dependencies", original_url="https://docs.example.org/dependencies", page_title="Independent", domain="docs.example.org", retrieval_timestamp="2026-01-01", content_type="text/html", extracted_text="Independent content", content_hash="independent", search_rank=3)
+    assert [source.source_id for source in rank_and_deduplicate_sources([spanish, german, independent], query)] == ["src_1", "src_3"]

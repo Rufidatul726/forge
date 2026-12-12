@@ -380,14 +380,16 @@ def rank_and_deduplicate_sources(
     """Deduplicate sources by canonical URL and content hash, score them, and sort deterministically."""
     seen_urls: set[str] = set()
     seen_hashes: set[str] = set()
+    seen_families: set[str] = set()
     deduped: list[ResearchSource] = []
 
     for src in sorted(sources, key=lambda source: source.retrieval_status != "success"):
         classify_version(src, query)
         norm_canonical = normalize_url(src.canonical_url or src.original_url)
         norm_orig = normalize_url(src.original_url)
+        family = _documentation_family_key(norm_canonical)
 
-        if norm_canonical in seen_urls or norm_orig in seen_urls:
+        if norm_canonical in seen_urls or norm_orig in seen_urls or (family is not None and family in seen_families):
             continue
 
         if src.content_hash and src.content_hash in seen_hashes:
@@ -395,6 +397,8 @@ def rank_and_deduplicate_sources(
 
         seen_urls.add(norm_canonical)
         seen_urls.add(norm_orig)
+        if family is not None:
+            seen_families.add(family)
         if src.content_hash:
             seen_hashes.add(src.content_hash)
 
@@ -422,3 +426,20 @@ def rank_and_deduplicate_sources(
     )
 
     return deduped[:query.limit]
+
+
+def _documentation_family_key(url: str) -> str | None:
+    """Collapse known FastAPI translated mirrors into one official page.
+
+    This is deliberately narrow: different hosts and unrelated pages remain
+    available as independent corroboration.  FastAPI publishes translations
+    below a two-letter leading path segment, while the English canonical page
+    has no such segment.
+    """
+    parsed = urlsplit(url)
+    if parsed.netloc.casefold() != "fastapi.tiangolo.com":
+        return None
+    segments = [segment for segment in parsed.path.split("/") if segment]
+    if segments and re.fullmatch(r"[a-z]{2}", segments[0], re.I):
+        segments = segments[1:]
+    return f"fastapi.tiangolo.com/{'/'.join(segments).casefold()}"

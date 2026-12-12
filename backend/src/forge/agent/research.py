@@ -69,6 +69,7 @@ class ResearchDiagnostics:
     reports: list[dict[str, Any]] = field(default_factory=list)
     available_citations: dict[str, dict[str, str]] = field(default_factory=dict)
     used_citations: list[str] = field(default_factory=list)
+    rejected_citations: dict[str, str] = field(default_factory=dict)
     step_limit_reached: bool = False
     stopped_for_repeated_tools: bool = False
     quota_denials: int = 0
@@ -79,6 +80,12 @@ class ResearchDiagnostics:
     version_compatibility_uncertain: bool = False
     repository_inspection_incomplete: bool = False
     unsupported_paths: list[str] = field(default_factory=list)
+    context_paths: list[str] = field(default_factory=list)
+    inspected_paths: list[str] = field(default_factory=list)
+    context_only_paths: list[str] = field(default_factory=list)
+    tool_steps_used: int = 0
+    tool_steps_budget: int = 0
+    synthesis_reserved: bool = False
 
     def summary(self) -> str:
         if not self.performed:
@@ -224,7 +231,7 @@ def query_key(query: ResearchQuery) -> str:
     return json.dumps([" ".join(query.query.casefold().split()), (query.package or "").casefold(), query.version or "", sorted(query.domain_restrictions), query.recency or ""], separators=(",", ":"))
 
 
-async def prepare_research_context(task_text: str, service: Any, settings: ForgeSettings) -> tuple[str, ResearchDiagnostics]:
+async def prepare_research_context(task_text: str, service: Any, settings: ForgeSettings, *, fresh: bool = False) -> tuple[str, ResearchDiagnostics]:
     diagnostics = ResearchDiagnostics()
     if not task_requires_research(task_text):
         diagnostics.skipped_reason = "task appears answerable from repository context"
@@ -243,7 +250,10 @@ async def prepare_research_context(task_text: str, service: Any, settings: Forge
     # as equivalent because package/version wording may be material.
     normalized = " ".join(query_text.lower().split())
     try:
-        for saved in service.list_reports(limit=50):
+        # A caller can explicitly request a new report.  Document-cache policy
+        # remains owned by ResearchService (whose refresh_cache flag also
+        # bypasses cached documents); this only prevents report reuse.
+        for saved in ([] if fresh else service.list_reports(limit=50)):
             if " ".join(str(saved["query"]).lower().split()) == normalized:
                 candidate = service.get_report(saved["research_id"])
                 if candidate and datetime.fromisoformat(candidate.created_at) >= datetime.now(UTC) - timedelta(days=settings.research_cache_ttl_days) and (candidate.query.package or '').lower() == (package or '').lower() and candidate.query.version == version and candidate.query.limit == settings.agent_research_max_sources_per_call and candidate.query.domain_restrictions == domains and not candidate.query.recency:

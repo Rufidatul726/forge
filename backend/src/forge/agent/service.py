@@ -49,6 +49,7 @@ class AgentTaskRequest(BaseModel):
     context_paths: list[str] = Field(default_factory=list, max_length=MAX_CONTEXT_FILES)
     session_id: str | None = Field(default=None, min_length=32, max_length=32, pattern=r"^[0-9a-f]+$")
     max_tokens: int = Field(default=1024, gt=0, le=8192)
+    research_fresh: bool = False
 
     @field_validator("model")
     @classmethod
@@ -155,7 +156,7 @@ class AgentService:
                 "needed to inspect the workspace, search text, write files, run allowlisted commands, "
                 "or perform external documentation research. Never claim a mutation or command succeeded unless its tool result confirms it. "
                 "Before proposing changes, explain the task, relevant files, evidence, version assumptions, uncertainties, proposed changes and verification. "
-                "For repository questions, name the repository paths you inspected, describe the implementation patterns actually present, "
+                "For repository questions, name the repository paths you inspected and distinguish supplied context from files inspected with tools. Name a path as inspected only after a successful repository tool result; context-only paths may be described only as supplied context. "
                 "separate verified facts from assumptions, and give concrete verification commands or tests. "
                 "For external claims cite the exact report-qualified citation label as [report_id:citation_id]; "
                 "Use a separate bracket pair for each citation; cite only excerpts actually supplied. If evidence is insufficient or conflicting, state uncertainty. "
@@ -178,7 +179,14 @@ class AgentService:
         # limited tool turns before it can produce the final synthesis.
         read_only_tool_results: dict[str, Any] = {}
 
-        for _ in range(max_steps):
+        # Record the fixed budget.  If explicitly requested files have all
+        # been observed, stop tool use early and reserve the next turn for
+        # synthesis; otherwise preserve the existing honest limit behavior.
+        tool_step_budget = max_steps
+        research_diagnostics.tool_steps_budget = tool_step_budget
+        requested_paths = set(self._unsupported_paths(self._extract_task_text(task), set()))
+        completed_requested_inspection = False
+        for _ in range(tool_step_budget):
             response = await self._provider.generate(
                 GenerationRequest(
                     model=task.model,
@@ -202,7 +210,7 @@ class AgentService:
                     tool_calls.append(parsed_call)
 
             if not tool_calls:
-                response = await self._repair_research_answer(task, messages, response, research_diagnostics, self._observed_paths(built_context, outcomes))
+                response = await self._repair_research_answer(task, messages, response, research_diagnostics, self._observed_paths(built_context, outcomes), context_paths=self._context_paths(built_context), inspected_paths=self._inspected_paths(outcomes))
                 included_paths = [
                     item.path
                     for item in built_context.manifest.included_items
@@ -274,8 +282,14 @@ class AgentService:
                 research_diagnostics.stopped_for_repeated_tools = True
                 break
 
+            research_diagnostics.tool_steps_used += 1
+            if requested_paths and requested_paths <= self._inspected_paths(outcomes):
+                completed_requested_inspection = True
+                break
+
         # Max steps reached: prompt provider for a concise summary without tools
-        research_diagnostics.step_limit_reached = not research_diagnostics.stopped_for_repeated_tools
+        research_diagnostics.synthesis_reserved = completed_requested_inspection
+        research_diagnostics.step_limit_reached = not (research_diagnostics.stopped_for_repeated_tools or completed_requested_inspection)
         final_response = await self._provider.generate(
             GenerationRequest(
                 model=task.model,
@@ -283,7 +297,7 @@ class AgentService:
                     *messages,
                     ChatMessage(
                         role="user",
-                        content=("Repeated tool requests returned no new information. " if research_diagnostics.stopped_for_repeated_tools else "The tool step limit was reached. ") + "Return only a concise summary "
+                        content=("Repeated tool requests returned no new information. " if research_diagnostics.stopped_for_repeated_tools else "Requested repository inspection is complete; reserve this turn for synthesis. " if completed_requested_inspection else "The tool step limit was reached. ") + "Return only a concise summary "
                         "of completed work and remaining blocked work, including repository paths inspected and concrete verification commands when available. Cite supplied evidence for external claims; "
                         "otherwise state uncertainty or ask a focused clarification question.",
                     ),
@@ -291,7 +305,7 @@ class AgentService:
                 max_tokens=task.max_tokens,
             )
         )
-        final_response = await self._repair_research_answer(task, messages, final_response, research_diagnostics, self._observed_paths(built_context, outcomes))
+        final_response = await self._repair_research_answer(task, messages, final_response, research_diagnostics, self._observed_paths(built_context, outcomes), context_paths=self._context_paths(built_context), inspected_paths=self._inspected_paths(outcomes))
         included_paths = [
             item.path
             for item in built_context.manifest.included_items
@@ -346,7 +360,7 @@ class AgentService:
                 max_tokens=task.max_tokens,
             )
         )
-        generation = await self._repair_research_answer(task, [system_message, *task.messages], generation, research_diagnostics, self._observed_paths(built_context, []))
+        generation = await self._repair_research_answer(task, [system_message, *task.messages], generation, research_diagnostics, self._observed_paths(built_context, []), context_paths=self._context_paths(built_context), inspected_paths=set())
         included_paths = [
             item.path
             for item in built_context.manifest.included_items
@@ -491,8 +505,8 @@ class AgentService:
         )
         if should_reserve:
             try:
-                research_service = self._research_service or ResearchService(self._workspace.root, settings=settings)
-                evidence, diagnostics = await prepare_research_context(task_text, research_service, settings)
+                research_service = self._research_service or ResearchService(self._workspace.root, settings=settings, refresh_cache=task.research_fresh)
+                evidence, diagnostics = await prepare_research_context(task_text, research_service, settings, fresh=task.research_fresh)
             except Exception:
                 evidence, diagnostics = "", ResearchDiagnostics(performed=True, incomplete_reason="documentation research was unavailable")
         else:
@@ -506,18 +520,25 @@ class AgentService:
         return built_context, context, diagnostics
 
     @staticmethod
+    def _context_paths(built_context: BuiltContext) -> set[str]:
+        """Return paths supplied to the model as repository context."""
+        return {AgentService._normalize_path(item.path) for item in built_context.manifest.included_items
+                if item.path not in {"PROJECT_INSTRUCTIONS", "REPOSITORY_MAP"} and AgentService._normalize_path(item.path)}
+
+    @staticmethod
+    def _inspected_paths(outcomes: list[AgentToolOutcome]) -> set[str]:
+        """Return only paths established by successful tool metadata."""
+        return {AgentService._normalize_path(path) for outcome in outcomes if outcome.ok
+                for path in outcome.observed_paths if AgentService._normalize_path(path)}
+
+    @staticmethod
     def _observed_paths(built_context: BuiltContext, outcomes: list[AgentToolOutcome]) -> set[str]:
-        """Return paths actually supplied to the model or structured tool metadata.
+        """Compatibility union of supplied context and successful tool metadata.
 
         This is intentionally conservative.  It is a final-answer guard, not
         a substitute for the tool dispatcher or a repository-wide scan.
         """
-        paths = {AgentService._normalize_path(item.path) for item in built_context.manifest.included_items
-                 if item.path not in {"PROJECT_INSTRUCTIONS", "REPOSITORY_MAP"}}
-        for outcome in outcomes:
-            if outcome.ok:
-                paths.update(AgentService._normalize_path(path) for path in outcome.observed_paths)
-        return {path for path in paths if path}
+        return AgentService._context_paths(built_context) | AgentService._inspected_paths(outcomes)
 
     @staticmethod
     def _normalize_path(path: str) -> str:
@@ -548,6 +569,24 @@ class AgentService:
                        if (normalized := AgentService._normalize_path(candidate)).casefold() not in observed})
 
     @staticmethod
+    def _context_only_inspection_claims(content: str, context_paths: set[str], inspected_paths: set[str]) -> list[str]:
+        """Reject only an inspection claim for context supplied without a tool.
+
+        Context is legitimate evidence, but it is not an independently
+        inspected tool read.  This narrow wording check intentionally does not
+        pretend to validate reasoning about either kind of path.
+        """
+        context_only = {path.casefold(): path for path in context_paths - inspected_paths}
+        claims: list[str] = []
+        for sentence in re.split(r"(?<=[.!?])\\s+|\\n+", content):
+            if not re.search(r"\b(?:inspect(?:ed|ion)?|read|tool(?:ed)?|opened)\b", sentence, re.I):
+                continue
+            for path in AgentService._unsupported_paths(sentence, set()):
+                if path.casefold() in context_only:
+                    claims.append(context_only[path.casefold()])
+        return sorted(set(claims))
+
+    @staticmethod
     def _has_unsupported_version_claim(content: str, diagnostics: ResearchDiagnostics) -> bool:
         if not diagnostics.version_compatibility_uncertain:
             return False
@@ -560,42 +599,49 @@ class AgentService:
         ))
 
     @staticmethod
-    def _validate_research_answer(response: ProviderResponse, diagnostics: ResearchDiagnostics, observed_paths: set[str] | None = None) -> ProviderResponse:
+    def _validate_research_answer(response: ProviderResponse, diagnostics: ResearchDiagnostics, observed_paths: set[str] | None = None, *, context_paths: set[str] | None = None, inspected_paths: set[str] | None = None) -> ProviderResponse:
         """Do not present unsupported or invented references as a grounded answer."""
         content = response.content or ""
         diagnostics.repository_inspection_incomplete = False
         diagnostics.unsupported_paths = []
         labels = re.findall(r"\[([0-9a-f]{16}:[0-9a-f]{8})\]", content)
         invalid = [label for label in labels if label not in diagnostics.available_citations]
+        diagnostics.rejected_citations.update({label: "not_an_available_provenance_validated_citation" for label in dict.fromkeys(invalid)})
         legacy = re.search(r"\[S\d+\]", content, re.I)
         # A single, short question can ask for the missing implementation
         # choice without pretending that documentation establishes a claim.
         clarification = bool(re.fullmatch(r"\s*(?:what|which|where|how|could|can|would)\b[^\n?!]{0,220}\?\s*", content, re.I))
         diagnostics.used_citations = list(dict.fromkeys(label for label in labels if label in diagnostics.available_citations))
         unsupported_paths = AgentService._unsupported_paths(content, observed_paths)
+        context_only_claims = AgentService._context_only_inspection_claims(content, context_paths or set(), inspected_paths or set())
+        diagnostics.context_paths = sorted(context_paths or set())
+        diagnostics.inspected_paths = sorted(inspected_paths or set())
+        diagnostics.context_only_paths = sorted((context_paths or set()) - (inspected_paths or set()))
         unsupported_version = AgentService._has_unsupported_version_claim(content, diagnostics)
         if unsupported_paths:
-            diagnostics.used_citations = []
             diagnostics.repository_inspection_incomplete = True
             diagnostics.unsupported_paths = unsupported_paths
             diagnostics.incomplete_reason = "Repository inspection incomplete: final answer referenced paths not observed in context or tool results."
             return response.model_copy(update={"content": "The answer referenced repository paths that were not inspected or returned by a tool. Inspect those paths before proposing them as implementation or verification targets."})
+        if context_only_claims:
+            diagnostics.repository_inspection_incomplete = True
+            diagnostics.unsupported_paths = context_only_claims
+            diagnostics.incomplete_reason = "Repository inspection incomplete: final answer described context-only paths as tool-inspected."
+            return response.model_copy(update={"content": "The answer described context-only repository paths as independently inspected. Identify them as supplied context or inspect them with a repository tool first."})
         if unsupported_version:
-            diagnostics.used_citations = []
             diagnostics.version_compatibility_uncertain = True
             diagnostics.incomplete_reason = "Version compatibility uncertainty: supplied evidence is not version-specific."
             return response.model_copy(update={"content": "The supplied documentation evidence is not version-specific, so compatibility with the requested version cannot be verified. Repository analysis may still be used, but do not present this documentation as proof of version compatibility."})
         if diagnostics.performed and (invalid or legacy or (diagnostics.available_citations and not labels and not clarification)):
-            diagnostics.used_citations = []
             diagnostics.incomplete_reason = "Answer omitted valid research citations or used an invalid citation."
             return response.model_copy(update={"content": "Research was performed, but the answer could not be verified against the supplied citation labels. Please refine the task or inspect the research diagnostics before relying on external claims."})
         if diagnostics.performed and not diagnostics.available_citations:
             return response.model_copy(update={"content": content + "\n\nExternal documentation evidence was unavailable; version-specific claims remain unverified."})
         return response
 
-    async def _repair_research_answer(self, task: AgentTaskRequest, messages: list[ChatMessage], response: ProviderResponse, diagnostics: ResearchDiagnostics, observed_paths: set[str] | None = None) -> ProviderResponse:
+    async def _repair_research_answer(self, task: AgentTaskRequest, messages: list[ChatMessage], response: ProviderResponse, diagnostics: ResearchDiagnostics, observed_paths: set[str] | None = None, *, context_paths: set[str] | None = None, inspected_paths: set[str] | None = None) -> ProviderResponse:
         prior_uncertainty = diagnostics.incomplete_reason
-        checked = self._validate_research_answer(response, diagnostics, observed_paths)
+        checked = self._validate_research_answer(response, diagnostics, observed_paths, context_paths=context_paths, inspected_paths=inspected_paths)
         citation_problem = checked.content.startswith("Research was performed, but the answer could not be verified against the supplied citation labels.")
         version_uncertain = diagnostics.version_compatibility_uncertain or bool(prior_uncertainty and "version-specific" in prior_uncertainty)
         version_acknowledged = bool(re.search(r"\b(unverified|uncertain|unversioned|cannot verify|not verified)\b", response.content or "", re.I))
@@ -606,6 +652,8 @@ class AgentService:
         # Never accept the repair without passing the same provenance check.
         try:
             allowed_paths = "\n".join(f"- {path}" for path in sorted(observed_paths or set())) or "- (no repository paths were observed)"
+            tool_inspected = "\n".join(f"- {path}" for path in sorted(inspected_paths or set())) or "- (none)"
+            supplied_only = "\n".join(f"- {path}" for path in sorted((context_paths or set()) - (inspected_paths or set()))) or "- (none)"
             rejected_paths = "\n".join(f"- {path}" for path in diagnostics.unsupported_paths) or "- (none recorded)"
             citation_labels = ", ".join(sorted(diagnostics.available_citations)) or "(no citations available)"
             repaired = await self._provider.generate(GenerationRequest(
@@ -614,8 +662,10 @@ class AgentService:
                     "Your previous answer could not be checked against supplied citation labels. "
                     "Correct it using only exact supplied [report_id:citation_id] labels for external claims, "
                     "Put each citation in its own brackets. Use only the observed repository paths listed below for verification commands; "
-                    "do not mention a rejected path or invent another path.\n"
-                    f"Observed repository paths:\n{allowed_paths}\n"
+                    "do not mention a rejected path or invent another path. A supplied-context path must never be described as tool-inspected.\n"
+                    f"Observed repository paths allowed for commands:\n{allowed_paths}\n"
+                    f"Tool-inspected repository paths:\n{tool_inspected}\n"
+                    f"Supplied-context-only repository paths:\n{supplied_only}\n"
                     f"Rejected path references from the previous answer:\n{rejected_paths}\n"
                     f"Available citation labels: {citation_labels}\n"
                     "If the documentation is not version-specific, explicitly state that requested-version compatibility is unverified and do not claim the source documents that version. "
@@ -623,7 +673,7 @@ class AgentService:
                     "Do not make unsupported claims or invoke tools."
                 ))], max_tokens=task.max_tokens,
             ))
-            validated = self._validate_research_answer(repaired, diagnostics, observed_paths)
+            validated = self._validate_research_answer(repaired, diagnostics, observed_paths, context_paths=context_paths, inspected_paths=inspected_paths)
             if version_uncertain and not re.search(r"\b(unverified|uncertain|unversioned|cannot verify|not verified)\b", validated.content or "", re.I):
                 validated = validated.model_copy(update={"content": validated.content + "\n\nThe documentation is not version-specific; compatibility with the requested version remains unverified."})
             if validated.content == repaired.content:

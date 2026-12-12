@@ -232,6 +232,45 @@ def test_unobserved_repository_path_is_not_accepted_as_a_test_target():
     assert diagnostics.unsupported_paths == ["backend/tests/test_invented.py"]
 
 
+def test_context_only_path_cannot_be_described_as_tool_inspected():
+    from forge.agent.research import ResearchDiagnostics
+
+    diagnostics = ResearchDiagnostics()
+    response = AgentService._validate_research_answer(
+        GenerationResult(model="test", content="I inspected backend/tests/test_api.py."),
+        diagnostics,
+        {"backend/tests/test_api.py"},
+        context_paths={"backend/tests/test_api.py"},
+        inspected_paths=set(),
+    )
+    assert "context-only" in response.content
+    assert diagnostics.context_only_paths == ["backend/tests/test_api.py"]
+    assert diagnostics.inspected_paths == []
+
+
+def test_valid_citation_is_retained_when_another_guard_rejects_path():
+    from forge.agent.research import ResearchDiagnostics
+
+    label = "0123456789abcdef:12345678"
+    diagnostics = ResearchDiagnostics(performed=True, available_citations={label: {}})
+    response = AgentService._validate_research_answer(
+        GenerationResult(model="test", content=f"Claim [{label}]. Run invented.py."),
+        diagnostics,
+        set(),
+    )
+    assert "not inspected" in response.content
+    assert diagnostics.used_citations == [label]
+
+
+def test_rejected_citation_has_diagnostic_reason():
+    from forge.agent.research import ResearchDiagnostics
+
+    rejected = "ffffffffffffffff:12345678"
+    diagnostics = ResearchDiagnostics(performed=True, available_citations={"0123456789abcdef:12345678": {}})
+    AgentService._validate_research_answer(GenerationResult(model="test", content=f"Claim [{rejected}]."), diagnostics)
+    assert diagnostics.rejected_citations == {rejected: "not_an_available_provenance_validated_citation"}
+
+
 def test_structured_tool_paths_accept_root_nested_and_windows_references(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("forge.agent.service.get_settings", settings)
     (tmp_path / "README.md").write_text("root", encoding="utf-8")
@@ -370,6 +409,29 @@ def test_uncited_answer_gets_one_bounded_repair(tmp_path: Path, monkeypatch):
     assert "unsupported claim" not in result.generation.content
 
 
+def test_repair_preserves_rejected_citation_diagnostic(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("forge.agent.service.get_settings", settings)
+    verified = source()
+    citation = Citation(source_id=verified.source_id, source_title=verified.page_title, canonical_url=verified.canonical_url, domain=verified.domain, retrieval_date=verified.retrieval_timestamp, relevant_excerpt=verified.extracted_text, start_offset=0, end_offset=len(verified.extracted_text), provenance_verified=True)
+    report = ResearchReport(query=ResearchQuery(query="FastAPI dependency"), sources=[verified], citations=[citation])
+    invalid = "ffffffffffffffff:12345678"
+
+    class RepairsInvalidCitation:
+        def __init__(self):
+            self.calls = 0
+
+        async def generate(self, request):
+            self.calls += 1
+            label = invalid if self.calls == 1 else f"{report.research_id}:{citation.citation_id}"
+            return GenerationResult(model=request.model, content=f"Evidence [{label}].")
+
+    result = run(AgentService(tmp_path, RepairsInvalidCitation(), research_service=FakeResearch(report)).run(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="FastAPI 0.115 documentation for dependencies")])
+    ))
+    assert result.research_diagnostics["used_citations"] == [f"{report.research_id}:{citation.citation_id}"]
+    assert result.research_diagnostics["rejected_citations"] == {invalid: "not_an_available_provenance_validated_citation"}
+
+
 def test_path_repair_receives_exact_observed_and_rejected_paths(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("forge.agent.service.get_settings", settings)
     observed = tmp_path / "backend" / "tests"
@@ -447,6 +509,26 @@ def test_eligible_cached_report_is_reused_without_retrieval():
     assert service.calls == []
 
 
+def test_fresh_research_bypasses_eligible_report_reuse():
+    from forge.agent.research import prepare_research_context
+
+    verified = source()
+    citation = Citation(source_id=verified.source_id, source_title=verified.page_title, canonical_url=verified.canonical_url, domain=verified.domain, retrieval_date=verified.retrieval_timestamp, relevant_excerpt=verified.extracted_text, start_offset=0, end_offset=len(verified.extracted_text), provenance_verified=True)
+    cached = ResearchReport(query=ResearchQuery(query="FastAPI 0.115 dependency", package="FastAPI", version="0.115", limit=5, domain_restrictions=["fastapi.tiangolo.com"]), sources=[verified], citations=[citation])
+
+    class Cached(FakeResearch):
+        def list_reports(self, limit=50):
+            return [{"research_id": cached.research_id, "query": cached.query.query}]
+
+        def get_report(self, report_id):
+            return cached
+
+    service = Cached(cached)
+    _rendered, diagnostics = run(prepare_research_context("Use FastAPI 0.115 documentation for a dependency.", service, settings(), fresh=True))
+    assert len(service.calls) == 1
+    assert not diagnostics.reused_report and diagnostics.cache_decision == "fresh_report"
+
+
 def test_incomplete_cached_report_recovers_once_and_records_reason():
     from forge.agent.research import prepare_research_context
 
@@ -518,6 +600,39 @@ def test_identical_repository_inspection_is_not_dispatched_twice(tmp_path: Path,
     assert not result.research_diagnostics["step_limit_reached"]
 
 
+def test_completed_explicit_inspection_reserves_synthesis_before_tool_limit(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("forge.agent.service.get_settings", settings)
+    routes = tmp_path / "backend" / "src"
+    routes.mkdir(parents=True)
+    (routes / "health.py").write_text("route", encoding="utf-8")
+    tests = tmp_path / "backend" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "test_api.py").write_text("test", encoding="utf-8")
+
+    class InspectsThenWouldContinue:
+        def __init__(self):
+            self.requests = []
+
+        async def generate(self, request):
+            self.requests.append(request)
+            if len(self.requests) == 1:
+                return GenerationResult(model=request.model, tool_calls=[ToolCall(name="read_file", arguments={"path": "backend/src/health.py"})])
+            if len(self.requests) == 2:
+                return GenerationResult(model=request.model, tool_calls=[ToolCall(name="read_file", arguments={"path": "backend/tests/test_api.py"})])
+            assert not request.tools
+            return GenerationResult(model=request.model, content="Both requested files were inspected.")
+
+    provider = InspectsThenWouldContinue()
+    result = run(AgentService(tmp_path, provider, research_service=FakeResearch()).run_autonomous(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Inspect backend/src/health.py and backend/tests/test_api.py.")]),
+        approve_write=lambda _: False, approve_command=lambda _: False, max_steps=4,
+    ))
+    assert len(result.tool_outcomes) == 2
+    assert result.research_diagnostics["synthesis_reserved"]
+    assert not result.research_diagnostics["step_limit_reached"]
+    assert result.research_diagnostics["inspected_paths"] == ["backend/src/health.py", "backend/tests/test_api.py"]
+
+
 def test_write_invalidates_previous_read_result(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("forge.agent.service.get_settings", settings)
     (tmp_path / "example.txt").write_text("before", encoding="utf-8")
@@ -561,5 +676,6 @@ def test_step_limit_returns_no_tools_clarification(tmp_path: Path, monkeypatch):
         approve_write=lambda _: False, approve_command=lambda _: False, max_steps=1,
     ))
     assert result.research_diagnostics["step_limit_reached"]
+    assert not result.research_diagnostics["synthesis_reserved"]
     assert len(provider.requests) == 2 and not provider.requests[-1].tools
     assert "Which route" in result.generation.content

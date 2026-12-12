@@ -253,6 +253,23 @@ Live Windows observation, 2026-12-11: acceptance records were written for the Fa
 
 Follow-up live Windows observation, 2026-12-11: the repair prompt now supplies the exact observed-path allowlist and rejected paths. Gemini produced a citation-bearing answer in `live-acceptance-gemini-fixed-2026-12-11.json`, inspected `backend/src/forge/api/routes/health.py` and `backend/tests/test_api.py`, and explicitly retained FastAPI 0.115 compatibility as unverified. Manual repository verification confirmed `Depends(get_settings)` in the route and the three proposed `test_api.py` pytest node IDs; all three passed. This validates the bounded citation/path workflow and acceptance record, not semantic version compatibility of unversioned documentation.
 
+### M4.4.1.5 live-acceptance completion fix
+
+Status: implementation and deterministic regression coverage are complete; repeatable live acceptance remains pending a new provider run. The 2026-12-11 artifact `live-acceptance-gemini-retry-2026-12-11.json` is explicitly not a pass: it reused report `9e2f4a046d684718`, whose historical source origins are correctly `unknown`; it recorded successful reads of `backend/src/forge/api/routes/health.py` and `backend/tests/test_api.py`, but the answer was withheld after it described a context-only path as inspected. The withheld answer also caused the previous diagnostic to discard valid citation labels, so it cannot satisfy the citation criterion. The localized Spanish, German, Ukrainian, and French FastAPI mirrors in that record were one translated documentation family, not independent corroboration.
+
+The follow-up distinguishes `context_paths`, `inspected_paths`, and `context_only_paths` in final diagnostics and acceptance records. A context-only path remains usable as supplied repository context, but cannot be called tool-inspected. Valid labels remain in `used_citations` even when a separate path or version guard rejects the answer; unrecognized labels are recorded in `rejected_citations` with a non-provenance reason. Citation provenance still does not establish semantic entailment.
+
+When every explicitly requested repository path has successful tool provenance, the autonomous loop reserves the next provider turn for no-tools synthesis (`tool_steps_used`, `tool_steps_budget`, and `synthesis_reserved` explain consumption). It retains the hard step-limit diagnostic for genuinely incomplete work. Identical read-only calls remain memoized. FastAPI translated paths are deduplicated to one official-page family; sources from other domains remain available as independent corroboration.
+
+For a fresh acceptance attempt, use the backward-compatible `--fresh-research` option. It bypasses eligible saved-report reuse and initializes document retrieval with cache refresh; it does not weaken network, TLS, SSRF, extraction, citation, approval, or version-evidence checks:
+
+```powershell
+$env:SEARCH_PROVIDER = "tavily"
+uv run --project backend forge --model gemini --agent --plan --fresh-research --research-details --acceptance-record .forge/live-acceptance-gemini-m4415-2026-12-11.json -p "Use FastAPI 0.115 documentation to review dependency injection in this repository. Inspect backend/src/forge/api/routes/health.py and backend/tests/test_api.py, cite retrieved evidence, explicitly state if version compatibility is unverified, and give concrete pytest verification commands using existing files."
+```
+
+Accept only an artifact that shows an official FastAPI source, non-`unknown` fresh retrieval origin (or accurately labelled cache reuse when freshness was not requested), both requested paths under `inspected_paths`, no context-only inspection claim, nonempty `used_citations`, explicit version uncertainty, concrete existing-file test commands, and either normal synthesis or an explained bounded stop. Do not mark M4.4.1 complete merely because automated tests pass.
+
 Live Windows observation, 2026-12-10: Tavily's live doctor returned one normalized result. The documented Gemini agent prompt was rejected by the model provider before completion, so no inspection trace or citation-bearing answer was obtained and full live acceptance remains open. No provider response body was exposed. Automated tests use mocked network access.
 
 Follow-up on the same date: another attempt returned HTTP 503 from Gemini. The CLI now displays the upstream status when available without exposing the response body, and Gemini streaming retains its HTTP status in the provider error. This establishes the response for that attempt only; the cause of earlier failures remains unknown. Live acceptance remains open.

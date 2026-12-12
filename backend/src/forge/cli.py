@@ -91,6 +91,8 @@ def _inspection_trace(result: Any) -> dict[str, Any]:
             }
             for outcome in result.tool_outcomes
         ],
+        "inspected_paths": result.research_diagnostics.get("inspected_paths", []),
+        "context_only_paths": result.research_diagnostics.get("context_only_paths", []),
     }
 
 
@@ -106,10 +108,7 @@ def _write_acceptance_record(
     """Write a reviewable live-acceptance artifact without inferring human approval."""
     inspection = _inspection_trace(result)
     research = result.research_diagnostics
-    observed_paths = sorted({
-        *inspection["context_paths"],
-        *(path for call in inspection["tool_calls"] for path in call["observed_paths"]),
-    })
+    observed_paths = inspection["inspected_paths"]
     record = {
         "schema_version": 1,
         "recorded_at": datetime.now(UTC).isoformat(),
@@ -136,6 +135,7 @@ def _write_acceptance_record(
         "citations": {
             "available": research.get("available_citations", {}),
             "used": research.get("used_citations", []),
+            "rejected": research.get("rejected_citations", {}),
         },
         "final_answer": result.generation.content,
         "manual_verification": {
@@ -172,6 +172,7 @@ def main(
     policy: str | None = typer.Option(None, "--policy", help="Execution policy: plan, normal, or autonomous."),
     allow_tool: list[str] | None = typer.Option(None, "--allow-tool", help="Allow specific tool autonomously without interactive prompt."),
     research_details: bool = typer.Option(False, "--research-details", help="Show research queries, evidence eligibility, and citations after a task."),
+    fresh_research: bool = typer.Option(False, "--fresh-research", help="Bypass eligible report reuse and document cache for this task's research."),
     acceptance_record: Path | None = typer.Option(None, "--acceptance-record", help="Write a JSON artifact for manual live-acceptance review."),
     rollback: str | None = typer.Option(None, "--rollback", help="Rollback changes made in a specific task/checkpoint ID."),
 ) -> None:
@@ -267,6 +268,7 @@ def main(
                 model=model_name,
                 messages=task_messages,
                 max_tokens=1024,
+                research_fresh=fresh_research,
             )
             agent_service = AgentService(root, provider)
             if agent:
