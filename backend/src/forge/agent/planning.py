@@ -249,6 +249,10 @@ def parse_implementation_plan(
         raise PlanValidationError("Plan response must be a JSON object.") from exc
     if not isinstance(payload, dict):
         raise PlanValidationError("Plan response must be a JSON object.")
+    required = {"task_summary", "requirements", "acceptance_criteria", "repository_findings", "steps", "risks", "assumptions", "uncertainties"}
+    missing = sorted(required - payload.keys())
+    if missing:
+        raise PlanValidationError("Plan is missing required fields: " + ", ".join(missing))
     try:
         return ImplementationPlan.model_validate(payload).validate_repository_facts(
             observed_paths, observed_symbols

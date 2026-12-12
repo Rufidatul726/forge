@@ -107,6 +107,7 @@ uv run --project backend forge references User
 uv run --project backend forge explain src/example.py
 uv run --project backend forge context "Add validation to user registration"
 uv run --project backend forge plan "Add validation to user registration"
+uv run --project backend forge evaluate-planning
 ```
 
 `forge models` checks configured providers and lists available models. Set `OLLAMA_HOST` in `backend/.env.local` if Ollama is not using its default local address.
@@ -126,6 +127,8 @@ uv run --project backend forge plan "Add validation to user registration"
 `forge plan <task>` creates a concise, provider-neutral implementation plan from bounded repository context. Forge validates its JSON structure and rejects proposed repository paths that were not supplied in that context; it permits one no-tools correction for malformed output. The result is advisory only: it neither modifies files nor authorizes a later write or command.
 
 When supported configuration and relevant files are available in context, planning also shows repository-derived test suggestions. Suggestions have not been run and still require command approval.
+
+`forge evaluate-planning` runs versioned offline plan-parser fixtures and reports acceptance and rejection counts. It checks parser boundaries, not the quality of a live model's plans.
 
 To prepare and review a plan before running the agent, use `forge --agent --planned -p "your task"`. Approving the plan enables planned write sequencing; each write and command still requires its own approval. The displayed step outcomes track file operations, not test results or proof of task completion.
 

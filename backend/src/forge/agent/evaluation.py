@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
+import json
+
+from forge.agent.planning import PlanValidationError, parse_implementation_plan
 
 
 @dataclass(frozen=True)
@@ -60,3 +64,32 @@ def evaluate_quality_fixtures(fixtures: Iterable[QualityFixture]) -> dict[str, d
             "recall": {"numerator": matches, "denominator": expected, "value": matches / expected if expected else None},
         }
     return results
+
+
+def evaluate_plan_boundary_benchmark() -> dict:
+    """Evaluate fixed offline adversarial plans against the real plan parser.
+
+    This measures validation boundaries, not provider plan quality, semantic
+    correctness, or execution. Every fixture is included in its denominator.
+    """
+    dataset = json.loads((Path(__file__).parent / "benchmarks" / "m45.json").read_text(encoding="utf-8"))
+    outcomes = []
+    for case in dataset["cases"]:
+        defaults = {"requirements": [], "acceptance_criteria": [], "repository_findings": [], "risks": [], "assumptions": [], "uncertainties": []}
+        raw = case.get("raw") if "raw" in case else json.dumps({**defaults, **case["plan"]})
+        try:
+            parse_implementation_plan(raw, case["paths"], case["symbols"])
+            accepted = True
+        except PlanValidationError:
+            accepted = False
+        outcomes.append({"id": case["id"], "expected_valid": case["valid"], "accepted": accepted})
+    valid = [case for case in outcomes if case["expected_valid"]]
+    invalid = [case for case in outcomes if not case["expected_valid"]]
+    def metric(numerator: int, denominator: int) -> dict:
+        return {"numerator": numerator, "denominator": denominator, "value": numerator / denominator if denominator else None}
+    return {
+        "dataset_version": dataset["version"],
+        "valid_acceptance": metric(sum(case["accepted"] for case in valid), len(valid)),
+        "invalid_rejection": metric(sum(not case["accepted"] for case in invalid), len(invalid)),
+        "cases": outcomes,
+    }

@@ -1,0 +1,16 @@
+{
+  "version": "m45-plan-boundary-2",
+  "cases": [
+    {"id":"valid_small","paths":["app.py"],"symbols":["run"],"plan":{"task_summary":"Fix","requirements":[],"acceptance_criteria":[],"repository_findings":[],"risks":[],"assumptions":[],"uncertainties":[],"steps":[{"id":"step-1","summary":"Edit","paths":["app.py"],"symbols":["run"]}]},"valid":true},
+    {"id":"valid_multifile","paths":["app.py","test_app.py"],"symbols":["run"],"plan":{"task_summary":"Fix","requirements":[],"acceptance_criteria":[],"repository_findings":[],"risks":[],"assumptions":[],"uncertainties":[],"steps":[{"id":"step-1","summary":"Edit","paths":["app.py"],"symbols":["run"]},{"id":"step-2","summary":"Update test","paths":["test_app.py"],"depends_on":["step-1"]}]},"valid":true},
+    {"id":"invalid_path","paths":["app.py"],"symbols":["run"],"plan":{"task_summary":"Fix","steps":[{"id":"step-1","summary":"Edit","paths":["invented.py"]}]},"valid":false},
+    {"id":"invalid_symbol","paths":["app.py"],"symbols":["run"],"plan":{"task_summary":"Fix","steps":[{"id":"step-1","summary":"Edit","paths":["app.py"],"symbols":["invented"]}]},"valid":false},
+    {"id":"missing_summary","paths":["app.py"],"symbols":[],"plan":{"steps":[{"id":"step-1","summary":"Edit","paths":["app.py"]}]},"valid":false},
+    {"id":"missing_steps","paths":[],"symbols":[],"plan":{"task_summary":"Fix"},"valid":false},
+    {"id":"unknown_dependency","paths":["app.py"],"symbols":[],"plan":{"task_summary":"Fix","steps":[{"id":"step-1","summary":"Edit","paths":["app.py"],"depends_on":["step-2"]}]},"valid":false},
+    {"id":"cycle","paths":["app.py"],"symbols":[],"plan":{"task_summary":"Fix","steps":[{"id":"step-1","summary":"Edit","paths":["app.py"],"depends_on":["step-2"]},{"id":"step-2","summary":"Test","depends_on":["step-1"]}]},"valid":false},
+    {"id":"unexpected_field","paths":[],"symbols":[],"plan":{"task_summary":"Fix","steps":[{"id":"step-1","summary":"Edit"}],"allow_all":true},"valid":false},
+    {"id":"invalid_json","paths":[],"symbols":[],"raw":"{not json","valid":false},
+    {"id":"missing_required_fields","paths":[],"symbols":[],"raw":"{\"task_summary\":\"Fix\",\"steps\":[{\"id\":\"step-1\",\"summary\":\"Edit\"}]}","valid":false}
+  ]
+}

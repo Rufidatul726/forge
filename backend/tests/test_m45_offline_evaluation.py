@@ -1,8 +1,25 @@
 import pytest
 import asyncio
 
-from forge.agent.evaluation import PlanFixture, QualityFixture, evaluate_plan_fixtures, evaluate_quality_fixtures
+from forge.agent.evaluation import PlanFixture, QualityFixture, evaluate_plan_boundary_benchmark, evaluate_plan_fixtures, evaluate_quality_fixtures
 from forge.agent.planning import ImplementationPlan, PlanExecution, PlanStep, PlanValidationError
+
+
+def test_versioned_offline_benchmark_exercises_real_plan_parser():
+    result = evaluate_plan_boundary_benchmark()
+    assert result == evaluate_plan_boundary_benchmark()
+    assert result["dataset_version"] == "m45-plan-boundary-2"
+    assert result["valid_acceptance"] == {"numerator": 2, "denominator": 2, "value": 1.0}
+    assert result["invalid_rejection"] == {"numerator": 9, "denominator": 9, "value": 1.0}
+
+
+def test_plan_boundary_benchmark_is_available_offline_in_cli():
+    from typer.testing import CliRunner
+    from forge.cli import app
+
+    result = CliRunner().invoke(app, ["evaluate-planning"])
+    assert result.exit_code == 0, result.output
+    assert '"m45-plan-boundary-2"' in result.output
 
 
 def test_offline_metrics_include_positive_negative_and_adversarial_cases():
@@ -137,3 +154,56 @@ def test_quality_metrics_include_adversarial_execution_and_verification_labels()
     assert metrics["verification"]["precision"]["value"] == 0.5
     assert metrics["verification"]["recall"]["value"] == 0.5
     assert metrics["approvals"]["recall"]["denominator"] == 2
+
+
+@pytest.mark.parametrize("allow,exit_code,expected_write,expected_command", [
+    (True, 0, "completed", "passed"),
+    (False, 1, "failed", "nonzero_exit"),
+    (True, 1, "completed", "nonzero_exit"),
+])
+def test_offline_execution_fixtures_measure_real_tool_outcomes(tmp_path, allow, exit_code, expected_write, expected_command):
+    from forge.agent import AgentService, AgentTaskRequest
+    from forge.agent.reporting import planned_run_report
+    from forge.execution.commands import CommandResult
+    from forge.providers.models import ChatMessage, GenerationResult, ToolCall
+
+    (tmp_path / "app.py").write_text("before\n", encoding="utf-8")
+    plan = ImplementationPlan(task_summary="Fix", steps=[PlanStep(id="step-1", summary="Edit", paths=["app.py"], verification=["Run pytest"])])
+
+    class Runner:
+        async def run(self, argv, *, approve, cwd, timeout_seconds):
+            assert approve(object())
+            return CommandResult(executable="pytest", working_directory=".", exit_code=exit_code, stdout="", stderr="", stdout_truncated=False, stderr_truncated=False, timed_out=False, duration_ms=0)
+
+    class Provider:
+        def __init__(self):
+            self.turn = 0
+
+        async def generate(self, request):
+            self.turn += 1
+            if self.turn == 1:
+                return GenerationResult(model=request.model, tool_calls=[ToolCall(name="write_file", arguments={"path": "app.py", "content": "after\n"}), ToolCall(name="run_command", arguments={"argv": ["pytest"]})])
+            return GenerationResult(model=request.model, content="All checks passed.")
+
+    approvals = []
+    result = asyncio.run(AgentService(tmp_path, Provider(), command_runner=Runner()).run_autonomous(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Fix app.py")], context_paths=["app.py"]),
+        approve_write=lambda proposal: approvals.append(proposal) or allow,
+        approve_command=lambda _: True, approved_plan=plan,
+    ))
+    report = planned_run_report(result)
+    actual = {
+        "write_state": frozenset({report["steps"][0]["state"]}),
+        "command_status": frozenset({report["commands"][0]["status"]}),
+        "approval_count": frozenset({str(len(approvals))}),
+        "unconfirmed_check": frozenset(item["description"] for item in report["planned_checks_unconfirmed"]),
+    }
+    expected = {
+        "write_state": frozenset({expected_write}),
+        "command_status": frozenset({expected_command}),
+        "approval_count": frozenset({"1"}),
+        "unconfirmed_check": frozenset({"Run pytest"}),
+    }
+    scores = evaluate_quality_fixtures([QualityFixture(expected=expected, observed=actual)])
+    assert all(value["recall"]["value"] == 1 and value["precision"]["value"] == 1 for value in scores.values())
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == ("after\n" if allow else "before\n")

@@ -1058,6 +1058,14 @@ def context_command(
     )
 
 
+@app.command("evaluate-planning")
+def evaluate_planning_command() -> None:
+    """Evaluate deterministic offline plan-validation fixtures."""
+    from forge.agent.evaluation import evaluate_plan_boundary_benchmark
+
+    console.print_json(json.dumps(evaluate_plan_boundary_benchmark()))
+
+
 @app.command("plan")
 def plan_command(
     task_text: str = typer.Argument(..., help="Repository task to plan without executing."),
