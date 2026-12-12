@@ -27,6 +27,25 @@ class PlanFinding(BaseModel):
     detail: str = Field(min_length=1, max_length=1_000)
     path: str | None = Field(default=None, max_length=1_024)
     symbol: str | None = Field(default=None, max_length=255)
+    evidence: list[str] = Field(default_factory=list, max_length=4)
+
+
+class PlanVerification(BaseModel):
+    """An executable, repository-derived check tied to one acceptance criterion."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    criterion: str = Field(min_length=1, max_length=1_000)
+    argv: list[str] = Field(min_length=1, max_length=64)
+    cwd: str = Field(default=".", min_length=1, max_length=1_024)
+    description: str = Field(default="", max_length=1_000)
+
+    @field_validator("argv")
+    @classmethod
+    def command_arguments_must_be_nonempty(cls, values: list[str]) -> list[str]:
+        if any(not value.strip() for value in values):
+            raise ValueError("verification command arguments must not be blank")
+        return values
 
 
 class PlanStep(BaseModel):
@@ -39,7 +58,9 @@ class PlanStep(BaseModel):
     paths: list[str] = Field(default_factory=list, max_length=12)
     symbols: list[str] = Field(default_factory=list, max_length=20)
     depends_on: list[str] = Field(default_factory=list, max_length=MAX_PLAN_STEPS)
+    acceptance_criteria: list[str] = Field(default_factory=list, max_length=16)
     verification: list[str] = Field(default_factory=list, max_length=8)
+    verification_commands: list[PlanVerification] = Field(default_factory=list, max_length=8)
 
     @field_validator("paths")
     @classmethod
@@ -78,6 +99,16 @@ class ImplementationPlan(BaseModel):
             if step.id in step.depends_on:
                 raise ValueError(f"{step.id} cannot depend on itself")
             dependencies[step.id] = set(step.depends_on)
+            unknown_criteria = set(step.acceptance_criteria) - set(self.acceptance_criteria)
+            if unknown_criteria:
+                raise ValueError(
+                    f"{step.id} binds unknown acceptance criteria: {', '.join(sorted(unknown_criteria))}"
+                )
+            for verification in step.verification_commands:
+                if verification.criterion not in step.acceptance_criteria:
+                    raise ValueError(
+                        f"{step.id} verification command must bind an acceptance criterion owned by that step"
+                    )
         resolved: set[str] = set()
         while dependencies:
             ready = {step_id for step_id, needs in dependencies.items() if needs <= resolved}
@@ -86,6 +117,29 @@ class ImplementationPlan(BaseModel):
             resolved.update(ready)
             for step_id in ready:
                 del dependencies[step_id]
+        return self
+
+    def validate_verification_candidates(
+        self, candidates: Iterable[VerificationCandidate]
+    ) -> "ImplementationPlan":
+        """Allow executable checks only when they exactly match observed candidates.
+
+        This is intentionally syntactic: it proves that a planned command came
+        from repository-derived evidence, not that its successful exit proves
+        the natural-language criterion.
+        """
+        allowed = {(tuple(item.argv), item.cwd) for item in candidates}
+        unsupported = [
+            f"{step.id}:{' '.join(check.argv)} (cwd={check.cwd})"
+            for step in self.steps
+            for check in step.verification_commands
+            if (tuple(check.argv), check.cwd) not in allowed
+        ]
+        if unsupported:
+            raise PlanValidationError(
+                "Plan verification commands are not repository-derived candidates: "
+                + "; ".join(unsupported)
+            )
         return self
 
     def validate_repository_facts(
@@ -154,6 +208,7 @@ class PlanStepExecution(BaseModel):
     state: PlanStepState = PlanStepState.PENDING
     completed_paths: list[str] = Field(default_factory=list)
     result: str | None = Field(default=None, max_length=64_000)
+    verification: dict[str, str] = Field(default_factory=dict)
 
 
 class PlanExecution(BaseModel):
@@ -231,6 +286,21 @@ class PlanExecution(BaseModel):
         if set(step.paths) <= set(state.completed_paths):
             state.state = PlanStepState.COMPLETED
         return state.state
+
+    def step_for_command(self, argv: list[str], cwd: str) -> tuple[PlanStep | None, PlanVerification | None]:
+        """Return the unique approved verification binding for an exact command."""
+        matches = [
+            (step, check)
+            for step in self.plan.steps
+            for check in step.verification_commands
+            if check.argv == argv and check.cwd == cwd
+        ]
+        return matches[0] if len(matches) == 1 else (None, None)
+
+    def record_verification(self, step: PlanStep, check: PlanVerification, *, status: str | None) -> None:
+        # A non-zero/denied/timed-out command never becomes a pass.  The latest
+        # observed attempt is retained so recovery and re-verification are visible.
+        self._state(step.id).verification[check.criterion] = "passed" if status == "passed" else (status or "not_started")
 
 
 def parse_implementation_plan(

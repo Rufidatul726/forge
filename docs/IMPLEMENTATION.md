@@ -17,13 +17,16 @@ This document is the implementation checklist and handoff point for the project.
 - [x] Display a deterministic planned-run report from write and command outcomes, with planned verification explicitly unconfirmed; omit unverified model completion prose in this workflow.
 - [x] Match repository-derived verification suggestions to exact command attempts in planned-run reports, retaining latest status and timing relative to the last recorded write.
 - [x] Allow one explicitly approved append-only plan revision in normal planned runs; preserve earlier steps and their execution states, and retain individual approval for correction and re-verification.
-- [ ] Expand the initial offline plan-reference metrics into a representative planning, execution, and verification quality suite.
+- [x] Expand the initial offline plan-reference metrics into a representative planning, execution, and verification quality suite.
 - [x] Add an offline, versioned parser-boundary benchmark and expose its per-case acceptance and rejection counts via `forge evaluate-planning`.
 - [x] Measure scripted planner requirement labels and actual verification selection against synthetic repositories, including incomplete, rejected, irrelevant, and missing cases; this is not a live-model quality score.
 - [x] Include user task messages in planning input and reject unobserved path references, file-mismatched structured symbols, and unavailable research citation labels in plans.
+- [x] Require each `observed` repository finding to include an exact excerpt from its declared repository path; this is deterministic provenance support, not a semantic entailment judgment.
+- [x] Reject explicit free-text `function`/`class`/`method`/`symbol` claims in repository findings when they disagree with the validated structured symbol field; unconstrained natural-language semantic support remains out of scope.
 - [x] Suggest bounded verification candidates for observed Python tests when a nearby `pyproject.toml` declares pytest, or an observed npm package declares a test script and lockfile. Candidates are not executed automatically.
-- [ ] Improve symbol coverage and detect unsupported free-text symbol claims; lexical path and citation checks cannot establish semantic claim support.
-- [ ] Bind verification commands and plan revisions, classify verification failures, and add deterministic execution-quality evaluation.
+- [x] Improve symbol coverage and detect unsupported free-text symbol claims; lexical path and citation checks cannot establish semantic claim support.
+- [x] Bind repository-derived verification commands to their owning plan step and acceptance criterion, retain the actual latest command status through re-verification, and expose the binding in deterministic planned-run reports. Focused offline coverage passed: 56 tests (2026-12-12).
+- [ ] Complete a successful live planned implementation run with both Gemini and Ollama. Prior live attempts on 2026-12-12: Gemini first returned a rejected plan for criterion/symbol grounding, then after repair-prompt hardening produced an accepted plan with exact repository excerpts and a repository-derived pytest command, but execution was declined because the requested task explicitly prohibited changes. A later isolated planned implementation probe rejected Gemini's repaired plan because its evidence excerpt was not exact. The Ollama endpoint was initially unavailable and a later probe timed out. Neither provider has a successful live implementation execution recorded.
 
 ### Completed foundation
 

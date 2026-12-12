@@ -31,6 +31,7 @@ from forge.agent.planning import (
     PlanStep,
     PlanStepExecution,
     PlanStepState,
+    PlanVerification,
     PlanValidationError,
     parse_implementation_plan,
 )
@@ -48,6 +49,7 @@ __all__ = [
     "PlanStep",
     "PlanStepExecution",
     "PlanStepState",
+    "PlanVerification",
     "PlanValidationError",
     "ExecutionPolicy",
     "ExecutionPolicyConfig",

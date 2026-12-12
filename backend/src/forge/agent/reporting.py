@@ -46,11 +46,31 @@ def planned_run_report(result: AgentTaskResult, candidates: list[VerificationCan
             "output_truncated": outcome.command_output_truncated,
             "failure_hint": hint.model_dump() if hint else None,
             "baseline_comparison": comparison.model_dump() if comparison else None,
+            "verification_binding": (
+                {
+                    "step_id": outcome.plan_step_id,
+                    "criterion": outcome.verification_criterion,
+                    "status": outcome.verification_status,
+                }
+                if outcome.verification_criterion else None
+            ),
         })
     planned_checks = [
         {"step_id": step.id, "description": check}
         for step in result.plan_execution.plan.steps for check in step.verification
     ]
+    acceptance = []
+    for criterion in result.plan_execution.plan.acceptance_criteria:
+        bindings = []
+        for step in result.plan_execution.plan.steps:
+            if criterion in step.acceptance_criteria:
+                state = next(item for item in result.plan_execution.steps if item.step_id == step.id)
+                bindings.append({
+                    "step_id": step.id,
+                    "step_state": state.state.value,
+                    "verification_status": state.verification.get(criterion, "not_run"),
+                })
+        acceptance.append({"criterion": criterion, "bindings": bindings or None})
     last_write = max((index for index, outcome in enumerate(result.tool_outcomes) if outcome.name == "write_file" and outcome.ok and outcome.write_changed is True), default=-1)
     suggested_checks = []
     for candidate in candidates or []:
@@ -75,9 +95,10 @@ def planned_run_report(result: AgentTaskResult, candidates: list[VerificationCan
         "commands": commands,
         "suggested_checks": suggested_checks,
         "planned_checks_unconfirmed": planned_checks,
+        "acceptance_criteria": acceptance,
         "recovery_limit_reached": result.recovery_limit_reached,
         "risks": result.plan_execution.plan.risks,
         "assumptions": result.plan_execution.plan.assumptions,
         "uncertainties": result.plan_execution.plan.uncertainties,
-        "note": "Step completion records file operations, not semantic completion. Free-text planned checks are not automatically matched to commands. Suggested checks match exact arguments and working directory; a zero exit is not proof of test coverage.",
+        "note": "Step completion records file operations, not semantic completion. Bound commands match exact argv and working directory; a zero exit records only that command result, not proof that a natural-language criterion is satisfied. Free-text planned checks remain unconfirmed.",
     }

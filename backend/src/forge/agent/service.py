@@ -24,9 +24,10 @@ from forge.intelligence.retrieval import (
     RetrievedContext,
     ScoredFileContext,
 )
-from forge.intelligence.scanner import is_test_file
+from forge.intelligence.parsers import get_parser_for_language
+from forge.intelligence.scanner import detect_language, is_test_file
 from forge.agent.research import ResearchDiagnostics, prepare_research_context, _extract_package_version, task_requires_research
-from forge.agent.planning import ImplementationPlan, PlanExecution, PlanPreparationResult, PlanStep, PlanValidationError, parse_implementation_plan
+from forge.agent.planning import ImplementationPlan, PlanExecution, PlanPreparationResult, PlanStep, PlanVerification, PlanValidationError, parse_implementation_plan
 from forge.agent.verification import suggest_verification
 from forge.research import ResearchService
 from forge.providers import ModelProvider
@@ -77,6 +78,8 @@ class AgentToolOutcome(BaseModel):
     reused: bool = False
     plan_step_id: str | None = None
     plan_step_state: str | None = None
+    verification_criterion: str | None = None
+    verification_status: str | None = None
     command_exit_code: int | None = None
     command_timed_out: bool | None = None
     command_output_truncated: bool = False
@@ -147,12 +150,12 @@ class AgentService:
             "For external claims use only supplied exact [report_id:citation_id] labels. "
             "If external evidence is unavailable or version-specific compatibility cannot be established, state that uncertainty. "
             "Each step ID must be step-1, step-2, and so on. Each path in steps or findings must be an exact "
-            "supplied repository path. Verification entries must be descriptions of checks, not claims that they ran.\n\n"
+            "supplied repository path. Observed findings must include exact short excerpts in evidence. Do not put a path or filename in symbol: symbol may contain only an exact item from Observed symbols; omit it for Markdown and prose files when no symbol is listed. The top-level acceptance_criteria list is authoritative: a step's acceptance_criteria entries must be copied character-for-character from it, or be an empty list. Executable verification commands must bind a criterion on their step and copy argv/cwd exactly from a repository-derived candidate; use an empty verification_commands list if none applies. Verification entries must be descriptions of checks, not claims that they ran.\n\n"
             "Required JSON shape:\n"
             '{"task_summary":"...","requirements":["..."],"acceptance_criteria":["..."],'
-            '"repository_findings":[{"kind":"observed","detail":"...","path":"...","symbol":"..."}],'
+            '"repository_findings":[{"kind":"observed","detail":"...","path":"...","symbol":"...","evidence":["exact excerpt"]}],'
             '"steps":[{"id":"step-1","summary":"...","paths":["..."],"symbols":["..."],'
-            '"depends_on":[],"verification":["..."]}],"risks":["..."],"assumptions":["..."],"uncertainties":["..."]}\n\n'
+            '"depends_on":[],"acceptance_criteria":["exact top-level criterion"],"verification":["..."],"verification_commands":[{"criterion":"exact top-level criterion","argv":["..."],"cwd":".","description":"..."}]}],"risks":["..."],"assumptions":["..."],"uncertainties":["..."]}\n\n'
             f"User task messages (JSON data): {task_payload}\n\n"
             f"Supplied repository paths: {json.dumps(observed_paths)}\n\n{context}"
             f"\n\nObserved symbols: {json.dumps(observed_symbols)}"
@@ -172,6 +175,7 @@ class AgentService:
             else:
                 try:
                     plan = parse_implementation_plan(response.content, observed_paths, observed_symbols)
+                    plan.validate_verification_candidates(verification_candidates)
                     symbols_by_path = {path: self._observed_symbols([path]) for path in observed_paths}
                     for finding in plan.repository_findings:
                         if finding.path and finding.symbol and finding.symbol not in symbols_by_path.get(self._normalize_path(finding.path), set()):
@@ -182,6 +186,7 @@ class AgentService:
                             missing_symbols = set(step.symbols) - path_symbols
                             if missing_symbols:
                                 raise PlanValidationError(f"Symbols not observed in paths for {step.id}: {', '.join(sorted(missing_symbols))}.")
+                    self._validate_plan_finding_evidence(plan)
                     unsupported_paths = self._unsupported_paths(response.content, set(observed_paths))
                     if unsupported_paths:
                         raise PlanValidationError("Plan text references unobserved paths: " + ", ".join(unsupported_paths))
@@ -211,7 +216,10 @@ class AgentService:
                     ChatMessage(role="assistant", content=response.content or "(no plan returned)"),
                     ChatMessage(role="user", content=(
                         f"The proposed plan was rejected: {error} Return one corrected JSON object only. "
-                        f"Allowed repository paths are exactly: {json.dumps(observed_paths)}"
+                        f"Allowed repository paths are exactly: {json.dumps(observed_paths)}. "
+                        f"Observed symbols are exactly: {json.dumps(observed_symbols)}. "
+                        f"Repository-derived verification candidates are exactly: {json.dumps([item.model_dump() for item in verification_candidates])}. "
+                        "Do not invent a command, excerpt, symbol, acceptance criterion, path, or candidate. Empty lists are valid."
                     )),
                 ])
         return PlanPreparationResult(
@@ -244,6 +252,8 @@ class AgentService:
         if approved_plan is not None:
             observed_paths = self._context_paths(built_context)
             approved_plan.validate_repository_facts(observed_paths, self._observed_symbols(sorted(observed_paths)))
+            approved_plan.validate_verification_candidates(suggest_verification(self._workspace, sorted(observed_paths)))
+            self._validate_plan_finding_evidence(approved_plan)
             plan_execution = PlanExecution.start(approved_plan)
         research_settings = get_settings()
         research_package, research_version = _extract_package_version(self._extract_task_text(task))
@@ -372,10 +382,16 @@ class AgentService:
             all_repeated = True
             for call in tool_calls:
                 planned_step: PlanStep | None = None
+                planned_verification: PlanVerification | None = None
                 plan_error: str | None = None
                 if plan_execution is not None and call.name == "write_file":
                     path = call.arguments.get("path")
                     planned_step, plan_error = plan_execution.step_for_write(path) if isinstance(path, str) else (None, "The write path is missing from the tool call.")
+                elif plan_execution is not None and call.name == "run_command":
+                    argv = call.arguments.get("argv")
+                    cwd = call.arguments.get("cwd", ".")
+                    if isinstance(argv, list) and all(isinstance(item, str) for item in argv) and isinstance(cwd, str):
+                        planned_step, planned_verification = plan_execution.step_for_command(argv, cwd)
                 tool_key = None
                 if call.name in {"list_files", "read_file", "search_text", "search_symbols", "inspect_research"}:
                     tool_key = json.dumps([call.name, call.arguments], sort_keys=True, separators=(",", ":"), default=str)
@@ -400,6 +416,8 @@ class AgentService:
                             raise PlanValidationError("Plan revision requires one bounded plan_json string.")
                         candidate = ImplementationPlan.model_validate_json(call.arguments["plan_json"])
                         observed = self._observed_paths(built_context, outcomes)
+                        candidate.validate_verification_candidates(suggest_verification(self._workspace, sorted(observed)))
+                        self._validate_plan_finding_evidence(candidate)
                         for step in candidate.steps:
                             if step.paths and step.symbols:
                                 found = set().union(*(self._observed_symbols([path]) for path in step.paths if path in observed))
@@ -446,6 +464,8 @@ class AgentService:
                 step_state = None
                 if not recovery_limit_reached and plan_execution is not None and planned_step is not None and call.name == "write_file":
                     step_state = plan_execution.record_write(planned_step, str(call.arguments["path"]), ok=tool_result.ok, result=tool_result.content)
+                if plan_execution is not None and planned_step is not None and planned_verification is not None and call.name == "run_command":
+                    plan_execution.record_verification(planned_step, planned_verification, status=tool_result.command_status)
                 outcomes.append(
                     AgentToolOutcome(
                         name=tool_result.name,
@@ -455,6 +475,8 @@ class AgentService:
                         reused=reused,
                         plan_step_id=planned_step.id if planned_step else None,
                         plan_step_state=step_state.value if step_state else None,
+                        verification_criterion=planned_verification.criterion if planned_verification else None,
+                        verification_status=tool_result.command_status if planned_verification else None,
                         command_exit_code=tool_result.command_exit_code,
                         command_timed_out=tool_result.command_timed_out,
                         command_output_truncated=tool_result.command_output_truncated,
@@ -646,6 +668,52 @@ class AgentService:
             m.content for m in task.messages if m.role == "user" and m.content
         )
 
+    def _validate_plan_finding_evidence(self, plan: ImplementationPlan) -> None:
+        """Ground observed repository claims in an exact inspected-file excerpt.
+
+        This inexpensive check does not decide whether a conclusion follows
+        from code.  It prevents a finding from being labelled observed solely
+        because its path and symbol happen to exist.
+        """
+        for finding in plan.repository_findings:
+            if finding.kind != "observed":
+                continue
+            if not finding.path or not finding.evidence:
+                raise PlanValidationError("Observed repository findings require a path and exact evidence excerpt.")
+            try:
+                content = self._workspace.read_text(finding.path)
+            except Exception as exc:
+                raise PlanValidationError(f"Observed finding path could not be read: {finding.path}.") from exc
+            missing = [excerpt for excerpt in finding.evidence if excerpt not in content]
+            if missing:
+                raise PlanValidationError(
+                    f"Observed finding evidence was not found in {finding.path}: {missing[0][:120]!r}"
+                )
+            # Require explicit code-style claims in prose to agree with the
+            # separately validated structured symbol. This deliberately does
+            # not try to infer every natural-language claim.
+            claimed_symbols = self._free_text_symbol_claims(finding.detail)
+            if any(symbol != finding.symbol for symbol in claimed_symbols):
+                raise PlanValidationError(
+                    "Repository finding makes an unsupported free-text symbol claim; "
+                    "use the matching structured symbol field."
+                )
+
+    @staticmethod
+    def _free_text_symbol_claims(detail: str) -> list[str]:
+        """Extract explicit symbol-kind claims without judging broader semantics."""
+        identifier = r"[A-Za-z_$][\w$]*"
+        kinds = r"(?:function|class|method|symbol)"
+        not_a_name = r"(?:is|was|are|were|has|have|does|do|can|will|should|may|might|to|of|and|or)"
+        patterns = (
+            rf"\b{kinds}\s+[`'\"]?(?!{not_a_name}\b)({identifier})",
+            rf"\b({identifier})\s+{kinds}\b",
+        )
+        claims: list[str] = []
+        for pattern in patterns:
+            claims.extend(re.findall(pattern, detail, flags=re.I))
+        return claims
+
     @staticmethod
     def _render_approved_plan(plan: ImplementationPlan) -> str:
         lines = ["=== APPROVED IMPLEMENTATION PLAN ===", "The plan sequences work only; policy and per-action approval still apply."]
@@ -686,7 +754,7 @@ class AgentService:
                             is_test=is_test_file(cp),
                         )
                     )
-                except Exception:
+                except (ValueError, TypeError, AttributeError, SyntaxError):
                     pass
             retrieved = RetrievedContext(
                 task=task_text or "",
@@ -745,16 +813,23 @@ class AgentService:
         naming a symbol not actually observed by this task.
         """
         symbols: set[str] = set()
-        definition = re.compile(
-            r"^\s*(?:async\s+def|def|class|function|interface|type)\s+([A-Za-z_$][\w$]*)"
-            r"|^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>",
-            re.MULTILINE,
-        )
         for path in observed_paths:
             try:
                 content = self._workspace.read_text(path)
             except WorkspaceError:
                 continue
+            parser = get_parser_for_language(detect_language(path))
+            if parser is not None:
+                try:
+                    symbols.update(symbol.name for symbol in parser.parse(path, content).symbols)
+                    continue
+                except Exception:
+                    pass
+            definition = re.compile(
+                r"^\s*(?:async\s+def|def|class|function|interface|type)\s+([A-Za-z_$][\w$]*)"
+                r"|^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>",
+                re.MULTILINE,
+            )
             for match in definition.finditer(content):
                 symbols.update(part for part in match.groups() if part)
         return symbols

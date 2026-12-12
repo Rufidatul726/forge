@@ -20,7 +20,7 @@ def plan_json(path: str = "app.py") -> str:
       "task_summary": "Add a greeting option.",
       "requirements": ["Preserve the existing command."],
       "acceptance_criteria": ["The existing test continues to pass."],
-      "repository_findings": [{{"kind": "observed", "detail": "Command is defined here.", "path": "{path}", "symbol": "greet"}}],
+      "repository_findings": [{{"kind": "observed", "detail": "Command is defined here.", "path": "{path}", "symbol": "greet", "evidence": ["def greet"]}}],
       "steps": [{{"id": "step-1", "summary": "Update greeting behavior.", "paths": ["{path}"], "symbols": ["greet"], "depends_on": [], "verification": ["Run the observed greeting test."]}}],
       "risks": [], "assumptions": [], "uncertainties": []
     }}'''
@@ -98,6 +98,59 @@ def test_plan_rejects_symbol_at_wrong_file(tmp_path):
     ))
     assert result.plan is None
     assert "not observed in app.py" in result.errors[-1]
+
+
+@pytest.mark.parametrize("detail", [
+    "The function invented is defined here.",
+    "The invented function is defined here.",
+])
+def test_plan_rejects_free_text_symbol_claim_that_disagrees_with_structured_symbol(tmp_path, detail):
+    (tmp_path / "app.py").write_text("def greet(): pass\n", encoding="utf-8")
+
+    class Provider:
+        async def generate(self, request):
+            return GenerationResult(
+                model="test",
+                content=plan_json().replace("Command is defined here.", detail),
+            )
+
+    result = run(AgentService(tmp_path, Provider()).prepare_implementation_plan(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Update greeting")], context_paths=["app.py"])
+    ))
+    assert result.plan is None
+    assert "unsupported free-text symbol claim" in result.errors[-1]
+
+
+def test_plan_accepts_matching_free_text_symbol_claim_in_either_order(tmp_path):
+    (tmp_path / "app.py").write_text("def greet(): pass\n", encoding="utf-8")
+
+    class Provider:
+        async def generate(self, request):
+            return GenerationResult(
+                model="test",
+                content=plan_json().replace(
+                    "Command is defined here.",
+                    "The greet function is defined here.",
+                ),
+            )
+
+    result = run(AgentService(tmp_path, Provider()).prepare_implementation_plan(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Update greeting")], context_paths=["app.py"])
+    ))
+    assert result.plan is not None
+
+
+def test_observed_symbols_use_language_parsers_for_exports_and_methods(tmp_path):
+    (tmp_path / "app.ts").write_text(
+        "export async function loadData() {}\n"
+        "export interface User { id: string }\n"
+        "export class Service {\n"
+        "  run() {}\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    service = AgentService(tmp_path, object())
+    assert service._observed_symbols(["app.ts"]) == {"loadData", "User", "Service", "run"}
 
 
 def test_plan_rejects_unavailable_citation(tmp_path):
@@ -387,6 +440,51 @@ def test_planned_report_distinguishes_actual_commands_and_unconfirmed_checks():
     assert report["commands"][1]["failure_hint"] is None
     assert report["planned_checks_unconfirmed"] == [{"step_id": "step-1", "description": "Run tests"}]
     assert "All tests passed" not in str(report)
+
+
+def test_bound_verification_records_the_exact_command_result_against_its_criterion(tmp_path):
+    from forge.agent import ImplementationPlan, PlanStep
+    from forge.agent.planning import PlanVerification
+    from forge.execution.commands import CommandResult
+
+    (tmp_path / "app.py").write_text("before\n", encoding="utf-8")
+    (tmp_path / "test_app.py").write_text("def test_app(): pass\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["pytest"]\n', encoding="utf-8")
+    check = PlanVerification(criterion="Tests pass", argv=["pytest", "--", "test_app.py"], cwd=".")
+    plan = ImplementationPlan(
+        task_summary="Fix",
+        acceptance_criteria=["Tests pass"],
+        steps=[PlanStep(id="step-1", summary="Edit", paths=["app.py"], acceptance_criteria=["Tests pass"], verification_commands=[check])],
+    )
+
+    class Runner:
+        def __init__(self): self.attempts = 0
+        async def run(self, argv, *, approve, cwd, timeout_seconds):
+            assert approve(object()) and argv == check.argv and cwd == "."
+            self.attempts += 1
+            return CommandResult(executable="pytest", working_directory=".", exit_code=1 if self.attempts == 1 else 0, stdout="", stderr="failed" if self.attempts == 1 else "", stdout_truncated=False, stderr_truncated=False, timed_out=False, duration_ms=1)
+
+    class Provider:
+        def __init__(self): self.turn = 0
+        async def generate(self, request):
+            self.turn += 1
+            calls = {
+                1: ToolCall(name="write_file", arguments={"path": "app.py", "content": "after\n"}),
+                2: ToolCall(name="run_command", arguments={"argv": check.argv, "cwd": "."}),
+                3: ToolCall(name="run_command", arguments={"argv": check.argv, "cwd": "."}),
+            }
+            return GenerationResult(model="test", tool_calls=[calls[self.turn]]) if self.turn in calls else GenerationResult(model="test", content="Done")
+
+    result = run(AgentService(tmp_path, Provider(), command_runner=Runner()).run_autonomous(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Fix app")], context_paths=["app.py", "test_app.py", "pyproject.toml"]),
+        approve_write=lambda _: True, approve_command=lambda _: True, approved_plan=plan,
+    ))
+    from forge.agent.reporting import planned_run_report
+    report = planned_run_report(result)
+    assert [item["status"] for item in report["commands"]] == ["nonzero_exit", "passed"]
+    assert report["commands"][0]["verification_binding"] == {"step_id": "step-1", "criterion": "Tests pass", "status": "nonzero_exit"}
+    assert report["commands"][1]["verification_binding"] == {"step_id": "step-1", "criterion": "Tests pass", "status": "passed"}
+    assert report["acceptance_criteria"] == [{"criterion": "Tests pass", "bindings": [{"step_id": "step-1", "step_state": "completed", "verification_status": "passed"}]}]
 
 
 def test_suggested_checks_match_exact_command_and_latest_attempt():
