@@ -205,6 +205,8 @@ During normal `--planned` execution the model may propose one append-only revisi
 
 `forge evaluate-planning` runs the versioned M4.5 plan-boundary dataset through the production parser without a model or network. Valid acceptance divides accepted valid fixtures by all valid fixtures; invalid rejection divides rejected invalid fixtures by all invalid fixtures. Each fixture is reported separately. This measures schema and structured-reference boundaries only, not planning quality, prompt grounding, provider behavior, or execution quality. Additional mocked execution cases in `test_m45_offline_evaluation.py` exercise approvals, writes, command outcomes, and reports; these are not a representative model-quality benchmark. Generated plans must include all top-level sections, although their lists may be empty when applicable.
 
+`test_m45_repository_quality.py` also measures the real planner with scripted provider responses on synthetic repositories and measures verification suggestions against labeled test files. Requirement recall counts exact fixture-label matches over all expected labels, including rejected plans; selection precision counts relevant suggested tests over all suggested tests. These fixtures intentionally include an irrelevant observed test and missing/rejected results. The tests disable external research; the numbers measure these fixtures and cannot establish general model quality or semantic equivalence.
+
 From the repository root:
 
 ```powershell

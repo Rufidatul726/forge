@@ -16,6 +16,7 @@ This document is the implementation checklist and handoff point for the project.
 - [x] Allow one explicitly approved append-only plan revision in normal planned runs; preserve earlier steps and their execution states, and retain individual approval for correction and re-verification.
 - [ ] Expand the initial offline plan-reference metrics into a representative planning, execution, and verification quality suite.
 - [x] Add an offline, versioned parser-boundary benchmark and expose its per-case acceptance and rejection counts via `forge evaluate-planning`.
+- [x] Measure scripted planner requirement labels and actual verification selection against synthetic repositories, including incomplete, rejected, irrelevant, and missing cases; this is not a live-model quality score.
 - [x] Include user task messages in planning input and reject unobserved path references, file-mismatched structured symbols, and unavailable research citation labels in plans.
 - [x] Suggest bounded verification candidates for observed Python tests when a nearby `pyproject.toml` declares pytest, or an observed npm package declares a test script and lockfile. Candidates are not executed automatically.
 - [ ] Improve symbol coverage and detect unsupported free-text symbol claims; lexical path and citation checks cannot establish semantic claim support.
