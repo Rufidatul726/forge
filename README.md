@@ -129,6 +129,8 @@ When supported configuration and relevant files are available in context, planni
 
 To prepare and review a plan before running the agent, use `forge --agent --planned -p "your task"`. Approving the plan enables planned write sequencing; each write and command still requires its own approval. The displayed step outcomes track file operations, not test results or proof of task completion.
 
+If the agent proposes a correction, it can request one append-only revision to that plan. You review the revision separately, then review any proposed write or command as usual. A failed check and its rerun remain separate command results.
+
 `forge files`, `forge read`, and `forge search` provide bounded access to the selected workspace. `forge write` shows a diff and requires explicit confirmation before atomically creating or replacing a file. It refuses sensitive paths, symlinks, parent traversal, and paths outside the workspace. Pass `--session <32-character-id>` to record approved, hash-only workspace change metadata in an existing session. Do not pass secrets as command-line content because shells may retain command history.
 
 `forge checkpoints` and `forge rollback` track file modifications per task and provide safe rollbacks. Checkpoint payloads are versioned with canonical SHA-256 integrity checksums to detect accidental corruption or tampering, and rollback inspects current file hashes against post-change states to never overwrite unrelated changes made by the user.

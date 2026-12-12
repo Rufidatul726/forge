@@ -37,6 +37,8 @@ from forge.providers.models import (
     GenerationResult,
     ProviderResponse,
     ToolCall,
+    ToolDefinition,
+    ToolResult,
 )
 
 MAX_CONTEXT_FILES = 10
@@ -230,6 +232,7 @@ class AgentService:
         max_steps: int = MAX_AGENT_STEPS,
         on_plan: Callable[[str], None] | None = None,
         approved_plan: ImplementationPlan | None = None,
+        approve_revision: Callable[[ImplementationPlan], bool] | None = None,
     ) -> AgentTaskResult:
         if not 1 <= max_steps <= MAX_AGENT_STEPS:
             raise ValueError(f"Agent steps must be between 1 and {MAX_AGENT_STEPS}")
@@ -291,6 +294,9 @@ class AgentService:
         messages = [system_message, *task.messages]
         outcomes: list[AgentToolOutcome] = []
         tools = self._registry.get_definitions()
+        if plan_execution is not None and approve_revision is not None and active_policy.policy == ExecutionPolicy.NORMAL:
+            tools.append(ToolDefinition(name="revise_plan", description="Propose one append-only plan revision as a JSON string; user approval is required.", parameters={"type": "object", "properties": {"plan_json": {"type": "string", "description": "Complete revised implementation plan serialized as JSON."}}, "required": ["plan_json"], "additionalProperties": False}))
+            messages.append(ChatMessage(role="user", content="If new evidence requires a correction, propose one append-only plan revision with revise_plan. A revision and each subsequent write or command require separate approval. Re-run a relevant check after an approved correction when possible."))
         is_read_only = active_policy.policy == ExecutionPolicy.PLAN
         research_plan_acknowledged = False
         # Replaying the same read-only request cannot reveal new repository
@@ -300,6 +306,7 @@ class AgentService:
         command_attempts: dict[str, int] = {}
         command_attempt_count = 0
         recovery_limit_reached = False
+        revision_attempted = False
 
         # Record the fixed budget.  If explicitly requested files have all
         # been observed, stop tool use early and reserve the next turn for
@@ -379,8 +386,41 @@ class AgentService:
                         recovery_limit_reached = True
                 if recovery_limit_reached:
                     all_repeated = False
-                    from forge.providers.models import ToolResult
                     tool_result = ToolResult(name=call.name, ok=False, content="Command attempt limit reached; no further tools were executed. Verification may be unresolved.", command_status="recovery_limit" if call.name == "run_command" else None)
+                elif call.name == "revise_plan":
+                    all_repeated = False
+                    try:
+                        if revision_attempted:
+                            raise PlanValidationError("Plan revision proposal limit reached.")
+                        revision_attempted = True
+                        if plan_execution is None or approve_revision is None or active_policy.policy != ExecutionPolicy.NORMAL:
+                            raise PlanValidationError("Plan revision is not enabled for this task.")
+                        if set(call.arguments) != {"plan_json"} or not isinstance(call.arguments["plan_json"], str) or len(call.arguments["plan_json"]) > 32_000:
+                            raise PlanValidationError("Plan revision requires one bounded plan_json string.")
+                        candidate = ImplementationPlan.model_validate_json(call.arguments["plan_json"])
+                        observed = self._observed_paths(built_context, outcomes)
+                        for step in candidate.steps:
+                            if step.paths and step.symbols:
+                                found = set().union(*(self._observed_symbols([path]) for path in step.paths if path in observed))
+                                if set(step.symbols) - found:
+                                    raise PlanValidationError(f"Symbols not observed in paths for {step.id}.")
+                        candidate_text = candidate.model_dump_json()
+                        unsupported = self._unsupported_paths(candidate_text, observed)
+                        if unsupported:
+                            raise PlanValidationError("Revision references unobserved paths: " + ", ".join(unsupported))
+                        labels = re.findall(r"\[([0-9a-f]{16}:[0-9a-f]{8})\]", candidate_text)
+                        if any(label not in research_diagnostics.available_citations for label in labels) or re.search(r"\[S\d+\]", candidate_text, re.I):
+                            raise PlanValidationError("Revision contains an unavailable research citation.")
+                        if research_diagnostics.performed and research_diagnostics.available_citations and not labels:
+                            raise PlanValidationError("Revision omitted the supplied research citations.")
+                        if research_diagnostics.performed and not research_diagnostics.available_citations and not re.search(r"\b(unavailable|uncertain|unverified|insufficient)\b", candidate_text, re.I):
+                            raise PlanValidationError("Revision must acknowledge unavailable documentation evidence.")
+                        if self._has_unsupported_version_claim(candidate_text, research_diagnostics):
+                            raise PlanValidationError("Revision contains an unsupported version claim.")
+                        accepted = plan_execution.revise(candidate, observed_paths=observed, observed_symbols=self._observed_symbols(sorted(observed)), approve=approve_revision)
+                        tool_result = ToolResult(name=call.name, ok=accepted, content="Plan revision approved; existing tool approval remains required." if accepted else "Plan revision declined; the original plan remains in effect.")
+                    except (PlanValidationError, ValueError, TypeError, KeyError) as error:
+                        tool_result = ToolResult(name=call.name, ok=False, content=f"Plan revision rejected: {error}"[:64_000])
                 elif reused:
                     original = read_only_tool_results[tool_key]
                     tool_result = original.model_copy(update={
@@ -388,11 +428,9 @@ class AgentService:
                     })
                 elif plan_error is not None:
                     all_repeated = False
-                    from forge.providers.models import ToolResult
                     tool_result = ToolResult(name=call.name, ok=False, content=plan_error)
                 elif call.name == "write_file" and research_diagnostics.performed and not research_plan_acknowledged:
                     all_repeated = False
-                    from forge.providers.models import ToolResult
                     tool_result = ToolResult(name=call.name, ok=False, content="Before requesting a write, provide a plan citing supplied documentation, or explicitly acknowledge unavailable evidence.")
                 else:
                     all_repeated = False

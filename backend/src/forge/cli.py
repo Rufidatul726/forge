@@ -24,6 +24,7 @@ from forge.agent import (
     AgentTaskRequest,
     ExecutionPolicy,
     ExecutionPolicyConfig,
+    ImplementationPlan,
     load_execution_policy_config,
 )
 from forge.providers import ProviderError, ProviderRequestError, get_provider
@@ -312,6 +313,10 @@ def main(
                     console.print(f"Timeout: {proposal.timeout_seconds:g}s")
                     return typer.confirm("Run this exact command?", default=False)
 
+                def approve_revision(candidate: ImplementationPlan) -> bool:
+                    console.print(Panel(Text(candidate.model_dump_json(indent=2)), title="Proposed plan revision", border_style="cyan"))
+                    return typer.confirm("Approve this plan revision?", default=False)
+
                 result = asyncio.run(
                     agent_service.run_autonomous(
                         task,
@@ -321,6 +326,7 @@ def main(
                         policy_config=policy_config,
                         on_plan=lambda text: console.print(Panel(Text(text), title="Proposed plan", border_style="cyan")),
                         approved_plan=approved_plan,
+                        approve_revision=approve_revision if planned else None,
                     )
                 )
             else:

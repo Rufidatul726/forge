@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -161,6 +161,7 @@ class PlanExecution(BaseModel):
 
     plan: ImplementationPlan
     steps: list[PlanStepExecution]
+    revision_count: int = 0
 
     @classmethod
     def start(cls, plan: ImplementationPlan) -> "PlanExecution":
@@ -168,6 +169,38 @@ class PlanExecution(BaseModel):
 
     def _state(self, step_id: str) -> PlanStepExecution:
         return next(state for state in self.steps if state.step_id == step_id)
+
+    def revise(
+        self,
+        candidate: ImplementationPlan,
+        *,
+        observed_paths: Iterable[str],
+        observed_symbols: Iterable[str],
+        approve: Callable[[ImplementationPlan], bool],
+    ) -> bool:
+        """Approve one append-only revision while preserving earlier execution states.
+
+        Prior steps must remain byte-for-byte equivalent. This prevents a
+        revision from retroactively relabeling an existing operation or
+        removing a dependency. Approval never grants tool permissions.
+        """
+        if self.revision_count >= 1:
+            raise PlanValidationError("Plan revision limit reached.")
+        candidate = ImplementationPlan.model_validate(candidate.model_dump())
+        candidate.validate_repository_facts(observed_paths, observed_symbols)
+        previous = self.plan.steps
+        if len(candidate.steps) <= len(previous) or candidate.steps[:len(previous)] != previous:
+            raise PlanValidationError("A revision must preserve prior steps and append new steps.")
+        old_metadata = self.plan.model_dump(exclude={"steps"})
+        new_metadata = candidate.model_dump(exclude={"steps"})
+        if old_metadata != new_metadata:
+            raise PlanValidationError("A revision must preserve existing plan metadata.")
+        if approve(candidate) is not True:
+            return False
+        self.steps.extend(PlanStepExecution(step_id=step.id) for step in candidate.steps[len(previous):])
+        self.plan = candidate
+        self.revision_count += 1
+        return True
 
     def step_for_write(self, path: str) -> tuple[PlanStep | None, str | None]:
         path = _normalize_path(path)
