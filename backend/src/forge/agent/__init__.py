@@ -23,6 +23,14 @@ from forge.agent.service import (
     AgentToolCall,
     AgentToolOutcome,
 )
+from forge.agent.planning import (
+    ImplementationPlan,
+    PlanFinding,
+    PlanPreparationResult,
+    PlanStep,
+    PlanValidationError,
+    parse_implementation_plan,
+)
 
 __all__ = [
     "AgentService",
@@ -30,6 +38,11 @@ __all__ = [
     "AgentTaskResult",
     "AgentToolCall",
     "AgentToolOutcome",
+    "ImplementationPlan",
+    "PlanFinding",
+    "PlanPreparationResult",
+    "PlanStep",
+    "PlanValidationError",
     "ExecutionPolicy",
     "ExecutionPolicyConfig",
     "load_execution_policy_config",
@@ -42,4 +55,5 @@ __all__ = [
     "ToolRegistry",
     "WriteFileArgs",
     "create_default_registry",
+    "parse_implementation_plan",
 ]

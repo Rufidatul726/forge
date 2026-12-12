@@ -26,6 +26,7 @@ from forge.intelligence.retrieval import (
 )
 from forge.intelligence.scanner import is_test_file
 from forge.agent.research import ResearchDiagnostics, prepare_research_context, _extract_package_version, task_requires_research
+from forge.agent.planning import PlanPreparationResult, PlanValidationError, parse_implementation_plan
 from forge.research import ResearchService
 from forge.providers import ModelProvider
 from forge.providers.models import (
@@ -106,6 +107,70 @@ class AgentService:
     @property
     def checkpoint_manager(self) -> CheckpointManager:
         return self._checkpoint_manager
+
+    async def prepare_implementation_plan(self, task: AgentTaskRequest) -> PlanPreparationResult:
+        """Create one validated plan from existing bounded context.
+
+        This is deliberately separate from ``run_autonomous``: a plan is not
+        execution authority, and callers must retain the existing approval and
+        policy flow before dispatching any mutating tool.
+        """
+        built_context, context, _diagnostics = await self._build_context_with_research(task)
+        observed_paths = sorted(self._context_paths(built_context))
+        observed_symbols = sorted(self._observed_symbols(observed_paths))
+        prompt = (
+            "Produce a concise implementation plan for the user task. Return ONLY one JSON object. "
+            "Use repository paths only from the supplied context; do not invent paths or symbols. "
+            "Put facts supported by context in repository_findings with kind 'observed'; put unknowns in "
+            "assumptions, uncertainties, or findings with kind 'uncertainty'. Small tasks need few steps. "
+            "Each step ID must be step-1, step-2, and so on. Each path in steps or findings must be an exact "
+            "supplied repository path. Verification entries must be descriptions of checks, not claims that they ran.\n\n"
+            "Required JSON shape:\n"
+            '{"task_summary":"...","requirements":["..."],"acceptance_criteria":["..."],'
+            '"repository_findings":[{"kind":"observed","detail":"...","path":"...","symbol":"..."}],'
+            '"steps":[{"id":"step-1","summary":"...","paths":["..."],"symbols":["..."],'
+            '"depends_on":[],"verification":["..."]}],"risks":["..."],"assumptions":["..."],"uncertainties":["..."]}\n\n'
+            f"Supplied repository paths: {json.dumps(observed_paths)}\n\n{context}"
+            f"\n\nObserved symbols: {json.dumps(observed_symbols)}"
+        )
+        messages = [
+            ChatMessage(role="system", content="You are Forge's planning component. Follow the requested JSON schema exactly."),
+            ChatMessage(role="user", content=prompt),
+        ]
+        errors: list[str] = []
+        for attempt in range(2):
+            response = await self._provider.generate(
+                GenerationRequest(model=task.model, messages=messages, max_tokens=task.max_tokens)
+            )
+            if response.tool_calls:
+                error = "Plan generation must not invoke tools."
+            else:
+                try:
+                    plan = parse_implementation_plan(response.content, observed_paths, observed_symbols)
+                    return PlanPreparationResult(
+                        plan=plan,
+                        observed_paths=observed_paths,
+                        observed_symbols=observed_symbols,
+                        errors=errors,
+                        repaired=attempt == 1,
+                    )
+                except PlanValidationError as exc:
+                    error = str(exc)
+            errors.append(error)
+            if attempt == 0:
+                messages.extend([
+                    ChatMessage(role="assistant", content=response.content or "(no plan returned)"),
+                    ChatMessage(role="user", content=(
+                        f"The proposed plan was rejected: {error} Return one corrected JSON object only. "
+                        f"Allowed repository paths are exactly: {json.dumps(observed_paths)}"
+                    )),
+                ])
+        return PlanPreparationResult(
+            observed_paths=observed_paths,
+            observed_symbols=observed_symbols,
+            errors=errors,
+            repaired=True,
+        )
 
     async def run_autonomous(
         self,
@@ -524,6 +589,29 @@ class AgentService:
         """Return paths supplied to the model as repository context."""
         return {AgentService._normalize_path(item.path) for item in built_context.manifest.included_items
                 if item.path not in {"PROJECT_INSTRUCTIONS", "REPOSITORY_MAP"} and AgentService._normalize_path(item.path)}
+
+    def _observed_symbols(self, observed_paths: list[str]) -> set[str]:
+        """Extract conservative definition names from already supplied files.
+
+        This is a planning guard, not a replacement for M3's language-aware
+        symbol index. It intentionally accepts only definition-shaped text
+        present in the planning context, which prevents a generated plan from
+        naming a symbol not actually observed by this task.
+        """
+        symbols: set[str] = set()
+        definition = re.compile(
+            r"^\s*(?:async\s+def|def|class|function|interface|type)\s+([A-Za-z_$][\w$]*)"
+            r"|^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>",
+            re.MULTILINE,
+        )
+        for path in observed_paths:
+            try:
+                content = self._workspace.read_text(path)
+            except WorkspaceError:
+                continue
+            for match in definition.finditer(content):
+                symbols.update(part for part in match.groups() if part)
+        return symbols
 
     @staticmethod
     def _inspected_paths(outcomes: list[AgentToolOutcome]) -> set[str]:

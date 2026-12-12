@@ -992,6 +992,45 @@ def context_command(
     )
 
 
+@app.command("plan")
+def plan_command(
+    task_text: str = typer.Argument(..., help="Repository task to plan without executing."),
+    model: str | None = typer.Option(None, "--model", help="Select a model provider."),
+) -> None:
+    """Generate and validate a repository-grounded implementation plan."""
+    root = resolve_workspace(Path("."))
+    settings = ForgeSettings()
+    if model:
+        settings.default_model = model
+    model_name = {
+        "ollama": "qwen2.5-coder:7b",
+        "gemini": settings.gemini_model,
+        "openrouter": settings.openrouter_model,
+    }.get(settings.default_model, settings.default_model)
+    try:
+        provider = get_provider(settings.default_model, settings)
+        prepared = asyncio.run(
+            AgentService(root, provider).prepare_implementation_plan(
+                AgentTaskRequest(
+                    model=model_name,
+                    messages=[ChatMessage(role="user", content=task_text)],
+                )
+            )
+        )
+    except (ProviderError, WorkspaceError, ValueError) as error:
+        console.print(f"[red]Could not prepare plan:[/] {getattr(error, 'public_message', str(error))}")
+        raise typer.Exit(code=1) from error
+    if prepared.plan is None:
+        console.print("[red]Forge rejected the generated plan.[/]")
+        for error in prepared.errors:
+            console.print(f"[dim]- {error}[/]")
+        raise typer.Exit(code=1)
+    console.print_json(prepared.plan.model_dump_json(indent=2))
+    if prepared.repaired:
+        console.print("[dim]The initial plan was rejected and corrected once.[/]")
+    console.print("[dim]This plan is advisory; it does not authorize file writes or commands.[/]")
+
+
 @app.command("checkpoints")
 def checkpoints_command(
     workspace: Path = typer.Option(Path("."), "-w", "--workspace", help="Path to workspace root."),

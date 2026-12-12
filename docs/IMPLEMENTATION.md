@@ -4,6 +4,12 @@ This document is the implementation checklist and handoff point for the project.
 
 ## Current status
 
+### M4.5 in progress
+
+- [x] Add provider-neutral implementation-plan models with strict schema and dependency validation.
+- [x] Add bounded plan preparation over existing repository context, including rejection of unobserved repository paths and one no-tools repair attempt for malformed provider output.
+- [ ] Bind approved plan steps to mutating tool operations, record execution states, select and classify verification, and add deterministic execution-quality evaluation.
+
 ### Completed foundation
 
 - [x] Separate Python backend and JavaScript frontend directories.

@@ -106,6 +106,7 @@ uv run --project backend forge map
 uv run --project backend forge references User
 uv run --project backend forge explain src/example.py
 uv run --project backend forge context "Add validation to user registration"
+uv run --project backend forge plan "Add validation to user registration"
 ```
 
 `forge models` checks configured providers and lists available models. Set `OLLAMA_HOST` in `backend/.env.local` if Ollama is not using its default local address.
@@ -121,6 +122,8 @@ uv run --project backend forge context "Add validation to user registration"
 `forge explain <path>` inspects a file, summarizing its symbols, imports, incoming calls, and related test suites.
 
 `forge context <task>` runs task-oriented context retrieval with explainable relevance scoring, keyword matching, test correlation, Git change boosting, and hard token-budget enforcement with manifest reporting.
+
+`forge plan <task>` creates a concise, provider-neutral implementation plan from bounded repository context. Forge validates its JSON structure and rejects proposed repository paths that were not supplied in that context; it permits one no-tools correction for malformed output. The result is advisory only: it neither modifies files nor authorizes a later write or command.
 
 `forge files`, `forge read`, and `forge search` provide bounded access to the selected workspace. `forge write` shows a diff and requires explicit confirmation before atomically creating or replacing a file. It refuses sensitive paths, symlinks, parent traversal, and paths outside the workspace. Pass `--session <32-character-id>` to record approved, hash-only workspace change metadata in an existing session. Do not pass secrets as command-line content because shells may retain command history.
 
