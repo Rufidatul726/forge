@@ -3,8 +3,15 @@ import json
 
 from forge.cli import app
 from typer.testing import CliRunner
+import pytest
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def configured_ollama_model(monkeypatch):
+    """Keep CLI mock tests independent of a developer's local model list."""
+    monkeypatch.setenv("OLLAMA_MODEL", "test-ollama")
 
 
 def test_help():
@@ -101,7 +108,7 @@ def test_prompt_uses_configured_ollama_model(tmp_path, monkeypatch):
     assert "ok" in result.stdout
 
 
-def test_ollama_cli_model_is_discovered_when_not_configured():
+def test_ollama_cli_model_is_discovered_when_not_configured(monkeypatch):
     from forge.cli import _resolve_cli_model_name
     from forge.config import ForgeSettings
 
@@ -109,6 +116,7 @@ def test_ollama_cli_model_is_discovered_when_not_configured():
         async def list_models(self):
             return ["local-coder:small", "local-coder:large"]
 
+    monkeypatch.delenv("OLLAMA_MODEL")
     settings = ForgeSettings(_env_file=None, default_model="ollama")
     selected = asyncio.run(_resolve_cli_model_name("ollama", FakeProvider(), settings))
     assert selected == "local-coder:small"

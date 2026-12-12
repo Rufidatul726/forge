@@ -11,6 +11,12 @@ from forge.agent import (
 from forge.providers.models import ChatMessage, GenerationResult, ToolCall
 
 
+@pytest.fixture(autouse=True)
+def configured_ollama_model(monkeypatch):
+    """Keep CLI mock tests independent of a developer's local model list."""
+    monkeypatch.setenv("OLLAMA_MODEL", "test-ollama")
+
+
 def run(coro):
     return asyncio.run(coro)
 
