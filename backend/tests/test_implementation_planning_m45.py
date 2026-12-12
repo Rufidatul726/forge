@@ -323,3 +323,43 @@ def test_command_failure_retains_stderr_when_stdout_is_large(tmp_path):
     assert outcome.command_status == "nonzero_exit"
     assert outcome.command_output_truncated
     assert "specific failure" in outcome.result
+
+
+def test_command_retry_limit_stops_following_tools_in_same_batch(tmp_path):
+    from forge.execution.commands import CommandResult
+
+    class Runner:
+        def __init__(self):
+            self.calls = 0
+
+        async def run(self, *args, **kwargs):
+            self.calls += 1
+            return CommandResult(executable="pytest", working_directory=".", exit_code=1, stdout="failed", stderr="", stdout_truncated=False, stderr_truncated=False, timed_out=False, duration_ms=1)
+
+    class Provider:
+        def __init__(self):
+            self.calls = 0
+
+        async def generate(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                return GenerationResult(model=request.model, tool_calls=[
+                    ToolCall(name="run_command", arguments={"argv": ["pytest"]}),
+                    ToolCall(name="run_command", arguments={"argv": ["pytest"], "timeout_seconds": 60}),
+                    ToolCall(name="run_command", arguments={"argv": ["pytest"]}),
+                    ToolCall(name="write_file", arguments={"path": "unexpected.py", "content": "changed"}),
+                ])
+            assert not request.tools
+            return GenerationResult(model=request.model, content="Checks failed.")
+
+    runner = Runner()
+    result = run(AgentService(tmp_path, Provider(), command_runner=runner).run_autonomous(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Run checks")]),
+        approve_write=lambda _: True, approve_command=lambda _: True,
+    ))
+    assert runner.calls == 2
+    assert result.recovery_limit_reached
+    assert result.tool_outcomes[2].command_status == "recovery_limit"
+    assert not result.tool_outcomes[3].ok
+    assert not (tmp_path / "unexpected.py").exists()
+    assert "verification may be unresolved" in result.generation.content

@@ -43,6 +43,8 @@ MAX_CONTEXT_FILES = 10
 MAX_CONTEXT_FILE_CHARS = 12_000
 MAX_CONTEXT_CHARS = 60_000
 MAX_AGENT_STEPS = 8
+MAX_COMMAND_ATTEMPTS = 8
+MAX_IDENTICAL_COMMAND_ATTEMPTS = 2
 
 
 class AgentTaskRequest(BaseModel):
@@ -92,6 +94,7 @@ class AgentTaskResult(BaseModel):
     # read-only HTTP response contract unchanged.
     research_diagnostics: dict[str, Any] = Field(default_factory=dict, exclude=True)
     plan_execution: PlanExecution | None = Field(default=None, exclude=True)
+    recovery_limit_reached: bool = Field(default=False, exclude=True)
 
 
 class AgentService:
@@ -292,6 +295,9 @@ class AgentService:
         # state during one task. Memoize it so a model retry does not spend its
         # limited tool turns before it can produce the final synthesis.
         read_only_tool_results: dict[str, Any] = {}
+        command_attempts: dict[str, int] = {}
+        command_attempt_count = 0
+        recovery_limit_reached = False
 
         # Record the fixed budget.  If explicitly requested files have all
         # been observed, stop tool use early and reserve the next turn for
@@ -364,7 +370,16 @@ class AgentService:
                 if call.name in {"list_files", "read_file", "search_text", "search_symbols", "inspect_research"}:
                     tool_key = json.dumps([call.name, call.arguments], sort_keys=True, separators=(",", ":"), default=str)
                 reused = tool_key is not None and tool_key in read_only_tool_results
-                if reused:
+                command_key = None
+                if call.name == "run_command":
+                    command_key = json.dumps([call.arguments.get("argv"), call.arguments.get("cwd", ".")], sort_keys=True, separators=(",", ":"), default=str)
+                    if command_attempt_count >= MAX_COMMAND_ATTEMPTS or command_attempts.get(command_key, 0) >= MAX_IDENTICAL_COMMAND_ATTEMPTS:
+                        recovery_limit_reached = True
+                if recovery_limit_reached:
+                    all_repeated = False
+                    from forge.providers.models import ToolResult
+                    tool_result = ToolResult(name=call.name, ok=False, content="Command attempt limit reached; no further tools were executed. Verification may be unresolved.", command_status="recovery_limit" if call.name == "run_command" else None)
+                elif reused:
                     original = read_only_tool_results[tool_key]
                     tool_result = original.model_copy(update={
                         "content": "Reused result of an identical read-only tool call; no additional inspection was performed.\n" + original.content
@@ -379,13 +394,16 @@ class AgentService:
                     tool_result = ToolResult(name=call.name, ok=False, content="Before requesting a write, provide a plan citing supplied documentation, or explicitly acknowledge unavailable evidence.")
                 else:
                     all_repeated = False
+                    if command_key is not None:
+                        command_attempt_count += 1
+                        command_attempts[command_key] = command_attempts.get(command_key, 0) + 1
                     tool_result = await dispatcher.dispatch(call)
                     if call.name in {"write_file", "run_command"}:
                         read_only_tool_results.clear()
                     if tool_key is not None:
                         read_only_tool_results[tool_key] = tool_result
                 step_state = None
-                if plan_execution is not None and planned_step is not None and call.name == "write_file":
+                if not recovery_limit_reached and plan_execution is not None and planned_step is not None and call.name == "write_file":
                     step_state = plan_execution.record_write(planned_step, str(call.arguments["path"]), ok=tool_result.ok, result=tool_result.content)
                 outcomes.append(
                     AgentToolOutcome(
@@ -412,6 +430,8 @@ class AgentService:
                     )
                 )
 
+            if recovery_limit_reached:
+                break
             if all_repeated:
                 research_diagnostics.stopped_for_repeated_tools = True
                 break
@@ -423,7 +443,7 @@ class AgentService:
 
         # Max steps reached: prompt provider for a concise summary without tools
         research_diagnostics.synthesis_reserved = completed_requested_inspection
-        research_diagnostics.step_limit_reached = not (research_diagnostics.stopped_for_repeated_tools or completed_requested_inspection)
+        research_diagnostics.step_limit_reached = not (research_diagnostics.stopped_for_repeated_tools or completed_requested_inspection or recovery_limit_reached)
         final_response = await self._provider.generate(
             GenerationRequest(
                 model=task.model,
@@ -431,7 +451,7 @@ class AgentService:
                     *messages,
                     ChatMessage(
                         role="user",
-                        content=("Repeated tool requests returned no new information. " if research_diagnostics.stopped_for_repeated_tools else "Requested repository inspection is complete; reserve this turn for synthesis. " if completed_requested_inspection else "The tool step limit was reached. ") + "Return only a concise summary "
+                        content=("The command attempt limit was reached; verification may be unresolved. " if recovery_limit_reached else "Repeated tool requests returned no new information. " if research_diagnostics.stopped_for_repeated_tools else "Requested repository inspection is complete; reserve this turn for synthesis. " if completed_requested_inspection else "The tool step limit was reached. ") + "Return only a concise summary "
                         "of completed work and remaining blocked work, including repository paths inspected and concrete verification commands when available. Cite supplied evidence for external claims; "
                         "otherwise state uncertainty or ask a focused clarification question.",
                     ),
@@ -440,6 +460,8 @@ class AgentService:
             )
         )
         final_response = await self._repair_research_answer(task, messages, final_response, research_diagnostics, self._observed_paths(built_context, outcomes), context_paths=self._context_paths(built_context), inspected_paths=self._inspected_paths(outcomes))
+        if recovery_limit_reached:
+            final_response = final_response.model_copy(update={"content": (final_response.content or "")[:63_800] + "\n\nCommand attempt limit reached; verification may be unresolved."})
         included_paths = [
             item.path
             for item in built_context.manifest.included_items
@@ -454,6 +476,7 @@ class AgentService:
             context_manifest=built_context.manifest,
             research_diagnostics=research_diagnostics.__dict__,
             plan_execution=plan_execution,
+            recovery_limit_reached=recovery_limit_reached,
         )
 
     async def run_loop(

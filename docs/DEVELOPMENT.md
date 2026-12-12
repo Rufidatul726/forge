@@ -197,6 +197,8 @@ Planned CLI runs display actual command results, including exit status, timeouts
 
 Command outcome categories distinguish approval denial, policy rejection, invalid requests, startup failure, timeout, zero exit, and nonzero exit. They use execution metadata and typed errors; they do not infer whether a nonzero exit reflects the change, an existing baseline, dependencies, or the environment. Bounded capture reserves space for both stdout and stderr.
 
+Agent tasks allow at most eight command dispatch attempts in total and at most two attempts for identical argument vectors and working directory, regardless of timeout changes. The limit includes denied and invalid dispatches. When exceeded, remaining calls in the batch are blocked and the agent is asked to summarize without tools. This is an attempt bound, not automatic diagnosis or repair; it does not establish that a previous failure was related to the change. Each permitted command still requires the configured approval.
+
 From the repository root:
 
 ```powershell

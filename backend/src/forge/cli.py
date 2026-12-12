@@ -348,6 +348,8 @@ def main(
                     },
                 )
             store.append_outcome(session_id, "research", result.research_diagnostics)
+            if result.recovery_limit_reached:
+                store.append_outcome(session_id, "recovery_limit", {"reached": True})
             if result.plan_execution is not None:
                 plan_states = [step.model_dump(mode="json") for step in result.plan_execution.steps]
                 store.append_outcome(session_id, "plan_execution", {"steps": plan_states})
