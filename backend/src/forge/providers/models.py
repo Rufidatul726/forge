@@ -31,6 +31,7 @@ class ToolResult(BaseModel):
     command_exit_code: int | None = Field(default=None, exclude=True)
     command_timed_out: bool | None = Field(default=None, exclude=True)
     command_output_truncated: bool = Field(default=False, exclude=True)
+    command_status: str | None = Field(default=None, exclude=True)
 
 
 class AssistantMessage(BaseModel):

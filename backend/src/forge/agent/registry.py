@@ -20,6 +20,7 @@ from forge.agent.schemas import (
 from forge.context import CheckpointManager, Workspace, WorkspaceError
 from forge.context.workspace import WriteProposal
 from forge.execution import CommandError, CommandProposal, CommandRunner
+from forge.execution.commands import CommandExecutionError, CommandPermissionDeniedError, CommandPolicyError, CommandValidationError
 from forge.providers.models import ToolDefinition, ToolResult
 from forge.research import (
     FetcherError,
@@ -239,24 +240,32 @@ async def _handle_run_command(args: RunCommandArgs, ctx: ToolExecutionContext) -
             cwd=args.cwd,
             timeout_seconds=args.timeout_seconds,
         )
+        stdout = result.stdout[:31_000]
+        stderr = result.stderr[:31_000]
         result_text = (
             f"exit_code={result.exit_code}; timed_out={str(result.timed_out).lower()}\n"
-            f"stdout:\n{result.stdout}\n"
-            f"stderr:\n{result.stderr}"
+            f"stdout:\n{stdout}\n"
+            f"stderr:\n{stderr}"
         )
         return ToolResult(
             name="run_command",
             ok=result.exit_code == 0 and not result.timed_out,
-            content=result_text[:64_000],
+            content=result_text,
             command_exit_code=result.exit_code,
             command_timed_out=result.timed_out,
-            command_output_truncated=result.stdout_truncated or result.stderr_truncated or len(result_text) > 64_000,
+            command_output_truncated=result.stdout_truncated or result.stderr_truncated or len(stdout) != len(result.stdout) or len(stderr) != len(result.stderr),
+            command_status="timed_out" if result.timed_out else "passed" if result.exit_code == 0 else "nonzero_exit",
         )
     except (CommandError, ValueError) as error:
         return ToolResult(
             name="run_command",
             ok=False,
             content=getattr(error, "public_message", str(error)),
+            command_status=("approval_denied" if isinstance(error, CommandPermissionDeniedError)
+                            else "policy_blocked" if isinstance(error, CommandPolicyError)
+                            else "start_failed" if isinstance(error, CommandExecutionError)
+                            else "invalid_request" if isinstance(error, (CommandValidationError, ValueError))
+                            else "not_started"),
         )
 
 

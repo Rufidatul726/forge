@@ -10,6 +10,7 @@ This document is the implementation checklist and handoff point for the project.
 - [x] Add bounded plan preparation over existing repository context, including rejection of unobserved repository paths and one no-tools repair attempt for malformed provider output.
 - [x] Bind explicitly supplied approved plans to `write_file` paths and record pending/completed/failed step state from actual tool results while preserving policy, approval, and checkpoint enforcement.
 - [x] Preserve command exit, timeout, and truncation metadata and display actual command outcomes in planned CLI runs; denied commands are not reported as executed.
+- [x] Classify command outcomes using typed execution evidence and preserve bounded stdout and stderr; nonzero-exit root cause remains unknown.
 - [x] Include user task messages in planning input and reject unobserved path references, file-mismatched structured symbols, and unavailable research citation labels in plans.
 - [x] Suggest bounded verification candidates for observed Python tests when a nearby `pyproject.toml` declares pytest, or an observed npm package declares a test script and lockfile. Candidates are not executed automatically.
 - [ ] Improve symbol coverage and detect unsupported free-text symbol claims; lexical path and citation checks cannot establish semantic claim support.

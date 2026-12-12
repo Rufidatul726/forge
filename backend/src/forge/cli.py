@@ -364,6 +364,10 @@ def main(
                             status = f"exit code {outcome.command_exit_code}"
                         if outcome.command_output_truncated:
                             status += "; output truncated"
+                        if outcome.command_status:
+                            status += f"; category: {outcome.command_status}"
+                        if outcome.command_status == "nonzero_exit":
+                            status += "; cause and relation to changes unknown"
                         console.print(Text(f"{outcome.command_argv!r}: {status}\n{outcome.result}"))
                 else:
                     console.print("No commands were run; verification remains unconfirmed.")

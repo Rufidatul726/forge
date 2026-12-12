@@ -29,6 +29,7 @@ class ToolDispatcher:
                 name=tool_call.name,
                 ok=False,
                 content=f"Invalid arguments for tool '{tool_call.name}': {exc}",
+                command_status="invalid_request" if tool_call.name == "run_command" else None,
             )
 
         # Check execution policy
@@ -41,6 +42,7 @@ class ToolDispatcher:
                 name=tool_call.name,
                 ok=False,
                 content=reason or f"Tool '{tool_call.name}' is not permitted by current execution policy.",
+                command_status="policy_blocked" if tool_call.name == "run_command" else None,
             )
 
         # Execute handler
@@ -54,4 +56,5 @@ class ToolDispatcher:
             command_exit_code=result.command_exit_code,
             command_timed_out=result.command_timed_out,
             command_output_truncated=result.command_output_truncated,
+            command_status=result.command_status,
         )

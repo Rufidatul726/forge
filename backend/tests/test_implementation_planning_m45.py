@@ -291,6 +291,35 @@ def test_command_outcome_preserves_failure_and_denial(tmp_path):
     ))
     first, second = result.tool_outcomes
     assert not first.ok and first.command_exit_code == 3
+    assert first.command_status == "nonzero_exit"
     assert first.command_timed_out is False and "failure detail" in first.result
     assert not second.ok and second.command_exit_code is None
+    assert second.command_status == "approval_denied"
     assert second.command_timed_out is None and "not approved" in second.result
+
+
+def test_command_failure_retains_stderr_when_stdout_is_large(tmp_path):
+    from forge.execution.commands import CommandResult
+
+    class Runner:
+        async def run(self, *args, **kwargs):
+            return CommandResult(executable="python", working_directory=".", exit_code=1, stdout="x" * 100_000, stderr="specific failure", stdout_truncated=False, stderr_truncated=False, timed_out=False, duration_ms=1)
+
+    class Provider:
+        def __init__(self):
+            self.turn = 0
+
+        async def generate(self, request):
+            self.turn += 1
+            if self.turn == 1:
+                return GenerationResult(model=request.model, tool_calls=[ToolCall(name="run_command", arguments={"argv": ["python", "--version"]})])
+            return GenerationResult(model=request.model, content="Command failed.")
+
+    result = run(AgentService(tmp_path, Provider(), command_runner=Runner()).run_autonomous(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Run check")]),
+        approve_write=lambda _: False, approve_command=lambda _: True,
+    ))
+    outcome = result.tool_outcomes[0]
+    assert outcome.command_status == "nonzero_exit"
+    assert outcome.command_output_truncated
+    assert "specific failure" in outcome.result

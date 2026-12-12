@@ -195,6 +195,8 @@ The optional `forge --agent --planned -p "..."` workflow prepares and displays a
 
 Planned CLI runs display actual command results, including exit status, timeouts, and output truncation. Denied or invalid commands are identified as not executed. Commands are not automatically classified as tests, and a nonzero exit is not assumed to be caused by the change. Command output is bounded and may be sensitive; review it before sharing.
 
+Command outcome categories distinguish approval denial, policy rejection, invalid requests, startup failure, timeout, zero exit, and nonzero exit. They use execution metadata and typed errors; they do not infer whether a nonzero exit reflects the change, an existing baseline, dependencies, or the environment. Bounded capture reserves space for both stdout and stderr.
+
 From the repository root:
 
 ```powershell
