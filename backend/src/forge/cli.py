@@ -76,6 +76,21 @@ def resolve_workspace(path: Path) -> Path:
     return resolved
 
 
+async def _resolve_cli_model_name(provider_name: str, provider: Any, settings: ForgeSettings) -> str:
+    """Resolve the concrete model ID without assuming an Ollama installation."""
+    if provider_name == "ollama":
+        if settings.ollama_model:
+            return settings.ollama_model
+        models = await provider.list_models()
+        if not models:
+            raise ValueError("Ollama reports no installed models. Install one or set OLLAMA_MODEL.")
+        return models[0]
+    return {
+        "gemini": settings.gemini_model,
+        "openrouter": settings.openrouter_model,
+    }.get(provider_name, provider_name)
+
+
 def _inspection_trace(result: Any) -> dict[str, Any]:
     return {
         "context_paths": [
@@ -237,13 +252,9 @@ def main(
                 border_style="cyan",
             )
         )
-        model_name = {
-            "ollama": settings.ollama_model,
-            "gemini": settings.gemini_model,
-            "openrouter": settings.openrouter_model,
-        }.get(settings.default_model, settings.default_model)
         try:
             provider = get_provider(settings.default_model, settings)
+            model_name = asyncio.run(_resolve_cli_model_name(settings.default_model, provider, settings))
             task_messages = [ChatMessage(role="user", content=prompt)]
             store = SessionStore(root)
 
@@ -1082,13 +1093,9 @@ def plan_command(
     settings = ForgeSettings()
     if model:
         settings.default_model = model
-    model_name = {
-        "ollama": settings.ollama_model,
-        "gemini": settings.gemini_model,
-        "openrouter": settings.openrouter_model,
-    }.get(settings.default_model, settings.default_model)
     try:
         provider = get_provider(settings.default_model, settings)
+        model_name = asyncio.run(_resolve_cli_model_name(settings.default_model, provider, settings))
         prepared = asyncio.run(
             AgentService(root, provider).prepare_implementation_plan(
                 AgentTaskRequest(

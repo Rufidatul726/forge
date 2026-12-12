@@ -27,7 +27,7 @@ Backend environment variables:
 | `GEMINI_API_KEY` | empty | Gemini credential for the Gemini REST adapter |
 | `OPENROUTER_API_KEY` | empty | OpenRouter credential for the OpenRouter REST adapter |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama endpoint |
-| `OLLAMA_MODEL` | `qwen2.5-coder:7b` | Ollama model ID used by CLI prompts and plan generation |
+| `OLLAMA_MODEL` | empty | Optional Ollama model ID; CLI prompts and plans otherwise use the first installed model returned by Ollama |
 | `DEFAULT_MODEL` | `ollama` | Generation provider: `ollama`, `gemini`, or `openrouter` |
 | `AGENT_WORKSPACE_ROOT` | empty | Required server-side workspace root for read-only `POST /api/v1/agent/tasks` |
 | `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated allowed browser origins |

@@ -40,7 +40,9 @@ class ForgeSettings(BaseSettings):
     agent_research_max_chars_per_source: int = 6_000
     agent_research_context_max_tokens: int = 1_200
     ollama_host: str = "http://127.0.0.1:11434"
-    ollama_model: str = "qwen2.5-coder:7b"
+    # When unset, CLI workflows discover the first model exposed by Ollama.
+    # An explicit value remains useful where a deterministic model is needed.
+    ollama_model: str | None = None
     default_model: str = "ollama"
     gemini_model: str = "gemini-3.1-flash-lite"
     # Use OpenRouter's explicitly zero-priced route by default.  Selecting
@@ -74,9 +76,16 @@ class ForgeSettings(BaseSettings):
     def empty_api_key_is_unset(cls, value: object) -> object:
         return None if value == "" else value
 
+    @field_validator("ollama_model", mode="before")
+    @classmethod
+    def empty_ollama_model_is_unset(cls, value: object) -> object:
+        return None if value is None or value == "" else value
+
     @field_validator("ollama_model", "gemini_model", "openrouter_model")
     @classmethod
-    def validate_model_name(cls, value: str) -> str:
+    def validate_model_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         value = value.strip()
         if not value or len(value) > 255:
             raise ValueError("Cloud model name must contain 1-255 characters")

@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 from forge.cli import app
@@ -98,6 +99,19 @@ def test_prompt_uses_configured_ollama_model(tmp_path, monkeypatch):
     result = runner.invoke(app, ["--model", "ollama", "-p", "Explain this repository"])
     assert result.exit_code == 0
     assert "ok" in result.stdout
+
+
+def test_ollama_cli_model_is_discovered_when_not_configured():
+    from forge.cli import _resolve_cli_model_name
+    from forge.config import ForgeSettings
+
+    class FakeProvider:
+        async def list_models(self):
+            return ["local-coder:small", "local-coder:large"]
+
+    settings = ForgeSettings(_env_file=None, default_model="ollama")
+    selected = asyncio.run(_resolve_cli_model_name("ollama", FakeProvider(), settings))
+    assert selected == "local-coder:small"
 
 
 def test_prompt_writes_repeatable_acceptance_record(tmp_path, monkeypatch):
