@@ -350,6 +350,21 @@ def main(
                 plan_states = [step.model_dump(mode="json") for step in result.plan_execution.steps]
                 store.append_outcome(session_id, "plan_execution", {"steps": plan_states})
                 console.print(Panel(Text(json.dumps(plan_states, indent=2)), title="Planned write outcomes"))
+                command_outcomes = [outcome for outcome in result.tool_outcomes if outcome.name == "run_command"]
+                if command_outcomes:
+                    console.print("Command results (these are not automatically classified as tests):")
+                    for outcome in command_outcomes:
+                        if outcome.command_timed_out is None:
+                            status = "not executed"
+                        elif outcome.command_timed_out:
+                            status = "timed out"
+                        else:
+                            status = f"exit code {outcome.command_exit_code}"
+                        if outcome.command_output_truncated:
+                            status += "; output truncated"
+                        console.print(Text(f"{outcome.command_argv!r}: {status}\n{outcome.result}"))
+                else:
+                    console.print("No commands were run; verification remains unconfirmed.")
             console.print(result.generation.content, markup=False)
             if acceptance_record is not None:
                 written = _write_acceptance_record(

@@ -28,6 +28,9 @@ class ToolResult(BaseModel):
     # deliberately separate from content: tool output can contain source code,
     # URLs, and prose which must not become repository-path provenance.
     observed_paths: list[str] = Field(default_factory=list, exclude=True)
+    command_exit_code: int | None = Field(default=None, exclude=True)
+    command_timed_out: bool | None = Field(default=None, exclude=True)
+    command_output_truncated: bool = Field(default=False, exclude=True)
 
 
 class AssistantMessage(BaseModel):

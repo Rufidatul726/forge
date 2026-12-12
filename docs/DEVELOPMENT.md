@@ -189,6 +189,8 @@ Sources record the requested version, any single version detected in a `v`-prefi
 
 The optional `forge --agent --planned -p "..."` workflow prepares and displays a plan, asks for explicit plan approval, and persists step outcomes in the session. It supports normal policy only; plan approval does not authorize individual writes or commands. A completed step records successful planned file operations, not semantic completion or verification.
 
+Planned CLI runs display actual command results, including exit status, timeouts, and output truncation. Denied or invalid commands are identified as not executed. Commands are not automatically classified as tests, and a nonzero exit is not assumed to be caused by the change. Command output is bounded and may be sensitive; review it before sharing.
+
 From the repository root:
 
 ```powershell

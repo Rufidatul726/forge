@@ -226,3 +226,27 @@ def test_planned_cli_approved_write_creates_checkpoint(tmp_path, monkeypatch):
     rollback = CheckpointManager(tmp_path).rollback(session_id)
     assert rollback.restored == ["app.py"]
     assert (tmp_path / "app.py").read_text(encoding="utf-8") == original
+
+
+def test_command_outcome_preserves_failure_and_denial(tmp_path):
+    class Provider:
+        def __init__(self):
+            self.turn = 0
+
+        async def generate(self, request):
+            self.turn += 1
+            if self.turn <= 2:
+                return GenerationResult(model=request.model, tool_calls=[ToolCall(name="run_command", arguments={"argv": ["python", "-c", "import sys; print('failure detail'); sys.exit(3)"]})])
+            return GenerationResult(model=request.model, content="Commands reported.")
+
+    decisions = iter([True, False])
+    result = run(AgentService(tmp_path, Provider()).run_autonomous(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Run checks")]),
+        approve_write=lambda _: False,
+        approve_command=lambda _: next(decisions),
+    ))
+    first, second = result.tool_outcomes
+    assert not first.ok and first.command_exit_code == 3
+    assert first.command_timed_out is False and "failure detail" in first.result
+    assert not second.ok and second.command_exit_code is None
+    assert second.command_timed_out is None and "not approved" in second.result

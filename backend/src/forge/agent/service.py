@@ -72,6 +72,10 @@ class AgentToolOutcome(BaseModel):
     reused: bool = False
     plan_step_id: str | None = None
     plan_step_state: str | None = None
+    command_exit_code: int | None = None
+    command_timed_out: bool | None = None
+    command_output_truncated: bool = False
+    command_argv: list[str] | None = None
 
 
 class AgentTaskResult(BaseModel):
@@ -357,6 +361,10 @@ class AgentService:
                         reused=reused,
                         plan_step_id=planned_step.id if planned_step else None,
                         plan_step_state=step_state.value if step_state else None,
+                        command_exit_code=tool_result.command_exit_code,
+                        command_timed_out=tool_result.command_timed_out,
+                        command_output_truncated=tool_result.command_output_truncated,
+                        command_argv=call.arguments.get("argv") if call.name == "run_command" and isinstance(call.arguments.get("argv"), list) and all(isinstance(item, str) for item in call.arguments["argv"]) else None,
                     )
                 )
                 messages.append(

@@ -247,7 +247,10 @@ async def _handle_run_command(args: RunCommandArgs, ctx: ToolExecutionContext) -
         return ToolResult(
             name="run_command",
             ok=result.exit_code == 0 and not result.timed_out,
-            content=result_text,
+            content=result_text[:64_000],
+            command_exit_code=result.exit_code,
+            command_timed_out=result.timed_out,
+            command_output_truncated=result.stdout_truncated or result.stderr_truncated or len(result_text) > 64_000,
         )
     except (CommandError, ValueError) as error:
         return ToolResult(

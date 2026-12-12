@@ -51,4 +51,7 @@ class ToolDispatcher:
             ok=result.ok,
             content=result.content,
             observed_paths=result.observed_paths,
+            command_exit_code=result.command_exit_code,
+            command_timed_out=result.command_timed_out,
+            command_output_truncated=result.command_output_truncated,
         )
