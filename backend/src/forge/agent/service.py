@@ -80,6 +80,8 @@ class AgentToolOutcome(BaseModel):
     command_output_truncated: bool = False
     command_status: str | None = None
     command_argv: list[str] | None = None
+    command_cwd: str | None = None
+    write_changed: bool | None = None
 
 
 class AgentTaskResult(BaseModel):
@@ -419,6 +421,8 @@ class AgentService:
                         command_output_truncated=tool_result.command_output_truncated,
                         command_status=tool_result.command_status,
                         command_argv=call.arguments.get("argv") if call.name == "run_command" and isinstance(call.arguments.get("argv"), list) and all(isinstance(item, str) for item in call.arguments["argv"]) else None,
+                        command_cwd=call.arguments.get("cwd", ".") if call.name == "run_command" and isinstance(call.arguments.get("cwd", "."), str) else None,
+                        write_changed=tool_result.write_changed,
                     )
                 )
                 messages.append(

@@ -176,6 +176,7 @@ async def _handle_write_file(args: WriteFileArgs, ctx: ToolExecutionContext) -> 
                 f"{result.path}; bytes_written={result.bytes_written}"
             ),
             observed_paths=[str(result.path)],
+            write_changed=result.changed,
         )
     except WorkspaceError as error:
         return ToolResult(

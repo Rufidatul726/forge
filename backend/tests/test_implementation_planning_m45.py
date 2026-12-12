@@ -363,3 +363,50 @@ def test_command_retry_limit_stops_following_tools_in_same_batch(tmp_path):
     assert not result.tool_outcomes[3].ok
     assert not (tmp_path / "unexpected.py").exists()
     assert "verification may be unresolved" in result.generation.content
+
+
+def test_planned_report_distinguishes_actual_commands_and_unconfirmed_checks():
+    from forge.agent import AgentTaskResult, AgentToolOutcome, ImplementationPlan, PlanExecution, PlanStep
+    from forge.agent.reporting import planned_run_report
+
+    plan = ImplementationPlan(task_summary="Fix", steps=[PlanStep(id="step-1", summary="Change", paths=["app.py"], verification=["Run tests"])])
+    result = AgentTaskResult(
+        generation=GenerationResult(model="test", content="All tests passed."),
+        workspace_root=".", context_paths=[], plan_execution=PlanExecution.start(plan),
+        tool_outcomes=[
+            AgentToolOutcome(name="write_file", ok=True, result="unchanged", observed_paths=["app.py"], write_changed=False),
+            AgentToolOutcome(name="run_command", ok=False, result="failed", command_argv=["pytest"], command_cwd=".", command_status="nonzero_exit", command_exit_code=1),
+            AgentToolOutcome(name="run_command", ok=False, result="denied", command_argv=["pytest"], command_cwd=".", command_status="approval_denied"),
+        ],
+    )
+    report = planned_run_report(result)
+    assert report["modified_files"] == []
+    assert report["unchanged_files"] == ["app.py"]
+    assert [item["status"] for item in report["commands"]] == ["nonzero_exit", "approval_denied"]
+    assert report["planned_checks_unconfirmed"] == [{"step_id": "step-1", "description": "Run tests"}]
+    assert "All tests passed" not in str(report)
+
+
+def test_planned_cli_does_not_display_or_persist_unverified_model_success(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+    from forge.cli import app
+    from forge.sessions.store import SessionStore
+
+    (tmp_path / "app.py").write_text("def greet(): pass\n", encoding="utf-8")
+
+    class Provider:
+        def __init__(self):
+            self.calls = 0
+
+        async def generate(self, request):
+            self.calls += 1
+            return GenerationResult(model=request.model, content=plan_json() if self.calls == 1 else "All tests passed.")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("forge.cli.get_provider", lambda *_: Provider())
+    result = CliRunner().invoke(app, ["--agent", "--planned", "-p", "Update app.py"], input="y\n")
+    assert result.exit_code == 0, result.output
+    assert "All tests passed" not in result.output
+    assert "planned_checks_unconfirmed" in result.output
+    store = SessionStore(tmp_path)
+    assert "All tests passed" not in store.get(store.list()[0].id).turns[-1].content

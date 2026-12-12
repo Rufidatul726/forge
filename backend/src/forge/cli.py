@@ -325,13 +325,25 @@ def main(
                 )
             else:
                 result = asyncio.run(agent_service.run(task))
+            if result.plan_execution is not None:
+                from forge.agent.reporting import planned_run_report
+                recorded_report = planned_run_report(result)
+                session_report = dict(recorded_report)
+                session_report["commands"] = [
+                    {key: value for key, value in command.items() if key not in {"argv", "cwd"}}
+                    for command in recorded_report["commands"]
+                ]
+                session_answer = json.dumps(session_report, ensure_ascii=False)[:63_000]
+            else:
+                recorded_report = None
+                session_answer = result.generation.content
             store.append_turns(
                 session_id,
                 [ChatMessage(role="user", content=prompt)],
             )
             store.append_turns(
                 session_id,
-                [ChatMessage(role="assistant", content=result.generation.content)],
+                [ChatMessage(role="assistant", content=session_answer)],
             )
             store.append_outcome(
                 session_id,
@@ -373,7 +385,9 @@ def main(
                         console.print(Text(f"{outcome.command_argv!r}: {status}\n{outcome.result}"))
                 else:
                     console.print("No commands were run; verification remains unconfirmed.")
-            console.print(result.generation.content, markup=False)
+                console.print(Panel(Text(json.dumps(recorded_report, indent=2)), title="Recorded completion report"))
+            else:
+                console.print(result.generation.content, markup=False)
             if acceptance_record is not None:
                 written = _write_acceptance_record(
                     acceptance_record,
