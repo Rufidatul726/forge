@@ -144,7 +144,7 @@ When the same separately approved command runs before and after a recorded write
 
 Ollama, Gemini, and OpenRouter support bounded text generation, native structured tool calling (including streaming structured tool calls), and real-time streaming through the backend provider interface and authenticated API. Set `DEFAULT_MODEL` to `ollama`, `gemini`, or `openrouter` to select the generation provider. `POST /api/v1/agent/tasks/stream` streams responses via Server-Sent Events, and the web UI supports real-time streaming responses with typing indicators. `forge -p ...` runs a bounded, read-only repository task and persists it to a local session.
 
-For CLI prompts, `--model` selects a provider, while `GEMINI_MODEL` and `OPENROUTER_MODEL` select its concrete model ID. The defaults are `gemini-3.1-flash-lite` and `recursive/flint-v1.1:free`, respectively. The OpenRouter default is explicitly zero-priced, but free routes can still be rate-limited or unavailable. A successful `forge models` result confirms model discovery, not that a particular model can generate or use tools for the configured account.
+For CLI prompts, `--model` selects a provider, while `OLLAMA_MODEL`, `GEMINI_MODEL`, and `OPENROUTER_MODEL` select its concrete model ID. The defaults are `qwen2.5-coder:7b`, `gemini-3.1-flash-lite`, and `recursive/flint-v1.1:free`, respectively. The OpenRouter default is explicitly zero-priced, but free routes can still be rate-limited or unavailable. A successful `forge models` result confirms model discovery, not that a particular model can generate or use tools for the configured account.
 
 Add `--agent` to enable a bounded CLI tool loop with native structured tool calling:
 
@@ -272,7 +272,7 @@ Validation errors may include sanitized field locations and messages. Unexpected
 
 ## Backend configuration
 
-`backend/.env.local` accepts `ENVIRONMENT` (`development`, `test`, or `production`), provider settings, `DEFAULT_MODEL`, `GEMINI_MODEL`, `OPENROUTER_MODEL`, `CORS_ORIGINS`, `INSTANCE_ID`, `LOG_FORMAT` (`text` or `json`), `METRICS_ENABLED`, and `LOG_LEVEL` (`DEBUG`, `INFO`, `WARNING`, or `ERROR`). `DEFAULT_MODEL` selects the provider; the two provider-specific settings select its model ID. Environment variables override the local file.
+`backend/.env.local` accepts `ENVIRONMENT` (`development`, `test`, or `production`), provider settings, `DEFAULT_MODEL`, `OLLAMA_MODEL`, `GEMINI_MODEL`, `OPENROUTER_MODEL`, `CORS_ORIGINS`, `INSTANCE_ID`, `LOG_FORMAT` (`text` or `json`), `METRICS_ENABLED`, and `LOG_LEVEL` (`DEBUG`, `INFO`, `WARNING`, or `ERROR`). `DEFAULT_MODEL` selects the provider; the provider-specific model settings select its model ID. Environment variables override the local file.
 
 `FORGE_API_KEY` must be at least 32 characters when set. Generate one with `uv run --project backend python -c "import secrets; print(secrets.token_urlsafe(32))"` and keep it server-side. For production, set `ENVIRONMENT=production`, configure `FORGE_API_KEY`, and explicitly configure HTTPS origins in `CORS_ORIGINS`. The backend rejects wildcard, malformed, and localhost production origins. The development defaults are intended only for local use.
 

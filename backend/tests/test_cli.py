@@ -76,6 +76,30 @@ def test_prompt_uses_configured_free_openrouter_model(tmp_path, monkeypatch):
     assert "ok" in result.stdout
 
 
+def test_prompt_uses_configured_ollama_model(tmp_path, monkeypatch):
+    from forge.config import ForgeSettings
+    from forge.providers.models import GenerationResult
+
+    class FakeProvider:
+        async def generate(self, payload):
+            assert payload.model == "qwen2.5-coder:1.5b"
+            return GenerationResult(model=payload.model, content="ok", done=True)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "forge.cli.ForgeSettings",
+        lambda: ForgeSettings(
+            _env_file=None,
+            default_model="ollama",
+            ollama_model="qwen2.5-coder:1.5b",
+        ),
+    )
+    monkeypatch.setattr("forge.cli.get_provider", lambda name, settings: FakeProvider())
+    result = runner.invoke(app, ["--model", "ollama", "-p", "Explain this repository"])
+    assert result.exit_code == 0
+    assert "ok" in result.stdout
+
+
 def test_prompt_writes_repeatable_acceptance_record(tmp_path, monkeypatch):
     from forge.config import ForgeSettings
     from forge.providers.models import GenerationResult

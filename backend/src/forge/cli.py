@@ -238,7 +238,7 @@ def main(
             )
         )
         model_name = {
-            "ollama": "qwen2.5-coder:7b",
+            "ollama": settings.ollama_model,
             "gemini": settings.gemini_model,
             "openrouter": settings.openrouter_model,
         }.get(settings.default_model, settings.default_model)
@@ -1083,7 +1083,7 @@ def plan_command(
     if model:
         settings.default_model = model
     model_name = {
-        "ollama": "qwen2.5-coder:7b",
+        "ollama": settings.ollama_model,
         "gemini": settings.gemini_model,
         "openrouter": settings.openrouter_model,
     }.get(settings.default_model, settings.default_model)
