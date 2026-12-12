@@ -46,6 +46,12 @@ const providerLabels: Record<Provider['name'], string> = {
   openrouter: 'OpenRouter',
 }
 
+const taskStarters = [
+  'Explain how this codebase is organized',
+  'Review the current project structure and suggest improvements',
+  'Find the main entry point and explain how the application starts',
+]
+
 function App() {
   const [health, setHealth] = useState<HealthStatus>('checking')
   const [providers, setProviders] = useState<Provider[]>([])
@@ -64,6 +70,7 @@ function App() {
   const [streamingContent, setStreamingContent] = useState('')
   const [streamResponse, setStreamResponse] = useState(false)
   const taskController = useRef<AbortController | null>(null)
+  const promptInput = useRef<HTMLTextAreaElement | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -367,6 +374,22 @@ function App() {
     setStreamingContent('')
   }
 
+  function openWorkspace() {
+    if (apiKey) {
+      setWorkspaceError(null)
+      setView('sessions')
+      return
+    }
+
+    setWorkspaceError('Add your Forge API key to start a task.')
+    setView('settings')
+  }
+
+  function applyTaskStarter(task: string) {
+    setPrompt(task)
+    requestAnimationFrame(() => promptInput.current?.focus())
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -381,7 +404,7 @@ function App() {
             <span className="nav-icon" aria-hidden="true">⌂</span>
             Overview
           </button>
-          <button className={`nav-item ${view === 'sessions' ? 'active' : ''}`} onClick={() => setView('sessions')} aria-current={view === 'sessions' ? 'page' : undefined}>
+          <button className={`nav-item ${view === 'sessions' ? 'active' : ''}`} onClick={openWorkspace} aria-current={view === 'sessions' ? 'page' : undefined}>
             <span className="nav-icon" aria-hidden="true">◷</span>
             Sessions
           </button>
@@ -414,11 +437,17 @@ function App() {
         <div className="content">
           <section className="welcome">
             <div className="eyebrow"><span className="eyebrow-line" /> YOUR ENGINEERING SPACE</div>
-            <h1>Your ideas,<br /><span>under construction.</span></h1>
+            <h1>Get from question<br /><span>to useful context.</span></h1>
             <p className="welcome-copy">
-              Forge brings your models and codebase together. The workspace is taking shape;
-              the read-only agent runtime is available now.
+              Ask Forge to explain, explore, or review your codebase. Start with a simple
+              question, then add files or streaming only when you need them.
             </p>
+            <div className="welcome-actions">
+              <button className="primary-button" type="button" onClick={openWorkspace}>
+                {apiKey ? 'Start a task' : 'Set up Forge'}
+              </button>
+              <span>{apiKey ? 'Ready to use your configured workspace.' : 'One API key is needed before your first task.'}</span>
+            </div>
             <div className="runtime-note">
               <span className="runtime-indicator" />
               <span><strong>Agent runtime</strong> is ready for read-only tasks</span>
@@ -493,7 +522,9 @@ function App() {
             <aside className="session-list" aria-label="Chat sessions">
               <div className="session-list-heading">
                 <span>SESSIONS</span>
-                <button className="icon-button" type="button" onClick={() => void createSession()} title="New session">+</button>
+                <button className="new-session-button" type="button" onClick={() => void createSession()}>
+                  <span aria-hidden="true">+</span> New chat
+                </button>
               </div>
               <div className="session-items">
                 {sessions.map((session) => (
@@ -507,7 +538,7 @@ function App() {
                     <span>{session.turn_count} turns</span>
                   </button>
                 ))}
-                {sessions.length === 0 && <p className="session-empty">No saved sessions.</p>}
+                {sessions.length === 0 && <p className="session-empty">Your conversations will appear here.</p>}
               </div>
             </aside>
 
@@ -544,32 +575,20 @@ function App() {
                   <div className="chat-empty">
                     <span className="chat-empty-mark">F</span>
                     <h2>Ask about your workspace</h2>
-                    <p>Forge uses bounded repository context and a read-only task workflow.</p>
+                    <p>Start with a question. You can optionally include files or enable streaming below.</p>
+                    <div className="task-starters" aria-label="Suggested tasks">
+                      {taskStarters.map((task) => (
+                        <button key={task} type="button" onClick={() => applyTaskStarter(task)}>{task}</button>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
 
               <form className="prompt-form" onSubmit={(event) => void submitPrompt(event)}>
-                <div className="prompt-options">
-                  <label>
-                    Model
-                    <input value={model} onChange={(event) => setModel(event.target.value)} placeholder="qwen2.5-coder:7b" />
-                  </label>
-                  <label className="context-input">
-                    Context files
-                    <input value={contextPaths} onChange={(event) => setContextPaths(event.target.value)} placeholder="src/main.py, README.md" />
-                  </label>
-                  <label className="stream-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={streamResponse}
-                      onChange={(event) => setStreamResponse(event.target.checked)}
-                    />
-                    Stream
-                  </label>
-                </div>
                 <div className="prompt-row">
                   <textarea
+                    ref={promptInput}
                     value={prompt}
                     onChange={(event) => setPrompt(event.target.value)}
                     onKeyDown={(event) => {
@@ -586,9 +605,29 @@ function App() {
                     <button className="send-button cancel" type="button" onClick={cancelTask}>Cancel</button>
                   ) : (
                     <button className="send-button" type="submit" disabled={!prompt.trim() || !apiKey}>
-                      Run
+                      Ask Forge
                     </button>
                   )}
+                </div>
+                <div className="prompt-footer">
+                  <span><kbd>Enter</kbd> to send <kbd>Shift + Enter</kbd> for a new line</span>
+                  <details className="task-options">
+                    <summary>Task options</summary>
+                    <div className="prompt-options">
+                      <label>
+                        Model
+                        <input value={model} onChange={(event) => setModel(event.target.value)} placeholder="qwen2.5-coder:7b" />
+                      </label>
+                      <label>
+                        Context files
+                        <input value={contextPaths} onChange={(event) => setContextPaths(event.target.value)} placeholder="src/main.py, README.md" />
+                      </label>
+                      <label className="stream-checkbox">
+                        <input type="checkbox" checked={streamResponse} onChange={(event) => setStreamResponse(event.target.checked)} />
+                        Stream response
+                      </label>
+                    </div>
+                  </details>
                 </div>
               </form>
             </section>
@@ -598,7 +637,7 @@ function App() {
             <section className="settings-panel">
               <div className="eyebrow"><span className="eyebrow-line" /> LOCAL CONFIGURATION</div>
               <h1>Settings</h1>
-              <p>Use a server API key only in a trusted local frontend environment. Vite variables are exposed to the browser.</p>
+              <p>Connect this local workspace to your Forge API once, then start conversations from the workspace. Vite variables are exposed to the browser, so only use a key in a trusted local environment.</p>
               <label className="settings-field">
                 Forge API key
                 <input
@@ -613,7 +652,7 @@ function App() {
                 setWorkspaceError(apiKey ? null : 'An API key is required.')
                 if (apiKey) setView('sessions')
               }}>
-                Save and open sessions
+                Continue to workspace
               </button>
               {workspaceError && <p className="chat-error" role="alert">{workspaceError}</p>}
             </section>

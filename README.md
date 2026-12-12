@@ -77,6 +77,12 @@ For local chat and session routes, set `VITE_FORGE_API_KEY` or enter the
 browser configuration, so never use this approach for a shared or production
 deployment.
 
+After configuration, select **Start a task** (or **Sessions**) to open the
+workspace. Create a **New chat**, choose a suggested task or enter your own
+question, and select **Task options** only when you need to override the model,
+include workspace-relative context files, or stream the response. The web
+workflow is read-only: it cannot modify files or execute commands.
+
 ### Use the CLI
 
 From the repository root:

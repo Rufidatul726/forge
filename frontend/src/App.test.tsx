@@ -95,14 +95,14 @@ describe('Forge dashboard and chat', () => {
 
     await user.click(screen.getByRole('button', { name: 'Settings' }))
     await user.type(screen.getByLabelText('Forge API key'), 'b'.repeat(40))
-    await user.click(screen.getByRole('button', { name: 'Save and open sessions' }))
+    await user.click(screen.getByRole('button', { name: 'Continue to workspace' }))
 
     await waitFor(() => expect(screen.getByRole('heading', { name: 'New conversation' })).toBeInTheDocument())
-    await user.click(screen.getByRole('button', { name: '+' }))
+    await user.click(screen.getByRole('button', { name: 'New chat' }))
 
     await waitFor(() => expect(screen.getByRole('heading', { name: 'New chat' })).toBeInTheDocument())
     await user.type(screen.getByLabelText('Task prompt'), 'Explain main.py')
-    await user.click(screen.getByRole('button', { name: 'Run' }))
+    await user.click(screen.getByRole('button', { name: 'Ask Forge' }))
 
     await waitFor(() => expect(screen.getByText('main.py starts the application.')).toBeInTheDocument())
 
@@ -132,7 +132,7 @@ describe('Forge dashboard and chat', () => {
 
     await user.click(screen.getByRole('button', { name: 'Settings' }))
     await user.type(screen.getByLabelText('Forge API key'), 'b'.repeat(40))
-    await user.click(screen.getByRole('button', { name: 'Save and open sessions' }))
+    await user.click(screen.getByRole('button', { name: 'Continue to workspace' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('A valid API key is required.')
   })
@@ -182,10 +182,10 @@ describe('Forge dashboard and chat', () => {
 
     await user.click(screen.getByRole('button', { name: 'Settings' }))
     await user.type(screen.getByLabelText('Forge API key'), 'b'.repeat(40))
-    await user.click(screen.getByRole('button', { name: 'Save and open sessions' }))
-    await user.click(await screen.findByRole('button', { name: '+' }))
+    await user.click(screen.getByRole('button', { name: 'Continue to workspace' }))
+    await user.click(await screen.findByRole('button', { name: 'New chat' }))
     await user.type(screen.getByLabelText('Task prompt'), 'Review this repository')
-    await user.click(screen.getByRole('button', { name: 'Run' }))
+    await user.click(screen.getByRole('button', { name: 'Ask Forge' }))
 
     await user.click(await screen.findByRole('button', { name: 'Cancel' }))
 
@@ -255,14 +255,15 @@ describe('Forge dashboard and chat', () => {
 
     await user.click(screen.getByRole('button', { name: 'Settings' }))
     await user.type(screen.getByLabelText('Forge API key'), 'b'.repeat(40))
-    await user.click(screen.getByRole('button', { name: 'Save and open sessions' }))
+    await user.click(screen.getByRole('button', { name: 'Continue to workspace' }))
 
     await user.click(await screen.findByRole('button', { name: /Streaming test/ }))
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Streaming test' })).toBeInTheDocument())
 
-    await user.click(screen.getByLabelText('Stream'))
+    await user.click(screen.getByText('Task options'))
+    await user.click(screen.getByLabelText('Stream response'))
     await user.type(screen.getByLabelText('Task prompt'), 'Stream code review')
-    await user.click(screen.getByRole('button', { name: 'Run' }))
+    await user.click(screen.getByRole('button', { name: 'Ask Forge' }))
 
     await waitFor(() => expect(screen.getByText('Streaming explanation of code.')).toBeInTheDocument())
     const streamCall = fetchMock.mock.calls.find(([url, options]) =>
@@ -313,7 +314,7 @@ describe('Forge dashboard and chat', () => {
 
     await user.click(screen.getByRole('button', { name: 'Settings' }))
     await user.type(screen.getByLabelText('Forge API key'), 'b'.repeat(40))
-    await user.click(screen.getByRole('button', { name: 'Save and open sessions' }))
+    await user.click(screen.getByRole('button', { name: 'Continue to workspace' }))
 
     await user.click(await screen.findByRole('button', { name: /Session to delete/ }))
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Session to delete' })).toBeInTheDocument())
@@ -321,7 +322,7 @@ describe('Forge dashboard and chat', () => {
     await user.click(screen.getByRole('button', { name: 'Delete' }))
 
     await waitFor(() => expect(screen.getByRole('heading', { name: 'New conversation' })).toBeInTheDocument())
-    expect(screen.getByText('No saved sessions.')).toBeInTheDocument()
+    expect(screen.getByText('Your conversations will appear here.')).toBeInTheDocument()
     expect(sessionDeleted).toBe(true)
   })
 
@@ -339,7 +340,7 @@ describe('Forge dashboard and chat', () => {
     await user.click(screen.getByRole('button', { name: 'Settings' }))
     const keyInput = screen.getByLabelText('Forge API key')
     await user.clear(keyInput)
-    await user.click(screen.getByRole('button', { name: 'Save and open sessions' }))
+    await user.click(screen.getByRole('button', { name: 'Continue to workspace' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('An API key is required.')
   })
@@ -397,14 +398,15 @@ describe('Forge dashboard and chat', () => {
 
     await user.click(screen.getByRole('button', { name: 'Settings' }))
     await user.type(screen.getByLabelText('Forge API key'), 'b'.repeat(40))
-    await user.click(screen.getByRole('button', { name: 'Save and open sessions' }))
+    await user.click(screen.getByRole('button', { name: 'Continue to workspace' }))
 
     await user.click(await screen.findByRole('button', { name: /Error stream test/ }))
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Error stream test' })).toBeInTheDocument())
 
-    await user.click(screen.getByLabelText('Stream'))
+    await user.click(screen.getByText('Task options'))
+    await user.click(screen.getByLabelText('Stream response'))
     await user.type(screen.getByLabelText('Task prompt'), 'Trigger rate limit')
-    await user.click(screen.getByRole('button', { name: 'Run' }))
+    await user.click(screen.getByRole('button', { name: 'Ask Forge' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Provider rate limit reached.')
   })
@@ -453,14 +455,15 @@ describe('Forge dashboard and chat', () => {
 
     await user.click(screen.getByRole('button', { name: 'Settings' }))
     await user.type(screen.getByLabelText('Forge API key'), 'b'.repeat(40))
-    await user.click(screen.getByRole('button', { name: 'Save and open sessions' }))
+    await user.click(screen.getByRole('button', { name: 'Continue to workspace' }))
 
     await user.click(await screen.findByRole('button', { name: /Cancel stream test/ }))
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Cancel stream test' })).toBeInTheDocument())
 
-    await user.click(screen.getByLabelText('Stream'))
+    await user.click(screen.getByText('Task options'))
+    await user.click(screen.getByLabelText('Stream response'))
     await user.type(screen.getByLabelText('Task prompt'), 'Cancel me')
-    await user.click(screen.getByRole('button', { name: 'Run' }))
+    await user.click(screen.getByRole('button', { name: 'Ask Forge' }))
 
     await user.click(await screen.findByRole('button', { name: 'Cancel' }))
 

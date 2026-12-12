@@ -26,6 +26,7 @@ This document is the implementation checklist and handoff point for the project.
 - [x] Add a stateless, authenticated, read-only workspace task endpoint.
 - [x] Add real-time SSE streaming for agent tasks (`POST /api/v1/agent/tasks/stream`) with provider-level streaming across Ollama, Gemini, and OpenRouter.
 - [x] Expand frontend automated unit and component test coverage for sessions, settings, streaming, and cancellation.
+- [x] Improve frontend task onboarding with guided API-key setup, explicit chat creation, suggested starter tasks, and progressively disclosed model/context/streaming controls.
 - [x] Replace text-based `<forge_tool_call>` with native structured tool calling (Forge M1).
 - [x] Introduce provider-neutral models: ToolDefinition, ToolCall, ToolResult, AssistantMessage, ProviderResponse.
 - [x] Extend provider protocol and implement native structured tool calling for Ollama, Gemini, and OpenRouter adapters.
@@ -158,7 +159,7 @@ Ollama, Gemini, and OpenRouter adapters support model listing, non-streaming gen
 - [x] Keep provider credentials and execution policy on the server.
 - [x] Add frontend unit/component tests for success, failure, offline, cancellation, and streaming states.
 
-**Current result:** the React dashboard includes session selection, creation, and deletion, persistent chat turns, model/context controls, real-time SSE streaming responses with typing indicators, cancellation, loading, offline, and API error states. The backend exposes `POST /api/v1/agent/tasks/stream` alongside the non-streaming task endpoint, with streaming support across Ollama, Gemini, and OpenRouter adapters.
+**Current result:** the React dashboard routes users without an API key to local setup before they open the workspace, then provides explicit chat creation, suggested starter tasks, persistent chat turns, and progressively disclosed model, context-file, and streaming controls. It includes real-time SSE responses with typing indicators, cancellation, loading, offline, and API error states. The backend exposes `POST /api/v1/agent/tasks/stream` alongside the non-streaming task endpoint, with streaming support across Ollama, Gemini, and OpenRouter adapters.
 
 **Done when:** a user can submit a task through the UI, follow execution in real time or non-streaming mode, inspect changes, and see an honest failure state.
 

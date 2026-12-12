@@ -235,6 +235,16 @@
   font-weight: 500;
 }
 
+.welcome-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 22px;
+  color: #8d8e95;
+  font-size: 11px;
+}
+
 .runtime-indicator {
   width: 7px;
   height: 7px;
@@ -525,6 +535,27 @@
   cursor: pointer;
 }
 
+.new-session-button {
+  display: inline-flex;
+  min-height: 29px;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid #3d472d;
+  border-radius: 6px;
+  background: #252b1d;
+  padding: 0 8px;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.new-session-button:hover,
+.task-starters button:hover {
+  border-color: #627344;
+  background: #2a321f;
+}
+
 .icon-button {
   width: 28px;
   height: 28px;
@@ -716,6 +747,25 @@
   font-size: 11px;
 }
 
+.task-starters {
+  display: grid;
+  width: min(100%, 500px);
+  gap: 7px;
+  margin-top: 20px;
+}
+
+.task-starters button {
+  border: 1px solid #30332a;
+  border-radius: 6px;
+  background: #191b18;
+  padding: 9px 11px;
+  color: #b8bbaf;
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
 .prompt-form {
   border-top: 1px solid var(--border);
   background: #151618;
@@ -728,6 +778,65 @@
   align-items: end;
   gap: 10px;
   margin-bottom: 8px;
+}
+
+.prompt-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 9px;
+  color: #767880;
+  font-size: 10px;
+}
+
+kbd {
+  border: 1px solid #36383c;
+  border-radius: 3px;
+  background: #202125;
+  padding: 1px 4px;
+  color: #aeb0b6;
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.task-options {
+  position: relative;
+}
+
+.task-options summary {
+  color: #a8b991;
+  font-family: var(--mono);
+  font-size: 10px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.task-options summary::-webkit-details-marker {
+  display: none;
+}
+
+.task-options summary::before {
+  margin-right: 5px;
+  content: '+';
+}
+
+.task-options[open] summary::before {
+  content: '−';
+}
+
+.task-options .prompt-options {
+  position: absolute;
+  right: 0;
+  bottom: 25px;
+  z-index: 2;
+  width: min(560px, calc(100vw - 64px));
+  grid-template-columns: 160px 1fr auto;
+  border: 1px solid #34372e;
+  border-radius: 7px;
+  background: #1b1d19;
+  padding: 12px;
+  box-shadow: 0 12px 30px #00000044;
 }
 
 .stream-checkbox {
@@ -941,6 +1050,18 @@
 
   .prompt-options {
     grid-template-columns: 1fr;
+  }
+
+  .welcome-actions,
+  .prompt-footer {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .task-options .prompt-options {
+    right: auto;
+    left: 0;
+    width: min(100vw - 36px, 420px);
   }
 
   .context-input {
