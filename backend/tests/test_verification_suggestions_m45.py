@@ -1,6 +1,6 @@
 import json
 
-from forge.agent.verification import suggest_verification
+from forge.agent.verification import classify_command_failure, suggest_verification
 from forge.context import Workspace
 
 
@@ -49,3 +49,19 @@ def test_malformed_manifest_is_not_a_suggestion(tmp_path):
 def test_unreadable_or_absent_observed_files_do_not_produce_suggestions(tmp_path):
     (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["pytest"]\n', encoding="utf-8")
     assert suggest_verification(Workspace(tmp_path), ["test_missing.py"]) == []
+
+
+def test_failure_hints_preserve_uncertainty_and_distinguish_outcomes():
+    dependency = classify_command_failure("nonzero_exit", "stderr:\nModuleNotFoundError: No module named 'example'\n")
+    assert dependency.category == "possible_missing_dependency"
+    assert dependency.attribution == "unknown"
+    assert dependency.evidence == ["Python ModuleNotFoundError"]
+    assert classify_command_failure("nonzero_exit", "E   AssertionError: unexpected result").category == "possible_test_failure"
+    assert classify_command_failure("nonzero_exit", "ConnectionError: connection refused").category == "possible_network_failure"
+    assert classify_command_failure("nonzero_exit", "an unrelated assertionerror: text").category == "unknown"
+    ambiguous = classify_command_failure("nonzero_exit", "ModuleNotFoundError: No module named 'x'\nAssertionError: fail")
+    assert ambiguous.category == "ambiguous" and ambiguous.attribution == "unknown"
+    assert classify_command_failure("start_failed", "").category == "startup_failure"
+    assert classify_command_failure("timed_out", "").category == "timeout"
+    assert classify_command_failure("approval_denied", "ModuleNotFoundError: No module named 'x'") is None
+    assert classify_command_failure("passed", "AssertionError: this is example text") is None

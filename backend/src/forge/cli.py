@@ -387,7 +387,7 @@ def main(
                         if outcome.command_status:
                             status += f"; category: {outcome.command_status}"
                         if outcome.command_status == "nonzero_exit":
-                            status += "; cause and relation to changes unknown"
+                            status += "; cause and relation to changes unknown (see report for possible hints)"
                         console.print(Text(f"{outcome.command_argv!r}: {status}\n{outcome.result}"))
                 else:
                     console.print("No commands were run; verification remains unconfirmed.")

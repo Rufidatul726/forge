@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from forge.agent.verification import classify_command_failure
+
 if TYPE_CHECKING:
     from forge.agent.service import AgentTaskResult
 
@@ -17,12 +19,14 @@ def planned_run_report(result: AgentTaskResult) -> dict[str, Any]:
     for outcome in result.tool_outcomes:
         if outcome.name != "run_command":
             continue
+        hint = classify_command_failure(outcome.command_status, outcome.result)
         commands.append({
             "argv": outcome.command_argv,
             "cwd": outcome.command_cwd,
             "status": outcome.command_status or "not_started",
             "exit_code": outcome.command_exit_code,
             "output_truncated": outcome.command_output_truncated,
+            "failure_hint": hint.model_dump() if hint else None,
         })
     planned_checks = [
         {"step_id": step.id, "description": check}

@@ -20,6 +20,39 @@ class VerificationCandidate(BaseModel):
     expected: str = "Exit code 0"
 
 
+class FailureHint(BaseModel):
+    category: str
+    evidence: list[str]
+    attribution: str = "unknown"
+
+
+def classify_command_failure(status: str | None, output: str) -> FailureHint | None:
+    """Provide bounded diagnostic hints, not a root-cause determination.
+
+    Output is untrusted and can contain misleading text. Matches identify
+    patterns only; even an import error may result from a code change.
+    """
+    if status == "start_failed":
+        return FailureHint(category="startup_failure", evidence=["command could not be started"])
+    if status == "timed_out":
+        return FailureHint(category="timeout", evidence=["command timed out"])
+    if status != "nonzero_exit":
+        return None
+    patterns = [
+        ("possible_missing_dependency", r"(?m)^\s*(?:E\s+)?ModuleNotFoundError: No module named\b", "Python ModuleNotFoundError"),
+        ("possible_missing_dependency", r"(?m)^\s*(?:Error: )?Cannot find module ['\"]", "Node module-not-found error"),
+        ("possible_network_failure", r"(?m)^\s*(?:E\s+)?(?:ConnectionError|ConnectTimeout|ReadTimeout):", "connection or network timeout error"),
+        ("possible_test_failure", r"(?m)^\s*(?:E\s+)?AssertionError(?:\s*:|\s*$)", "assertion failure"),
+    ]
+    matched = [(category, label) for category, pattern, label in patterns if re.search(pattern, output[:64_000])]
+    categories = {category for category, _ in matched}
+    if len(categories) == 1:
+        return FailureHint(category=matched[0][0], evidence=[label for _, label in matched])
+    if matched:
+        return FailureHint(category="ambiguous", evidence=[label for _, label in matched])
+    return FailureHint(category="unknown", evidence=["nonzero exit without a recognized diagnostic"])
+
+
 def suggest_verification(workspace: Workspace, observed_paths: list[str]) -> list[VerificationCandidate]:
     """Suggest targeted tests only when their framework and files are observed.
 

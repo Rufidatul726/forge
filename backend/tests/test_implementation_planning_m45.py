@@ -383,6 +383,8 @@ def test_planned_report_distinguishes_actual_commands_and_unconfirmed_checks():
     assert report["modified_files"] == []
     assert report["unchanged_files"] == ["app.py"]
     assert [item["status"] for item in report["commands"]] == ["nonzero_exit", "approval_denied"]
+    assert report["commands"][0]["failure_hint"]["category"] == "unknown"
+    assert report["commands"][1]["failure_hint"] is None
     assert report["planned_checks_unconfirmed"] == [{"step_id": "step-1", "description": "Run tests"}]
     assert "All tests passed" not in str(report)
 
