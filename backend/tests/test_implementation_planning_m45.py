@@ -68,6 +68,50 @@ def test_prepare_plan_uses_repository_context_and_repairs_once(tmp_path):
     assert result.observed_symbols == ["greet"]
     assert len(provider.requests) == 2
     assert not provider.requests[0].tools
+    assert "Add a greeting option" in provider.requests[0].messages[-1].content
+
+
+def test_plan_rejects_free_text_unobserved_path(tmp_path):
+    (tmp_path / "app.py").write_text("def greet():\n    return 'hello'\n", encoding="utf-8")
+
+    class Provider:
+        async def generate(self, request):
+            return GenerationResult(model=request.model, content=plan_json().replace("Preserve the existing command.", "Modify invented.py."))
+
+    result = run(AgentService(tmp_path, Provider()).prepare_implementation_plan(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Update greeting")], context_paths=["app.py"])
+    ))
+    assert result.plan is None
+    assert "invented.py" in result.errors[-1]
+
+
+def test_plan_rejects_symbol_at_wrong_file(tmp_path):
+    (tmp_path / "app.py").write_text("# no definition here\n", encoding="utf-8")
+    (tmp_path / "other.py").write_text("def greet(): pass\n", encoding="utf-8")
+
+    class Provider:
+        async def generate(self, request):
+            return GenerationResult(model=request.model, content=plan_json())
+
+    result = run(AgentService(tmp_path, Provider()).prepare_implementation_plan(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Update greeting")], context_paths=["app.py", "other.py"])
+    ))
+    assert result.plan is None
+    assert "not observed in app.py" in result.errors[-1]
+
+
+def test_plan_rejects_unavailable_citation(tmp_path):
+    (tmp_path / "app.py").write_text("def greet(): pass\n", encoding="utf-8")
+
+    class Provider:
+        async def generate(self, request):
+            return GenerationResult(model=request.model, content=plan_json().replace("Preserve the existing command.", "Evidence [ffffffffffffffff:12345678]."))
+
+    result = run(AgentService(tmp_path, Provider()).prepare_implementation_plan(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Update greeting")], context_paths=["app.py"])
+    ))
+    assert result.plan is None
+    assert "unavailable research citation" in result.errors[-1]
 
 
 def test_prepare_plan_rejects_tool_call_and_does_not_execute_it(tmp_path):

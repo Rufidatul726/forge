@@ -10,6 +10,8 @@ This document is the implementation checklist and handoff point for the project.
 - [x] Add bounded plan preparation over existing repository context, including rejection of unobserved repository paths and one no-tools repair attempt for malformed provider output.
 - [x] Bind explicitly supplied approved plans to `write_file` paths and record pending/completed/failed step state from actual tool results while preserving policy, approval, and checkpoint enforcement.
 - [x] Preserve command exit, timeout, and truncation metadata and display actual command outcomes in planned CLI runs; denied commands are not reported as executed.
+- [x] Include user task messages in planning input and reject unobserved path references, file-mismatched structured symbols, and unavailable research citation labels in plans.
+- [ ] Improve symbol coverage and detect unsupported free-text symbol claims; lexical path and citation checks cannot establish semantic claim support.
 - [ ] Bind verification commands and plan revisions, classify verification failures, and add deterministic execution-quality evaluation.
 
 ### Completed foundation

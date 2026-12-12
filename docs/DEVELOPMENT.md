@@ -185,6 +185,8 @@ Sources record the requested version, any single version detected in a `v`-prefi
 
 `AgentService.prepare_implementation_plan()` uses the existing bounded repository-context and optional research preparation paths, but does not dispatch tools or grant execution permission. It accepts one strict JSON plan, validates referenced paths against the supplied context manifest, and allows one no-tools correction. A returned plan remains advisory until later execution work preserves the existing policy and approval boundaries.
 
+Planning includes the user task as bounded JSON data, rejects path-shaped references absent from the context manifest, checks structured symbol references against definitions in their associated files, and validates research citation labels against supplied evidence. These lexical checks are conservative and do not establish semantic claim support. The symbol extraction is approximate and does not validate symbol names embedded in arbitrary prose.
+
 `run_autonomous(..., approved_plan=plan)` revalidates the plan against current context. A `write_file` call must target a dependency-ready step; the established write approval, policy, and checkpoint flows still run. Step state changes only after the tool result is available. Verification-command binding and plan revision remain future work.
 
 The optional `forge --agent --planned -p "..."` workflow prepares and displays a plan, asks for explicit plan approval, and persists step outcomes in the session. It supports normal policy only; plan approval does not authorize individual writes or commands. A completed step records successful planned file operations, not semantic completion or verification.

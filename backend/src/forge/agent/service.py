@@ -122,14 +122,19 @@ class AgentService:
         execution authority, and callers must retain the existing approval and
         policy flow before dispatching any mutating tool.
         """
-        built_context, context, _diagnostics = await self._build_context_with_research(task)
+        built_context, context, diagnostics = await self._build_context_with_research(task)
         observed_paths = sorted(self._context_paths(built_context))
         observed_symbols = sorted(self._observed_symbols(observed_paths))
+        task_payload = json.dumps([m.content for m in task.messages if m.role == "user"], ensure_ascii=True)
+        if len(task_payload) > 24_000:
+            return PlanPreparationResult(observed_paths=observed_paths, observed_symbols=observed_symbols, errors=["User task exceeds the planning input limit; shorten it before planning."])
         prompt = (
             "Produce a concise implementation plan for the user task. Return ONLY one JSON object. "
             "Use repository paths only from the supplied context; do not invent paths or symbols. "
             "Put facts supported by context in repository_findings with kind 'observed'; put unknowns in "
             "assumptions, uncertainties, or findings with kind 'uncertainty'. Small tasks need few steps. "
+            "For external claims use only supplied exact [report_id:citation_id] labels. "
+            "If external evidence is unavailable or version-specific compatibility cannot be established, state that uncertainty. "
             "Each step ID must be step-1, step-2, and so on. Each path in steps or findings must be an exact "
             "supplied repository path. Verification entries must be descriptions of checks, not claims that they ran.\n\n"
             "Required JSON shape:\n"
@@ -137,6 +142,7 @@ class AgentService:
             '"repository_findings":[{"kind":"observed","detail":"...","path":"...","symbol":"..."}],'
             '"steps":[{"id":"step-1","summary":"...","paths":["..."],"symbols":["..."],'
             '"depends_on":[],"verification":["..."]}],"risks":["..."],"assumptions":["..."],"uncertainties":["..."]}\n\n'
+            f"User task messages (JSON data): {task_payload}\n\n"
             f"Supplied repository paths: {json.dumps(observed_paths)}\n\n{context}"
             f"\n\nObserved symbols: {json.dumps(observed_symbols)}"
         )
@@ -154,6 +160,29 @@ class AgentService:
             else:
                 try:
                     plan = parse_implementation_plan(response.content, observed_paths, observed_symbols)
+                    symbols_by_path = {path: self._observed_symbols([path]) for path in observed_paths}
+                    for finding in plan.repository_findings:
+                        if finding.path and finding.symbol and finding.symbol not in symbols_by_path.get(self._normalize_path(finding.path), set()):
+                            raise PlanValidationError(f"Symbol {finding.symbol} was not observed in {finding.path}.")
+                    for step in plan.steps:
+                        if step.paths and step.symbols:
+                            path_symbols = set().union(*(symbols_by_path.get(path, set()) for path in step.paths))
+                            missing_symbols = set(step.symbols) - path_symbols
+                            if missing_symbols:
+                                raise PlanValidationError(f"Symbols not observed in paths for {step.id}: {', '.join(sorted(missing_symbols))}.")
+                    unsupported_paths = self._unsupported_paths(response.content, set(observed_paths))
+                    if unsupported_paths:
+                        raise PlanValidationError("Plan text references unobserved paths: " + ", ".join(unsupported_paths))
+                    labels = re.findall(r"\[([0-9a-f]{16}:[0-9a-f]{8})\]", response.content)
+                    invalid_labels = [label for label in labels if label not in diagnostics.available_citations]
+                    if invalid_labels or re.search(r"\[S\d+\]", response.content, re.I):
+                        raise PlanValidationError("Plan contains an unavailable research citation.")
+                    if diagnostics.performed and diagnostics.available_citations and not labels:
+                        raise PlanValidationError("Plan omitted the supplied research citations.")
+                    if self._has_unsupported_version_claim(response.content, diagnostics):
+                        raise PlanValidationError("Plan makes an unsupported version compatibility claim.")
+                    if diagnostics.performed and not diagnostics.available_citations and not re.search(r"\b(unavailable|uncertain|unverified|insufficient)\b", response.content, re.I):
+                        raise PlanValidationError("Plan must acknowledge unavailable documentation evidence.")
                     return PlanPreparationResult(
                         plan=plan,
                         observed_paths=observed_paths,
