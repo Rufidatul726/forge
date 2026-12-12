@@ -4,6 +4,38 @@
 
 Forge is an early-stage, model-agnostic coding agent project with a Python backend, a separate React web frontend, and a terminal CLI. The dashboard reports API/provider status, and the frontend provides a read-only chat workflow with real-time SSE streaming backed by persistent sessions.
 
+## Why Forge?
+
+Most coding assistants optimize for a fast, turnkey editing experience. Forge is
+for developers who also need control and inspectability around how an agent
+understands a repository, reaches external information, and is allowed to act.
+It is useful when the following trade-offs matter:
+
+- **Choose where generation runs.** Use a local Ollama model or configured
+  Gemini/OpenRouter provider through one provider-neutral interface, rather
+  than making a single hosted model mandatory.
+- **Keep the agent's access bounded and reviewable.** Repository reads are
+  workspace-scoped and size-limited. Writes are previewed and require approval;
+  commands use an allowlist and separate approval. Read-only plan mode and HTTP
+  task routes cannot modify the project.
+- **Work from repository structure, not only a pasted prompt.** Forge builds a
+  persistent local index of supported code, symbols, imports, references, tests,
+  and task-relevant context while respecting ignore and sensitive-file rules.
+- **Treat documentation research as evidence, not decoration.** Retrieval is
+  bounded and SSRF-hardened; untrusted web content is isolated; citations are
+  checked against exact retrieved excerpts. Forge clearly distinguishes citation
+  provenance from proof that a claim is true.
+- **Use a transparent, local-first foundation.** The Python CLI, API, SQLite
+  metadata, execution policies, and test suite are part of the repository, so
+  teams can inspect, adapt, and operate the workflow themselves.
+
+Forge is not the best choice if you only want instant IDE autocomplete, a
+fully managed autonomous service, or a polished replacement for every existing
+coding assistant. It is still early-stage software, and human review remains
+necessary for generated code, commands, and research conclusions. Its purpose
+is to make a coding agent's boundaries and evidence visible enough to use it
+deliberately in real repositories.
+
 ## Project layout
 
 ```text
@@ -28,7 +60,7 @@ forge/
 └── README.md
 ```
 
-See [Architecture](docs/ARCHITECTURE.md), [Development](docs/DEVELOPMENT.md), and [Implementation status and steps](docs/IMPLEMENTATION.md) for design and project status.
+See [Product strategy](docs/PRODUCT_STRATEGY.md), [Architecture](docs/ARCHITECTURE.md), [Development](docs/DEVELOPMENT.md), and [Implementation status and steps](docs/IMPLEMENTATION.md) for product direction, design, and project status.
 
 ## Requirements
 
