@@ -8,7 +8,10 @@ WORKDIR /app
 COPY backend/pyproject.toml backend/uv.lock /app/backend/
 COPY backend/src /app/backend/src
 
-RUN pip install --no-cache-dir uv \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir uv \
     && cd /app/backend \
     && uv sync --locked --no-dev
 

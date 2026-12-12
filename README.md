@@ -322,6 +322,32 @@ arguments or `VITE_*` variables. The API key is shared bearer tooling, not user
 identity or authorization. Add a real identity and authorization system before
 exposing workspace or execution capabilities to multiple users.
 
+### Local Ollama with Docker
+
+Start a local Ollama server and download the small coding model used by Forge:
+
+```powershell
+docker compose up -d
+docker compose logs -f ollama-model
+```
+
+The default model is `qwen2.5-coder:1.5b` (about 1 GB). Ollama remains
+available only on `127.0.0.1:11434`, and downloaded models persist in the
+`ollama-data` Docker volume. The existing local backend configuration already
+uses that address. Set `DEFAULT_MODEL=ollama` and use
+`qwen2.5-coder:1.5b` as the model name in API requests or frontend task options.
+
+To use another model, set `OLLAMA_MODEL` before starting Compose, for example:
+
+```powershell
+$env:OLLAMA_MODEL = "qwen2.5-coder:3b"
+docker compose up -d
+```
+
+Confirm the model is ready with `docker compose exec ollama ollama list`. Stop
+the service with `docker compose down`; this retains downloaded models. Use
+`docker compose down --volumes` only when you intend to delete them.
+
 Report suspected vulnerabilities privately through the repository's security
 policy. Operational support is provided on a best-effort basis in the issue
 tracker; do not include provider keys or workspace contents in reports.
