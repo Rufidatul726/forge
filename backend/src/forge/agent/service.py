@@ -1,5 +1,6 @@
 import json
 import re
+from difflib import get_close_matches
 from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -171,6 +172,7 @@ class AgentService:
         ]
         errors: list[str] = []
         for attempt in range(2):
+            plan = None
             response = await self._provider.generate(
                 GenerationRequest(
                     model=task.model,
@@ -226,6 +228,23 @@ class AgentService:
                     error = str(exc)
             errors.append(error)
             if attempt == 0:
+                excerpt_hints = []
+                if plan is not None and "evidence was not found" in error:
+                    for finding in plan.repository_findings:
+                        if finding.kind != "observed" or not finding.path or finding.path not in observed_paths:
+                            continue
+                        try:
+                            lines = self._workspace.read_text(finding.path).splitlines()
+                        except Exception:
+                            continue
+                        # Offer only complete, bounded lines that were actually
+                        # supplied in context; the normal validator still runs.
+                        lines = [line for line in lines if 8 <= len(line) <= 200 and line in built_context.prompt_text][:500]
+                        for excerpt in finding.evidence:
+                            for excerpt_line in excerpt.splitlines()[:4]:
+                                for candidate in get_close_matches(excerpt_line[:200], lines, n=1, cutoff=0.6):
+                                    excerpt_hints.append({"path": finding.path, "excerpt": candidate})
+                excerpt_hints = excerpt_hints[:4]
                 messages.extend([
                     ChatMessage(role="assistant", content=response.content or "(no plan returned)"),
                     ChatMessage(role="user", content=(
@@ -233,6 +252,7 @@ class AgentService:
                         f"Allowed repository paths are exactly: {json.dumps(observed_paths)}. "
                         f"Observed symbols are exactly: {json.dumps(observed_symbols)}. "
                         f"Repository-derived verification candidates are exactly: {json.dumps(candidate_refs)}. "
+                        f"Exact source-line suggestions (copy only if relevant): {json.dumps(excerpt_hints)}. "
                         "Do not invent a command, excerpt, symbol, acceptance criterion, path, or candidate. Empty lists are valid."
                     )),
                 ])

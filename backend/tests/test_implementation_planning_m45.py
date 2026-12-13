@@ -139,6 +139,26 @@ def test_prepare_plan_uses_repository_context_and_repairs_once(tmp_path):
     assert "Add a greeting option" in provider.requests[0].messages[-1].content
 
 
+def test_repair_suggests_only_exact_context_source_lines(tmp_path):
+    import json
+    (tmp_path / "app.py").write_text('def greet():\n    return "hello"\n', encoding="utf-8")
+    bad = json.loads(plan_json())
+    bad["repository_findings"][0]["evidence"] = ["    return 'hello'"]
+
+    class Provider:
+        def __init__(self): self.requests = []
+        async def generate(self, request):
+            self.requests.append(request)
+            return GenerationResult(model=request.model, content=json.dumps(bad) if len(self.requests) == 1 else plan_json())
+
+    provider = Provider()
+    result = run(AgentService(tmp_path, provider).prepare_implementation_plan(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Update greeting")], context_paths=["app.py"])
+    ))
+    assert result.plan is not None and result.repaired
+    assert 'return \\"hello\\"' in provider.requests[1].messages[-1].content
+
+
 def test_plan_rejects_free_text_unobserved_path(tmp_path):
     (tmp_path / "app.py").write_text("def greet():\n    return 'hello'\n", encoding="utf-8")
 
