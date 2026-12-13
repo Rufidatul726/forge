@@ -137,6 +137,8 @@ def test_prepare_plan_uses_repository_context_and_repairs_once(tmp_path):
     assert provider.requests[0].max_tokens == 2048
     assert provider.requests[0].response_schema == ImplementationPlan.output_schema()
     assert "Add a greeting option" in provider.requests[0].messages[-1].content
+    assert "every criterion is owned by an appropriate step" in provider.requests[0].messages[-1].content
+    assert "bind that candidate to the relevant criterion" in provider.requests[0].messages[-1].content
 
 
 def test_repair_suggests_only_exact_context_source_lines(tmp_path):
