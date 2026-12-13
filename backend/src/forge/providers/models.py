@@ -89,6 +89,10 @@ class GenerationRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=64)
     max_tokens: int = Field(default=1024, gt=0, le=8192)
     tools: list[ToolDefinition] = Field(default_factory=list)
+    # Providers that support constrained output may use this JSON Schema for
+    # the assistant content. It is optional so the provider-neutral request
+    # remains usable by adapters without structured-output support.
+    response_schema: dict[str, Any] | None = None
 
     @field_validator("model")
     @classmethod

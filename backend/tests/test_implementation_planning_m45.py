@@ -5,6 +5,7 @@ import pytest
 from forge.agent import (
     AgentService,
     AgentTaskRequest,
+    ImplementationPlan,
     PlanValidationError,
     parse_implementation_plan,
 )
@@ -55,6 +56,60 @@ def test_plan_parser_accepts_one_json_object_after_small_model_preamble():
     assert plan.steps[0].id == "step-1"
 
 
+def test_plan_output_schema_requires_every_top_level_section():
+    schema = ImplementationPlan.output_schema()
+    assert set(schema["required"]) == set(schema["properties"])
+    assert schema["$defs"]["PlanFinding"]["properties"]["detail"]["enum"] == ["Observed repository excerpt."]
+
+
+def test_plan_resolves_verification_candidate_id_to_exact_command():
+    from forge.agent.verification import VerificationCandidate
+
+    plan = parse_implementation_plan(
+        plan_json().replace(
+            '"verification": ["Run the observed greeting test."]',
+            '"acceptance_criteria": ["The existing test continues to pass."], "verification": ["Run the observed greeting test."], "verification_commands": [{"criterion": "The existing test continues to pass.", "candidate_id": "candidate-1"}]',
+        ),
+        ["app.py"],
+        ["greet"],
+    )
+    plan.resolve_verification_candidates([
+        VerificationCandidate(argv=["pytest", "--", "test_app.py"], cwd=".", evidence=["test_app.py"])
+    ])
+    check = plan.steps[0].verification_commands[0]
+    assert check.argv == ["pytest", "--", "test_app.py"]
+    assert check.cwd == "."
+    assert check.candidate_id is None
+
+
+def test_plan_resolves_criterion_ids_to_exact_top_level_text():
+    plan = parse_implementation_plan(
+        plan_json().replace(
+            '"verification": ["Run the observed greeting test."]',
+            '"criterion_ids": ["criterion-1"], "verification": ["Run the observed greeting test."]',
+        ),
+        ["app.py"],
+        ["greet"],
+    )
+
+    plan.resolve_criterion_ids()
+
+    assert plan.steps[0].acceptance_criteria == ["The existing test continues to pass."]
+    assert plan.steps[0].criterion_ids == []
+
+
+def test_plan_rejects_verification_criterion_id_not_owned_by_its_step():
+    with pytest.raises(PlanValidationError, match="must bind an acceptance criterion"):
+        parse_implementation_plan(
+            plan_json().replace(
+                '"verification": ["Run the observed greeting test."]',
+                '"criterion_ids": [], "verification": ["Run the observed greeting test."], "verification_commands": [{"criterion_id": "criterion-1", "candidate_id": "candidate-1"}]',
+            ),
+            ["app.py"],
+            ["greet"],
+        )
+
+
 def test_prepare_plan_uses_repository_context_and_repairs_once(tmp_path):
     (tmp_path / "app.py").write_text("def greet():\n    return 'hello'\n", encoding="utf-8")
 
@@ -79,6 +134,8 @@ def test_prepare_plan_uses_repository_context_and_repairs_once(tmp_path):
     assert result.observed_symbols == ["greet"]
     assert len(provider.requests) == 2
     assert not provider.requests[0].tools
+    assert provider.requests[0].max_tokens == 2048
+    assert provider.requests[0].response_schema == ImplementationPlan.output_schema()
     assert "Add a greeting option" in provider.requests[0].messages[-1].content
 
 

@@ -117,6 +117,8 @@ class OllamaProvider:
                 }
                 for tool in request.tools
             ]
+        if request.response_schema is not None:
+            body["format"] = request.response_schema
 
         payload = await self._request_json(
             "POST",

@@ -20,6 +20,18 @@ def test_python_suggestions_require_observed_test_and_declared_pytest(tmp_path):
     assert candidates[0].cwd == "."
 
 
+def test_python_suggestions_recognize_pytest_pyproject_configuration(tmp_path):
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\npythonpath = ["."]\n', encoding="utf-8"
+    )
+    (tmp_path / "test_existing.py").write_text("def test_ok(): pass\n", encoding="utf-8")
+
+    candidates = suggest_verification(Workspace(tmp_path), ["test_existing.py"])
+
+    assert len(candidates) == 1
+    assert candidates[0].argv == ["pytest", "--", "test_existing.py"]
+
+
 def test_no_invented_framework_or_package_manager(tmp_path):
     (tmp_path / "test_example.py").write_text("def test_ok(): pass", encoding="utf-8")
     (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["hypothesis"]\n', encoding="utf-8")

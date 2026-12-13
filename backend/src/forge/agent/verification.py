@@ -106,10 +106,13 @@ def suggest_verification(workspace: Workspace, observed_paths: list[str]) -> lis
                     dependencies = list(project.get("dependencies", []))
                     for group in project.get("optional-dependencies", {}).values():
                         dependencies.extend(group if isinstance(group, list) else [])
-                    checked[manifest] = any(
+                    pytest_dependency = any(
                         isinstance(dep, str) and re.match(r"^pytest(?:[\s\[<>=!~;]|$)", dep, re.I)
                         for dep in dependencies
                     )
+                    tool = data.get("tool", {})
+                    pytest_configuration = isinstance(tool, dict) and isinstance(tool.get("pytest"), dict)
+                    checked[manifest] = pytest_dependency or pytest_configuration
                 except (WorkspaceError, ValueError, TypeError, AttributeError):
                     checked[manifest] = False
             if checked[manifest]:

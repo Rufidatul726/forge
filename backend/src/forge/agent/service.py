@@ -139,6 +139,10 @@ class AgentService:
         observed_paths = sorted(self._context_paths(built_context))
         observed_symbols = sorted(self._observed_symbols(observed_paths))
         verification_candidates = suggest_verification(self._workspace, observed_paths)
+        candidate_refs = [
+            {"id": f"candidate-{index}", **candidate.model_dump()}
+            for index, candidate in enumerate(verification_candidates, 1)
+        ]
         task_payload = json.dumps([m.content for m in task.messages if m.role == "user"], ensure_ascii=True)
         if len(task_payload) > 24_000:
             return PlanPreparationResult(observed_paths=observed_paths, observed_symbols=observed_symbols, errors=["User task exceeds the planning input limit; shorten it before planning."])
@@ -150,16 +154,16 @@ class AgentService:
             "For external claims use only supplied exact [report_id:citation_id] labels. "
             "If external evidence is unavailable or version-specific compatibility cannot be established, state that uncertainty. "
             "Each step ID must be step-1, step-2, and so on. Each path in steps or findings must be an exact "
-            "supplied repository path. Observed findings must include exact short excerpts in evidence. Do not put a path or filename in symbol: symbol may contain only an exact item from Observed symbols; omit it for Markdown and prose files when no symbol is listed. The top-level acceptance_criteria list is authoritative: a step's acceptance_criteria entries must be copied character-for-character from it, or be an empty list. Executable verification commands must bind a criterion on their step and copy argv/cwd exactly from a repository-derived candidate; use an empty verification_commands list if none applies. Verification entries must be descriptions of checks, not claims that they ran.\n\n"
+            "supplied repository path. Every observed repository finding must use the exact detail string 'Observed repository excerpt.' and include exact short excerpts in evidence. Do not put a path or filename in symbol: symbol may contain only an exact item from Observed symbols; omit it for Markdown and prose files when no symbol is listed. Top-level acceptance criteria are numbered criterion-1, criterion-2, and so on in list order. In every step use criterion_ids with those IDs and leave acceptance_criteria empty; Forge resolves the IDs to exact criterion text. In each verification command use criterion_id, not criterion. Use only a repository-derived candidate ID and omit argv/cwd; use an empty verification_commands list if none applies. Never invent a command. Verification entries must be descriptions of checks, not claims that they ran.\n\n"
             "Required JSON shape:\n"
             '{"task_summary":"...","requirements":["..."],"acceptance_criteria":["..."],'
             '"repository_findings":[{"kind":"observed","detail":"...","path":"...","symbol":"...","evidence":["exact excerpt"]}],'
             '"steps":[{"id":"step-1","summary":"...","paths":["..."],"symbols":["..."],'
-            '"depends_on":[],"acceptance_criteria":["exact top-level criterion"],"verification":["..."],"verification_commands":[{"criterion":"exact top-level criterion","argv":["..."],"cwd":".","description":"..."}]}],"risks":["..."],"assumptions":["..."],"uncertainties":["..."]}\n\n'
+            '"depends_on":[],"criterion_ids":["criterion-1"],"acceptance_criteria":[],"verification":["..."],"verification_commands":[{"criterion_id":"criterion-1","candidate_id":"candidate-1","description":"..."}]}],"risks":["..."],"assumptions":["..."],"uncertainties":["..."]}\n\n'
             f"User task messages (JSON data): {task_payload}\n\n"
             f"Supplied repository paths: {json.dumps(observed_paths)}\n\n{context}"
             f"\n\nObserved symbols: {json.dumps(observed_symbols)}"
-            f"\n\nRepository-derived verification candidates (not run): {json.dumps([item.model_dump() for item in verification_candidates])}"
+            f"\n\nRepository-derived verification candidates (not run): {json.dumps(candidate_refs)}"
         )
         messages = [
             ChatMessage(role="system", content="You are Forge's planning component. Follow the requested JSON schema exactly."),
@@ -168,13 +172,23 @@ class AgentService:
         errors: list[str] = []
         for attempt in range(2):
             response = await self._provider.generate(
-                GenerationRequest(model=task.model, messages=messages, max_tokens=task.max_tokens)
+                GenerationRequest(
+                    model=task.model,
+                    messages=messages,
+                    # A schema-complete plan can be larger than the concise
+                    # answer budget used by the interactive CLI. Keep it
+                    # bounded while reserving enough room to close the object.
+                    max_tokens=max(task.max_tokens, 2048),
+                    response_schema=ImplementationPlan.output_schema(),
+                )
             )
             if response.tool_calls:
                 error = "Plan generation must not invoke tools."
             else:
                 try:
                     plan = parse_implementation_plan(response.content, observed_paths, observed_symbols)
+                    plan.resolve_criterion_ids()
+                    plan.resolve_verification_candidates(verification_candidates)
                     plan.validate_verification_candidates(verification_candidates)
                     symbols_by_path = {path: self._observed_symbols([path]) for path in observed_paths}
                     for finding in plan.repository_findings:
@@ -218,7 +232,7 @@ class AgentService:
                         f"The proposed plan was rejected: {error} Return one corrected JSON object only. "
                         f"Allowed repository paths are exactly: {json.dumps(observed_paths)}. "
                         f"Observed symbols are exactly: {json.dumps(observed_symbols)}. "
-                        f"Repository-derived verification candidates are exactly: {json.dumps([item.model_dump() for item in verification_candidates])}. "
+                        f"Repository-derived verification candidates are exactly: {json.dumps(candidate_refs)}. "
                         "Do not invent a command, excerpt, symbol, acceptance criterion, path, or candidate. Empty lists are valid."
                     )),
                 ])

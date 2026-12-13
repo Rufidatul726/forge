@@ -82,6 +82,29 @@ def test_generate_sends_bounded_non_streaming_request():
     assert result.done is True
 
 
+def test_ollama_generate_passes_optional_response_schema():
+    schema = {"type": "object", "properties": {"summary": {"type": "string"}}}
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert body["format"] == schema
+        return httpx.Response(
+            200,
+            json={"model": "qwen2.5-coder:7b", "message": {"role": "assistant", "content": "{}"}, "done": True},
+        )
+
+    result = asyncio.run(
+        provider(respond).generate(
+            GenerationRequest(
+                model="qwen2.5-coder:7b",
+                messages=[ChatMessage(role="user", content="Return JSON")],
+                response_schema=schema,
+            )
+        )
+    )
+    assert result.content == "{}"
+
+
 def test_provider_http_errors_do_not_expose_upstream_body():
     def respond(request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, text="sensitive upstream response")

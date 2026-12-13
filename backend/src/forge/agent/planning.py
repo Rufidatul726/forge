@@ -35,8 +35,12 @@ class PlanVerification(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    criterion: str = Field(min_length=1, max_length=1_000)
-    argv: list[str] = Field(min_length=1, max_length=64)
+    criterion: str = Field(default="", max_length=1_000)
+    criterion_id: str | None = Field(default=None, pattern=r"^criterion-[1-9][0-9]*$")
+    # Planner output can name a server-provided candidate instead of
+    # reconstructing command arguments. Forge resolves that ID before use.
+    candidate_id: str | None = Field(default=None, pattern=r"^candidate-[1-9][0-9]*$")
+    argv: list[str] = Field(default_factory=list, max_length=64)
     cwd: str = Field(default=".", min_length=1, max_length=1_024)
     description: str = Field(default="", max_length=1_000)
 
@@ -46,6 +50,14 @@ class PlanVerification(BaseModel):
         if any(not value.strip() for value in values):
             raise ValueError("verification command arguments must not be blank")
         return values
+
+    @model_validator(mode="after")
+    def require_exactly_one_command_source(self) -> "PlanVerification":
+        if bool(self.candidate_id) == bool(self.argv):
+            raise ValueError("verification must provide exactly one of candidate_id or argv")
+        if bool(self.criterion_id) == bool(self.criterion):
+            raise ValueError("verification must provide exactly one of criterion_id or criterion")
+        return self
 
 
 class PlanStep(BaseModel):
@@ -58,6 +70,8 @@ class PlanStep(BaseModel):
     paths: list[str] = Field(default_factory=list, max_length=12)
     symbols: list[str] = Field(default_factory=list, max_length=20)
     depends_on: list[str] = Field(default_factory=list, max_length=MAX_PLAN_STEPS)
+    # Planner output may reference top-level criteria by server-resolved ID.
+    criterion_ids: list[str] = Field(default_factory=list, max_length=16)
     acceptance_criteria: list[str] = Field(default_factory=list, max_length=16)
     verification: list[str] = Field(default_factory=list, max_length=8)
     verification_commands: list[PlanVerification] = Field(default_factory=list, max_length=8)
@@ -66,6 +80,19 @@ class PlanStep(BaseModel):
     @classmethod
     def normalize_paths(cls, values: list[str]) -> list[str]:
         return [_normalize_path(value) for value in values]
+
+    @field_validator("criterion_ids")
+    @classmethod
+    def criterion_ids_must_be_well_formed(cls, values: list[str]) -> list[str]:
+        if any(not re.fullmatch(r"criterion-[1-9][0-9]*", value) for value in values):
+            raise ValueError("criterion IDs must use the criterion-N form")
+        return values
+
+    @model_validator(mode="after")
+    def use_one_criterion_representation(self) -> "PlanStep":
+        if self.criterion_ids and self.acceptance_criteria:
+            raise ValueError("step must provide criterion_ids or acceptance_criteria, not both")
+        return self
 
 
 class ImplementationPlan(BaseModel):
@@ -81,6 +108,25 @@ class ImplementationPlan(BaseModel):
     risks: list[str] = Field(default_factory=list, max_length=12)
     assumptions: list[str] = Field(default_factory=list, max_length=12)
     uncertainties: list[str] = Field(default_factory=list, max_length=12)
+
+    @classmethod
+    def output_schema(cls) -> dict:
+        """Return the provider output contract, including parser-required keys.
+
+        Pydantic marks defaulted lists as optional in JSON Schema, but a plan
+        response must state every top-level section so an omitted section is
+        distinguishable from an intentional empty list.
+        """
+        schema = cls.model_json_schema()
+        schema["required"] = list(schema.get("properties", {}))
+        finding = schema.get("$defs", {}).get("PlanFinding", {}).get("properties", {}).get("detail")
+        if isinstance(finding, dict):
+            # The path, symbol, and exact excerpt provide the repository
+            # provenance. Constraining model prose here prevents a local model
+            # from adding an unsupported semantic claim to an observed fact.
+            finding.clear()
+            finding.update({"type": "string", "enum": ["Observed repository excerpt."]})
+        return schema
 
     @model_validator(mode="after")
     def validate_step_graph(self) -> "ImplementationPlan":
@@ -99,13 +145,18 @@ class ImplementationPlan(BaseModel):
             if step.id in step.depends_on:
                 raise ValueError(f"{step.id} cannot depend on itself")
             dependencies[step.id] = set(step.depends_on)
+            valid_ids = {f"criterion-{index}" for index in range(1, len(self.acceptance_criteria) + 1)}
+            if set(step.criterion_ids) - valid_ids:
+                raise ValueError(f"{step.id} references an unavailable acceptance criterion")
             unknown_criteria = set(step.acceptance_criteria) - set(self.acceptance_criteria)
             if unknown_criteria:
                 raise ValueError(
                     f"{step.id} binds unknown acceptance criteria: {', '.join(sorted(unknown_criteria))}"
                 )
             for verification in step.verification_commands:
-                if verification.criterion not in step.acceptance_criteria:
+                if verification.criterion_id is not None and verification.criterion_id not in step.criterion_ids:
+                    raise ValueError(f"{step.id} verification command must bind an acceptance criterion owned by that step")
+                if verification.criterion_id is None and verification.criterion not in step.acceptance_criteria:
                     raise ValueError(
                         f"{step.id} verification command must bind an acceptance criterion owned by that step"
                     )
@@ -140,6 +191,66 @@ class ImplementationPlan(BaseModel):
                 "Plan verification commands are not repository-derived candidates: "
                 + "; ".join(unsupported)
             )
+        return self
+
+    def resolve_verification_candidates(
+        self, candidates: Iterable[VerificationCandidate]
+    ) -> "ImplementationPlan":
+        """Resolve planner-selected candidate IDs to exact safe commands.
+
+        The model may choose a candidate ID, but it never supplies the argv or
+        cwd used for that choice. Existing explicitly supplied plans may still
+        use argv/cwd and are validated by ``validate_verification_candidates``.
+        """
+        by_id = {f"candidate-{index}": candidate for index, candidate in enumerate(candidates, 1)}
+        for step in self.steps:
+            for verification in step.verification_commands:
+                if verification.candidate_id is None:
+                    continue
+                candidate = by_id.get(verification.candidate_id)
+                if candidate is None:
+                    raise PlanValidationError(
+                        f"Plan references an unavailable verification candidate: {verification.candidate_id}"
+                    )
+                verification.argv = list(candidate.argv)
+                verification.cwd = candidate.cwd
+                verification.candidate_id = None
+        return self
+
+    def resolve_criterion_ids(self) -> "ImplementationPlan":
+        """Replace planner criterion IDs with the exact top-level text."""
+        by_id = {
+            f"criterion-{index}": criterion
+            for index, criterion in enumerate(self.acceptance_criteria, 1)
+        }
+        for step in self.steps:
+            if not step.criterion_ids:
+                if any(verification.criterion_id is not None for verification in step.verification_commands):
+                    raise PlanValidationError(
+                        f"{step.id} verification command must bind an acceptance criterion owned by that step"
+                    )
+                continue
+            unknown = [criterion_id for criterion_id in step.criterion_ids if criterion_id not in by_id]
+            if unknown:
+                raise PlanValidationError(
+                    "Plan references an unavailable acceptance criterion: " + ", ".join(unknown)
+                )
+            step.acceptance_criteria = [by_id[criterion_id] for criterion_id in step.criterion_ids]
+            for verification in step.verification_commands:
+                if verification.criterion_id is None:
+                    continue
+                if verification.criterion_id not in step.criterion_ids:
+                    raise PlanValidationError(
+                        f"{step.id} verification command must bind an acceptance criterion owned by that step"
+                    )
+                criterion = by_id.get(verification.criterion_id)
+                if criterion is None:
+                    raise PlanValidationError(
+                        f"Plan references an unavailable acceptance criterion: {verification.criterion_id}"
+                    )
+                verification.criterion = criterion
+                verification.criterion_id = None
+            step.criterion_ids = []
         return self
 
     def validate_repository_facts(

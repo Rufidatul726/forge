@@ -132,6 +132,22 @@ When supported configuration and relevant files are available in context, planni
 
 To prepare and review a plan before running the agent, use `forge --agent --planned -p "your task"`. Approving the plan enables planned write sequencing; each write and command still requires its own approval. The displayed step outcomes track file operations, not test results or proof of task completion.
 
+### Planned implementation examples
+
+Use a small repository-local task when the requested behavior can be established from the checked-out files. Forge prepares a bounded plan from repository context; it does not fetch external documentation for this kind of task.
+
+```powershell
+uv run --project backend forge --agent --planned -p "Add a focused test for the existing email validation helper and run its existing pytest file."
+```
+
+For a multi-file change, describe the behavior and affected boundary rather than prescribing unchecked paths. Review the displayed plan, then approve each proposed write and its exact verification command separately.
+
+```powershell
+uv run --project backend forge --agent --planned -p "Add a settings field for the retry delay, use it in the API client, update the related tests, and run the repository-derived focused checks."
+```
+
+If a separately approved verification command fails, Forge records its actual exit result, bounded output, and any conservative failure hint. It does not assign blame to the change automatically. You can approve one append-only plan revision and a focused re-check; command-attempt limits still apply. A timeout, denied command, or nonzero exit remains visible as such in the planned-run report.
+
 If the agent proposes a correction, it can request one append-only revision to that plan. You review the revision separately, then review any proposed write or command as usual. A failed check and its rerun remain separate command results.
 
 When the same separately approved command runs before and after a recorded write, a planned-run report can compare their outcomes. This is an observation, not proof of what caused a failure: the environment and other state may also have changed.
