@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -120,6 +121,7 @@ def _write_acceptance_record(
     model: str,
     session_id: str,
     result: Any,
+    planned_evidence: dict[str, Any] | None = None,
 ) -> Path:
     """Write a reviewable live-acceptance artifact without inferring human approval."""
     inspection = _inspection_trace(result)
@@ -169,6 +171,10 @@ def _write_acceptance_record(
             "version_compatibility_uncertain": research.get("version_compatibility_uncertain", False),
         },
     }
+    if planned_evidence is not None:
+        record["planned_run"] = planned_evidence
+        # Planned runs use the deterministic report rather than model claims.
+        record["final_answer"] = None
     resolved = output.expanduser().resolve()
     resolved.parent.mkdir(parents=True, exist_ok=True)
     temporary = resolved.with_name(f"{resolved.name}.tmp")
@@ -289,10 +295,16 @@ def main(
             )
             agent_service = AgentService(root, provider)
             verification_candidates = []
+            planning_seconds = None
+            execution_seconds = None
+            preparation = None
             if agent:
                 approved_plan = None
                 if planned:
+                    planning_started = time.monotonic()
                     prepared = asyncio.run(agent_service.prepare_implementation_plan(task))
+                    planning_seconds = time.monotonic() - planning_started
+                    preparation = prepared
                     verification_candidates = prepared.verification_candidates
                     if prepared.plan is None:
                         console.print("[red]Plan validation failed; no execution was started.[/]")
@@ -330,6 +342,7 @@ def main(
                     console.print(Panel(Text(candidate.model_dump_json(indent=2)), title="Proposed plan revision", border_style="cyan"))
                     return typer.confirm("Approve this plan revision?", default=False)
 
+                execution_started = time.monotonic()
                 result = asyncio.run(
                     agent_service.run_autonomous(
                         task,
@@ -342,6 +355,7 @@ def main(
                         approve_revision=approve_revision if planned else None,
                     )
                 )
+                execution_seconds = time.monotonic() - execution_started
             else:
                 result = asyncio.run(agent_service.run(task))
             if result.plan_execution is not None:
@@ -419,6 +433,17 @@ def main(
                     model=model_name,
                     session_id=session_id,
                     result=result,
+                    planned_evidence={
+                        "plan": result.plan_execution.plan.model_dump(mode="json"),
+                        "preparation": {
+                            "validated": True,
+                            "repaired": preparation.repaired,
+                            "errors": preparation.errors,
+                            "duration_seconds": planning_seconds,
+                        },
+                        "execution_duration_seconds": execution_seconds,
+                        "report": recorded_report,
+                    } if result.plan_execution is not None and preparation is not None else None,
                 )
                 console.print(f"[green]Acceptance record:[/] {written}")
             if research_details:

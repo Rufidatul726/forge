@@ -611,6 +611,34 @@ def test_planned_cli_displays_unrun_suggestions_without_persisting_argv(tmp_path
     assert '"argv"' not in stored
 
 
+def test_planned_acceptance_record_uses_observed_report(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+    from forge.agent import AgentService, PlanPreparationResult
+    from forge.cli import app
+
+    (tmp_path / "app.py").write_text("def greet(): pass\n", encoding="utf-8")
+    plan = parse_implementation_plan(plan_json(), ["app.py"], ["greet"])
+
+    async def prepare(self, task):
+        return PlanPreparationResult(plan=plan)
+
+    class Provider:
+        async def generate(self, request):
+            return GenerationResult(model=request.model, content="Unverified success claim")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(AgentService, "prepare_implementation_plan", prepare)
+    monkeypatch.setattr("forge.cli.get_provider", lambda *_: Provider())
+    result = CliRunner().invoke(app, ["--agent", "--planned", "--acceptance-record", "record.json", "-p", "Update app.py"], input="y\n")
+    assert result.exit_code == 0, result.output
+    import json
+    record = json.loads((tmp_path / "record.json").read_text(encoding="utf-8"))
+    assert record["final_answer"] is None
+    assert record["planned_run"]["preparation"]["validated"] is True
+    assert record["planned_run"]["report"]["commands"] == []
+    assert record["planned_run"]["report"]["modified_files"] == []
+
+
 def test_planned_cli_does_not_display_or_persist_unverified_model_success(tmp_path, monkeypatch):
     from typer.testing import CliRunner
     from forge.cli import app
