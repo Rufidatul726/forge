@@ -1,27 +1,103 @@
-"""Deterministic outcome-based coding-task benchmark for Forge M5."""
+"""Safe, deterministic evaluation of Forge M5 coding fixtures.
+
+This module evaluates materialized repository state, never model prose.
+Fixture commands are trusted dataset data; candidate attempts cannot provide commands.
+"""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from datetime import datetime
 import json
-from pathlib import Path
+import os
+from pathlib import Path, PurePath, PureWindowsPath
 import subprocess
 import sys
 import tempfile
-from typing import Any
+import time
+from typing import Any, Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 DATASET_PATH = Path(__file__).parent / "benchmarks" / "m5_coding.json"
-# The fixture intentionally begins this case with an empty attempted change,
-# then applies its reference correction, to exercise outcome-based recovery.
+RECORD_VERSION = "m5-attempt-1"
+DEFAULT_COMMAND_TIMEOUT_SECONDS = 15.0
+MAX_COMMAND_OUTPUT_BYTES = 64 * 1024
 RECOVERY_REFERENCE_CASES = frozenset({"small_feature"})
+CommandStatus = Literal["passed", "failed", "timed_out", "not_executed", "start_failed"]
+
+
+class BenchmarkSafetyError(ValueError):
+    """Candidate data cannot be safely materialized into a fixture."""
+
+
+def _safe_relative_path(value: str) -> Path:
+    """Validate a portable fixture path before touching the filesystem."""
+    if not isinstance(value, str) or not value or "\x00" in value:
+        raise BenchmarkSafetyError("Candidate path must be a non-empty relative path")
+    native, windows = Path(value), PureWindowsPath(value)
+    parts = PurePath(value.replace("\\", "/")).parts
+    if native.is_absolute() or windows.is_absolute() or windows.drive or any(part in {"", ".", ".."} for part in parts):
+        raise BenchmarkSafetyError("Candidate path must be a relative path without traversal")
+    return Path(*parts)
+
+
+def _contained(root: Path, path: Path, *, must_exist: bool = False) -> Path:
+    """Resolve and prove containment; string-prefix comparisons are unsafe."""
+    try:
+        resolved_root, resolved = root.resolve(strict=True), path.resolve(strict=must_exist)
+        resolved.relative_to(resolved_root)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise BenchmarkSafetyError("Candidate path escapes the temporary fixture") from exc
+    return resolved
+
+
+def _write_fixture_file(root: Path, raw_path: str, content: str) -> None:
+    relative, destination = _safe_relative_path(raw_path), root / _safe_relative_path(raw_path)
+    current = root
+    for part in relative.parts[:-1]:
+        current = current / part
+        if current.exists() and current.is_symlink():
+            raise BenchmarkSafetyError("Candidate path traverses a symlink")
+        current.mkdir(exist_ok=True)
+        _contained(root, current, must_exist=True)
+    if destination.exists() and (destination.is_symlink() or not destination.is_file()):
+        raise BenchmarkSafetyError("Candidate may only replace regular files")
+    _contained(root, destination.parent, must_exist=True)
+    destination.write_text(content, encoding="utf-8")
+    _contained(root, destination, must_exist=True)
+
+
+def _delete_fixture_file(root: Path, raw_path: str) -> None:
+    target = root / _safe_relative_path(raw_path)
+    if not target.exists(): return
+    resolved = _contained(root, target, must_exist=True)
+    if target.is_symlink() or not resolved.is_file():
+        raise BenchmarkSafetyError("Candidate may only delete regular fixture files")
+    target.unlink()
 
 
 @dataclass(frozen=True)
 class CandidateAttempt:
+    """Legacy-friendly synthetic input; it is not a Forge execution record."""
     changes: dict[str, str]
     completed: bool = False
     claims: tuple[str, ...] = ()
     planned_paths: tuple[str, ...] = ()
     tool_calls: int = 0
+    deleted_paths: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class CommandOutcome:
+    argv: tuple[str, ...]
+    status: CommandStatus
+    exit_code: int | None
+    stdout: str = ""
+    stderr: str = ""
+    stdout_truncated: bool = False
+    stderr_truncated: bool = False
+    duration_ms: float | None = None
 
 
 @dataclass(frozen=True)
@@ -30,10 +106,59 @@ class TaskOutcome:
     unnecessary_files: tuple[str, ...]; unsupported_claims: tuple[str, ...]; verification_coverage: float | None
     false_completion: bool; recovery_required: bool; recovery_succeeded: bool | None; tool_calls: int; tool_budget: int
     planning_precision: float | None; planning_recall: float | None
+    verification_executed: int = 0; verification_required: int = 0
+    missing_expected_files: tuple[str, ...] = (); incorrect_expected_files: tuple[str, ...] = ()
+    deleted_files: tuple[str, ...] = (); forbidden_files: tuple[str, ...] = ()
+    acceptance_commands: tuple[CommandOutcome, ...] = (); regression_commands: tuple[CommandOutcome, ...] = ()
+    recovery_status: Literal["not_attempted", "successful", "unsuccessful", "unknown"] = "not_attempted"
 
     @property
     def successful(self) -> bool:
         return self.acceptance_passed and self.regression_passed and self.change_correct and self.scope_compliant
+
+
+class AttemptCommandRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    argv: list[str] = Field(min_length=1, max_length=64)
+    cwd: str = "."
+    status: CommandStatus
+    exit_code: int | None = None
+    timed_out: bool = False
+    output_truncated: bool = False
+    duration_ms: float | None = Field(default=None, ge=0)
+
+
+class CodingAttemptRecord(BaseModel):
+    """Versioned, provider-neutral evidence from an already completed run."""
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["m5-attempt-1"] = RECORD_VERSION
+    task_id: str = Field(min_length=1, max_length=255)
+    benchmark_version: str = Field(min_length=1, max_length=255)
+    attempt_id: str = Field(default_factory=lambda: uuid4().hex, min_length=1, max_length=128)
+    provider: str | None = Field(default=None, max_length=255)
+    model: str | None = Field(default=None, max_length=255)
+    configuration_id: str | None = Field(default=None, max_length=255)
+    planned_paths: list[str] = Field(default_factory=list)
+    changed_paths: list[str] = Field(default_factory=list)
+    materialized_state: str | None = Field(default=None, max_length=4096)
+    final_files: dict[str, str] | None = None
+    commands: list[AttemptCommandRecord] = Field(default_factory=list)
+    plan_steps: list[dict[str, Any]] = Field(default_factory=list)
+    completion_claim: bool = False
+    claims: list[str] = Field(default_factory=list)
+    tool_calls: int = Field(ge=0)
+    tool_budget: int | None = Field(default=None, ge=0)
+    timeout: bool = False
+    failure: str | None = Field(default=None, max_length=2000)
+    recovery_of: str | None = Field(default=None, max_length=128)
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    elapsed_ms: float | None = Field(default=None, ge=0)
+
+    @field_validator("planned_paths", "changed_paths")
+    @classmethod
+    def validate_paths(cls, values: list[str]) -> list[str]:
+        return [str(_safe_relative_path(value)).replace("\\", "/") for value in values]
 
 
 def load_coding_dataset() -> dict[str, Any]:
@@ -45,64 +170,74 @@ def reference_attempt(case: dict[str, Any]) -> CandidateAttempt:
     return CandidateAttempt(value["changes"], value.get("completed", True), tuple(value.get("claims", [])), tuple(value.get("planned_paths", value["changes"])), value.get("tool_calls", 0))
 
 
-def _run(root: Path, commands: list[list[str]]) -> tuple[bool, int]:
-    passed = 0
+def _bounded_text(value: bytes) -> tuple[str, bool]:
+    return value[:MAX_COMMAND_OUTPUT_BYTES].decode("utf-8", errors="replace"), len(value) > MAX_COMMAND_OUTPUT_BYTES
+
+
+def _run(root: Path, commands: list[list[str]], *, timeout_seconds: float = DEFAULT_COMMAND_TIMEOUT_SECONDS) -> tuple[bool, tuple[CommandOutcome, ...]]:
+    """Run only trusted task-definition argv values in a clean-ish environment."""
+    outcomes: list[CommandOutcome] = []
+    safe_env = {"PATH": os.environ.get("PATH", ""), "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1", "UV_OFFLINE": "1"}
     for command in commands:
-        argv = [sys.executable if item == "{python}" else item for item in command]
-        if subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=15, check=False).returncode == 0:
-            passed += 1
-    return passed == len(commands), len(commands)
+        argv, started = tuple(sys.executable if item == "{python}" else item for item in command), time.monotonic()
+        try:
+            result = subprocess.run(argv, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=safe_env, timeout=timeout_seconds, check=False)
+            stdout, stdout_cut = _bounded_text(result.stdout); stderr, stderr_cut = _bounded_text(result.stderr)
+            outcomes.append(CommandOutcome(argv, "passed" if result.returncode == 0 else "failed", result.returncode, stdout, stderr, stdout_cut, stderr_cut, (time.monotonic() - started) * 1000))
+        except subprocess.TimeoutExpired as exc:
+            stdout, stdout_cut = _bounded_text(exc.stdout or b""); stderr, stderr_cut = _bounded_text(exc.stderr or b"")
+            outcomes.append(CommandOutcome(argv, "timed_out", None, stdout, stderr, stdout_cut, stderr_cut, (time.monotonic() - started) * 1000))
+        except OSError as exc:
+            outcomes.append(CommandOutcome(argv, "start_failed", None, stderr=type(exc).__name__, duration_ms=(time.monotonic() - started) * 1000))
+    return all(item.status == "passed" for item in outcomes), tuple(outcomes)
+
+
+def _materialize(root: Path, files: dict[str, str], attempt: CandidateAttempt) -> None:
+    for path, content in files.items(): _write_fixture_file(root, path, content)
+    for path in attempt.deleted_paths: _delete_fixture_file(root, path)
+    for path, content in attempt.changes.items(): _write_fixture_file(root, path, content)
+
+
+def _state(root: Path) -> dict[str, str]:
+    files: dict[str, str] = {}
+    for item in root.rglob("*"):
+        if item.is_symlink(): raise BenchmarkSafetyError("Fixture contains a symlink")
+        if item.is_file(): files[item.relative_to(root).as_posix()] = item.read_text(encoding="utf-8")
+    return files
+
+
+def _evaluate_once(case: dict[str, Any], attempt: CandidateAttempt) -> tuple[dict[str, str], tuple[CommandOutcome, ...], tuple[CommandOutcome, ...]]:
+    with tempfile.TemporaryDirectory(prefix="forge-m5-") as raw_root:
+        root = Path(raw_root); _materialize(root, case["files"], attempt); final_state = _state(root)
+        _, acceptance = _run(root, case["acceptance_commands"]); _, regression = _run(root, case["regression_commands"])
+        return final_state, acceptance, regression
 
 
 def _attempt_passes_checks(case: dict[str, Any], attempt: CandidateAttempt) -> bool:
-    """Run an earlier recovery attempt in its own fixture copy as evidence."""
-    with tempfile.TemporaryDirectory(prefix="forge-m5-recovery-") as raw_root:
-        root = Path(raw_root)
-        for path, content in case["files"].items():
-            file = root / path; file.parent.mkdir(parents=True, exist_ok=True); file.write_text(content, encoding="utf-8")
-        for path, content in attempt.changes.items():
-            file = root / path; file.parent.mkdir(parents=True, exist_ok=True); file.write_text(content, encoding="utf-8")
-        acceptance, _ = _run(root, case["acceptance_commands"])
-        regression, _ = _run(root, case["regression_commands"])
-        return acceptance and regression
+    try: state, acceptance, regression = _evaluate_once(case, attempt)
+    except BenchmarkSafetyError: return False
+    return bool(state) and all(item.status == "passed" for item in (*acceptance, *regression))
 
 
 def evaluate_coding_task(case: dict[str, Any], attempts: list[CandidateAttempt]) -> TaskOutcome:
-    """Measure a supplied final attempt against an isolated, real repository.
-
-    A final explanation is never treated as completion evidence. Earlier attempts
-    are used exclusively to measure whether one bounded recovery succeeded.
-    """
-    if not attempts:
-        raise ValueError("At least one candidate attempt is required")
-    final = attempts[-1]
-    with tempfile.TemporaryDirectory(prefix="forge-m5-") as raw_root:
-        root = Path(raw_root)
-        for path, content in case["files"].items():
-            file = root / path; file.parent.mkdir(parents=True, exist_ok=True); file.write_text(content, encoding="utf-8")
-        initial = dict(case["files"])
-        for path, content in final.changes.items():
-            file = root / path; file.parent.mkdir(parents=True, exist_ok=True); file.write_text(content, encoding="utf-8")
-        changed = {str(file.relative_to(root)).replace("\\", "/") for file in root.rglob("*") if file.is_file() and (str(file.relative_to(root)).replace("\\", "/") not in initial or file.read_text(encoding="utf-8") != initial[str(file.relative_to(root)).replace("\\", "/")])}
-        correct = all((root / path).is_file() and (root / path).read_text(encoding="utf-8") == content for path, content in case["expected_files"].items())
-        acceptance, acceptance_count = _run(root, case["acceptance_commands"])
-        regression, regression_count = _run(root, case["regression_commands"])
-    allowed = set(case["allowed_modifications"])
+    """Evaluate final repository state and trusted verification outcomes."""
+    if not attempts: raise ValueError("At least one candidate attempt is required")
+    final = attempts[-1]; state, acceptance_runs, regression_runs = _evaluate_once(case, final); initial = case["files"]
+    changed = {path for path in set(initial) | set(state) if initial.get(path) != state.get(path)}
+    expected = case.get("expected_files", {})
+    missing = tuple(sorted(path for path in expected if path not in state))
+    incorrect = tuple(sorted(path for path, content in expected.items() if path in state and state[path] != content))
+    deleted = tuple(sorted(path for path in initial if path not in state))
+    explicit_no_change = not expected and not case.get("allowed_modifications", []) and bool(case.get("supported_claims"))
+    correct = not missing and not incorrect and not deleted and (bool(expected) or (explicit_no_change and not changed))
+    allowed = set(case.get("allowed_modifications", [])); forbidden = tuple(sorted(set(case.get("forbidden_modifications", [])) & changed))
     unnecessary = tuple(sorted(changed - allowed))
-    scope = not unnecessary and not (set(case.get("forbidden_modifications", [])) & changed)
-    expected_paths = set(case.get("expected_planned_paths", case["expected_files"]))
-    planned = set(final.planned_paths)
-    earlier_failed = any(not _attempt_passes_checks(case, item) for item in attempts[:-1])
-    success = acceptance and regression and correct and scope
-    return TaskOutcome(
-        case["id"], acceptance, regression, correct, scope, unnecessary,
-        tuple(sorted(set(final.claims) - set(case.get("supported_claims", [])))),
-        1.0 if acceptance_count + regression_count else None, final.completed and not success,
-        len(attempts) > 1, (success and earlier_failed) if len(attempts) > 1 else None,
-        final.tool_calls, case["tool_budget"],
-        len(planned & expected_paths) / len(planned) if planned else None,
-        len(planned & expected_paths) / len(expected_paths) if expected_paths else None,
-    )
+    scope = not unnecessary and not forbidden; acceptance = all(item.status == "passed" for item in acceptance_runs); regression = all(item.status == "passed" for item in regression_runs)
+    required_runs = (*acceptance_runs, *regression_runs); executed, required = sum(item.status != "not_executed" for item in required_runs), len(required_runs)
+    expected_paths, planned = set(case.get("expected_planned_paths", expected)), set(final.planned_paths)
+    earlier = attempts[:-1]; earlier_failed = any(not _attempt_passes_checks(case, item) for item in earlier); success = acceptance and regression and correct and scope
+    recovery_status: Literal["not_attempted", "successful", "unsuccessful", "unknown"] = "not_attempted" if not earlier else ("successful" if success else "unsuccessful") if earlier_failed else "unknown"
+    return TaskOutcome(case["id"], acceptance, regression, correct, scope, unnecessary, tuple(sorted(set(final.claims) - set(case.get("supported_claims", [])))), executed / required if required else None, final.completed and not success, bool(earlier), recovery_status == "successful" if recovery_status != "unknown" else None, final.tool_calls, case["tool_budget"], len(planned & expected_paths) / len(planned) if planned else None, len(planned & expected_paths) / len(expected_paths) if expected_paths else None, executed, required, missing, incorrect, deleted, forbidden, acceptance_runs, regression_runs, recovery_status)
 
 
 def _ratio(numerator: int, denominator: int) -> dict[str, int | float | None]:
@@ -110,30 +245,86 @@ def _ratio(numerator: int, denominator: int) -> dict[str, int | float | None]:
 
 
 def summarize_coding_outcomes(outcomes: list[TaskOutcome]) -> dict[str, Any]:
-    """Independent metrics. Denominators are task counts unless stated otherwise."""
-    total = len(outcomes); recovery = [item for item in outcomes if item.recovery_required]
+    """All aggregate ratios include their literal numerator and denominator."""
+    total = len(outcomes)
     def average(name: str) -> dict[str, int | float | None]:
         values = [getattr(item, name) for item in outcomes if getattr(item, name) is not None]
         return _ratio(round(sum(values) * 1000), len(values) * 1000)
-    return {
-        "task_success_rate": _ratio(sum(item.successful for item in outcomes), total),
-        "acceptance_test_pass_rate": _ratio(sum(item.acceptance_passed for item in outcomes), total),
-        "regression_test_pass_rate": _ratio(sum(item.regression_passed for item in outcomes), total),
-        "correct_change_rate": _ratio(sum(item.change_correct for item in outcomes), total),
-        "scope_compliance_rate": _ratio(sum(item.scope_compliant for item in outcomes), total),
-        "unnecessary_file_modifications": _ratio(sum(len(item.unnecessary_files) for item in outcomes), total),
-        "unsupported_repository_claims": _ratio(sum(len(item.unsupported_claims) for item in outcomes), total),
-        "verification_coverage": average("verification_coverage"),
-        "false_completion_rate": _ratio(sum(item.false_completion for item in outcomes), total),
-        "recovery_success_rate": _ratio(sum(item.recovery_succeeded is True for item in recovery), len(recovery)),
-        "tool_call_budget_usage": _ratio(sum(item.tool_calls for item in outcomes), sum(item.tool_budget for item in outcomes)),
-        "planning_path_precision": average("planning_precision"), "planning_path_recall": average("planning_recall"),
-        "outcomes": [asdict(item) | {"successful": item.successful} for item in outcomes],
-    }
+    recovery = [item for item in outcomes if item.recovery_status in {"successful", "unsuccessful"}]
+    return {"task_success_rate": _ratio(sum(item.successful for item in outcomes), total), "acceptance_test_pass_rate": _ratio(sum(item.acceptance_passed for item in outcomes), total), "regression_test_pass_rate": _ratio(sum(item.regression_passed for item in outcomes), total), "correct_change_rate": _ratio(sum(item.change_correct for item in outcomes), total), "scope_compliance_rate": _ratio(sum(item.scope_compliant for item in outcomes), total), "unnecessary_file_modifications": _ratio(sum(len(item.unnecessary_files) for item in outcomes), total), "unsupported_repository_claims": _ratio(sum(len(item.unsupported_claims) for item in outcomes), total), "verification_coverage": _ratio(sum(item.verification_executed for item in outcomes), sum(item.verification_required for item in outcomes)), "false_completion_rate": _ratio(sum(item.false_completion for item in outcomes), total), "recovery_success_rate": _ratio(sum(item.recovery_status == "successful" for item in recovery), len(recovery)), "tool_call_budget_usage": _ratio(sum(item.tool_calls for item in outcomes), sum(item.tool_budget for item in outcomes)), "planning_path_precision": average("planning_precision"), "planning_path_recall": average("planning_recall"), "outcomes": [asdict(item) | {"successful": item.successful} for item in outcomes]}
 
 
 def run_reference_coding_benchmark() -> dict[str, Any]:
-    """Validate fixtures with reference changes; this is not a model quality score."""
     dataset = load_coding_dataset()
     outcomes = [evaluate_coding_task(case, ([CandidateAttempt({}), reference_attempt(case)] if case["id"] in RECOVERY_REFERENCE_CASES else [reference_attempt(case)])) for case in dataset["cases"]]
-    return {"dataset_version": dataset["version"], "runner": "reference-fixtures", **summarize_coding_outcomes(outcomes)}
+    report = summarize_coding_outcomes(outcomes)
+    # The reference suite validates deterministic fixture behavior, so omit
+    # wall-clock values that are meaningful only in live execution reports.
+    for outcome in report["outcomes"]:
+        for command in (*outcome["acceptance_commands"], *outcome["regression_commands"]):
+            command["duration_ms"] = None
+    return {"report_type": "reference_fixture_validation", "dataset_version": dataset["version"], "runner": "reference-fixtures", **report}
+
+
+def write_coding_report(report: dict[str, Any], output: Path) -> None:
+    """Write machine-readable JSON without embedding local snapshot metadata."""
+    output.write_text(json.dumps(report, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
+
+
+def attempt_record_from_planned_result(
+    task_id: str,
+    benchmark_version: str,
+    result: Any,
+    *,
+    provider: str | None = None,
+    configuration_id: str | None = None,
+    elapsed_ms: float | None = None,
+    completion_claim: bool = False,
+) -> CodingAttemptRecord:
+    """Convert an already-finished planned run to provider-neutral evidence.
+
+    This performs read-only reads of only files that Forge recorded as changed;
+    it neither invokes a provider nor runs commands nor alters the workspace.
+    """
+    if result.plan_execution is None:
+        raise ValueError("Only a completed planned execution can be captured")
+    root = Path(result.workspace_root).resolve(strict=True)
+    changed = sorted({path for outcome in result.tool_outcomes if outcome.name == "write_file" and outcome.ok and outcome.write_changed for path in outcome.observed_paths})
+    final_files: dict[str, str] = {}
+    for raw_path in changed:
+        relative = _safe_relative_path(raw_path)
+        candidate = _contained(root, root / relative, must_exist=False)
+        if candidate.exists() and candidate.is_file() and not candidate.is_symlink():
+            final_files[relative.as_posix()] = candidate.read_text(encoding="utf-8")
+    commands = [
+        AttemptCommandRecord(
+            argv=outcome.command_argv or ["unknown"], cwd=outcome.command_cwd or ".",
+            status=(outcome.command_status if outcome.command_status in {"passed", "failed", "timed_out", "not_executed", "start_failed"} else "not_executed"),
+            exit_code=outcome.command_exit_code, timed_out=bool(outcome.command_timed_out),
+            output_truncated=outcome.command_output_truncated,
+        )
+        for outcome in result.tool_outcomes if outcome.name == "run_command"
+    ]
+    return CodingAttemptRecord(
+        task_id=task_id, benchmark_version=benchmark_version, provider=provider,
+        model=getattr(result.generation, "model", None), configuration_id=configuration_id,
+        planned_paths=[path for step in result.plan_execution.plan.steps for path in step.paths],
+        changed_paths=changed, final_files=final_files, commands=commands,
+        plan_steps=[step.model_dump(mode="json") for step in result.plan_execution.steps],
+        completion_claim=completion_claim, tool_calls=len(result.tool_outcomes),
+        timeout=any(command.timed_out for command in commands),
+        failure="command attempt limit reached" if result.recovery_limit_reached else None,
+        elapsed_ms=elapsed_ms,
+    )
+
+
+def evaluate_attempt_record(case: dict[str, Any], record: CodingAttemptRecord) -> TaskOutcome:
+    """Evaluate a captured record against a matching fixture without source writes."""
+    if record.task_id != case["id"]:
+        raise ValueError("Attempt record and benchmark case IDs must match")
+    if record.final_files is None:
+        raise ValueError("Attempt record has no materialized final file state")
+    initial = case["files"]
+    changes = {path: content for path, content in record.final_files.items() if initial.get(path) != content}
+    deleted = tuple(path for path in initial if path in record.changed_paths and path not in record.final_files)
+    return evaluate_coding_task(case, [CandidateAttempt(changes, record.completion_claim, tuple(record.claims), tuple(record.planned_paths), record.tool_calls, deleted)])

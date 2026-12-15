@@ -132,6 +132,8 @@ When supported configuration and relevant files are available in context, planni
 
 `forge evaluate-coding` runs versioned M5 synthetic coding-task reference fixtures. It materializes isolated repositories and measures resulting files plus offline acceptance/regression commands. Its reference solutions validate runner determinism; they are not a Forge or provider quality score.
 
+M5 reference validation is distinct from a real planned-agent evaluation. Reference fixtures accept only dataset-defined commands, reject absolute/traversal/symlink-escaping candidate paths, use bounded output and timeouts, and clean their temporary repositories. Verification coverage is executed required commands / defined required commands; planning precision and recall use proposed and expected path counts; tool-budget usage reports actual calls / configured budget without capping. A future live record must be explicitly requested, must capture an already completed approved plan into an isolated/read-only evaluation record, and must never run a benchmark task against the current workspace. Missing measurements are reported as `null`, not as passing.
+
 To prepare and review a plan before running the agent, use `forge --agent --planned -p "your task"`. Approving the plan enables planned write sequencing; each write and command still requires its own approval. The displayed step outcomes track file operations, not test results or proof of task completion.
 
 ### Planned implementation examples

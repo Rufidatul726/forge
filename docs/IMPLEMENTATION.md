@@ -315,6 +315,14 @@ Successful live acceptance, 2026-12-12 (Windows): `live-acceptance-gemini-2026-1
 
 For each implementation step:
 
+### M5 Stage 2 coding evaluation
+
+Status: partially complete. The offline `forge evaluate-coding` reference-fixture runner now materializes only contained regular files in a temporary repository. Candidate paths reject absolute paths, traversal, symlink hops, and non-file replacements. Dataset-defined command argv values run with a bounded timeout, bounded stdout/stderr, a narrow environment, and explicit `passed`, `failed`, `timed_out`, or `start_failed` outcomes. This remains fixture validation, not a provider score.
+
+`TaskOutcome` evaluates final repository state: missing/incorrect expected files, deleted files, forbidden changes, and unexpected changes remain visible. Empty expected-file sets require the fixture's explicit no-change/clarification rule. Coverage is `executed_required_commands / defined_required_commands`; planning precision is matching planned paths / planned paths and recall is matching planned paths / expected paths. Empty denominators are `null`. Recovery is `not_attempted`, `successful`, `unsuccessful`, or `unknown`; it is successful only if an earlier attempt failed and the final repository passes every required outcome check.
+
+`CodingAttemptRecord` (`m5-attempt-1`) is the provider-neutral serializable boundary for a completed planned run. It records non-secret provider/model/configuration identifiers, planned/changed paths, selected final file state, command and plan-step outcomes, tool usage, recovery linkage, and timing. `attempt_record_from_planned_result` reads only Forge-recorded changed files and does not execute commands or mutate the workspace. CLI live provider execution/report wiring remains to be completed before M5 can be marked complete.
+
 1. Update this document and [Architecture](ARCHITECTURE.md) if component boundaries or API contracts change.
 2. Keep API and service behavior covered by focused automated tests.
 3. Keep secrets out of source, logs, browser bundles, and test output.

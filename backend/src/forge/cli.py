@@ -1109,11 +1109,21 @@ def evaluate_planning_command() -> None:
 
 
 @app.command("evaluate-coding")
-def evaluate_coding_command() -> None:
-    """Run M5's deterministic synthetic-repository reference benchmark."""
-    from forge.agent.coding_benchmark import run_reference_coding_benchmark
+def evaluate_coding_command(
+    output: Path | None = typer.Option(None, "--output", help="Write the machine-readable JSON report."),
+) -> None:
+    """Run M5 reference fixtures; this does not invoke a provider."""
+    from forge.agent.coding_benchmark import run_reference_coding_benchmark, write_coding_report
 
-    console.print_json(json.dumps(run_reference_coding_benchmark()))
+    report = run_reference_coding_benchmark()
+    if output is not None:
+        write_coding_report(report, output)
+    console.print(
+        f"Reference fixture validation: {report['task_success_rate']['numerator']}/"
+        f"{report['task_success_rate']['denominator']} tasks passed; "
+        "this is not live provider evaluation."
+    )
+    console.print_json(json.dumps(report))
 
 
 @app.command("plan")
