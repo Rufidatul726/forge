@@ -28,7 +28,7 @@ from forge.intelligence.retrieval import (
 from forge.intelligence.parsers import get_parser_for_language
 from forge.intelligence.scanner import detect_language, is_test_file
 from forge.agent.research import ResearchDiagnostics, prepare_research_context, _extract_package_version, task_requires_research
-from forge.agent.planning import ImplementationPlan, PlanExecution, PlanPreparationResult, PlanStep, PlanVerification, PlanValidationError, parse_implementation_plan
+from forge.agent.planning import ImplementationPlan, PlanExecution, PlanPreparationResult, PlanStep, PlanStepState, PlanVerification, PlanValidationError, parse_implementation_plan
 from forge.agent.verification import suggest_verification
 from forge.research import ResearchService
 from forge.providers import ModelProvider
@@ -49,6 +49,7 @@ MAX_CONTEXT_CHARS = 60_000
 MAX_AGENT_STEPS = 8
 MAX_COMMAND_ATTEMPTS = 8
 MAX_IDENTICAL_COMMAND_ATTEMPTS = 2
+MAX_PLAN_NUDGES = 2
 
 
 class AgentTaskRequest(BaseModel):
@@ -140,10 +141,25 @@ class AgentService:
         observed_paths = sorted(self._context_paths(built_context))
         observed_symbols = sorted(self._observed_symbols(observed_paths))
         verification_candidates = suggest_verification(self._workspace, observed_paths)
+        # "evidence" here lists source files, not excerpts. Presenting it under
+        # that key led small models to copy filenames into finding evidence.
         candidate_refs = [
-            {"id": f"candidate-{index}", **candidate.model_dump()}
+            {
+                "id": f"candidate-{index}",
+                "argv": candidate.argv,
+                "cwd": candidate.cwd,
+                "derived_from_files": candidate.evidence,
+                "expected": candidate.expected,
+            }
             for index, candidate in enumerate(verification_candidates, 1)
         ]
+        symbols_by_path = {path: self._observed_symbols([path]) for path in observed_paths}
+        response_schema = ImplementationPlan.grounded_output_schema(
+            self._context_excerpts(observed_paths, built_context.prompt_text),
+            observed_paths,
+            symbols_by_path,
+            [ref["id"] for ref in candidate_refs],
+        )
         task_payload = json.dumps([m.content for m in task.messages if m.role == "user"], ensure_ascii=True)
         if len(task_payload) > 24_000:
             return PlanPreparationResult(observed_paths=observed_paths, observed_symbols=observed_symbols, errors=["User task exceeds the planning input limit; shorten it before planning."])
@@ -158,7 +174,7 @@ class AgentService:
             "Check that every criterion is owned by an appropriate step, rather than repeating criterion-1 for unrelated steps. "
             "When the user requests a test and a relevant repository-derived verification candidate exists, "
             "bind that candidate to the relevant criterion in verification_commands. "
-            "Each step ID must be step-1, step-2, and so on. Each path in steps or findings must be an exact "
+            "Each step either writes files (paths lists the files it writes; no verification_commands) or runs checks (empty paths; verification_commands names a candidate). When a candidate applies, end with one check step that depends on the write steps. Each step ID must be step-1, step-2, and so on. Each path in steps or findings must be an exact "
             "supplied repository path. Every observed repository finding must use the exact detail string 'Observed repository excerpt.' and include exact short excerpts in evidence. Do not put a path or filename in symbol: symbol may contain only an exact item from Observed symbols; omit it for Markdown and prose files when no symbol is listed. Top-level acceptance criteria are numbered criterion-1, criterion-2, and so on in list order. In every step use criterion_ids with those IDs and leave acceptance_criteria empty; Forge resolves the IDs to exact criterion text. In each verification command use criterion_id, not criterion. Use only a repository-derived candidate ID and omit argv/cwd; use an empty verification_commands list if none applies. Never invent a command. Verification entries must be descriptions of checks, not claims that they ran.\n\n"
             "Required JSON shape:\n"
             '{"task_summary":"...","requirements":["..."],"acceptance_criteria":["..."],'
@@ -185,7 +201,7 @@ class AgentService:
                     # answer budget used by the interactive CLI. Keep it
                     # bounded while reserving enough room to close the object.
                     max_tokens=max(task.max_tokens, 2048),
-                    response_schema=ImplementationPlan.output_schema(),
+                    response_schema=response_schema,
                 )
             )
             if response.tool_calls:
@@ -194,9 +210,9 @@ class AgentService:
                 try:
                     plan = parse_implementation_plan(response.content, observed_paths, observed_symbols)
                     plan.resolve_criterion_ids()
+                    plan.validate_criterion_ownership()
                     plan.resolve_verification_candidates(verification_candidates)
                     plan.validate_verification_candidates(verification_candidates)
-                    symbols_by_path = {path: self._observed_symbols([path]) for path in observed_paths}
                     for finding in plan.repository_findings:
                         if finding.path and finding.symbol and finding.symbol not in symbols_by_path.get(self._normalize_path(finding.path), set()):
                             raise PlanValidationError(f"Symbol {finding.symbol} was not observed in {finding.path}.")
@@ -249,10 +265,34 @@ class AgentService:
                                 for candidate in get_close_matches(excerpt_line[:200], lines, n=1, cutoff=0.6):
                                     excerpt_hints.append({"path": finding.path, "excerpt": candidate})
                 excerpt_hints = excerpt_hints[:4]
+                ownership_hint = ""
+                if plan is not None and "not owned by any step" in error:
+                    owned = {criterion for step in plan.steps for criterion in step.acceptance_criteria}
+                    unowned = [
+                        f"criterion-{index}"
+                        for index, criterion in enumerate(plan.acceptance_criteria, 1)
+                        if criterion not in owned
+                    ]
+                    write_ids = [step.id for step in plan.steps if step.paths]
+                    next_id = f"step-{len(plan.steps) + 1}"
+                    templates = []
+                    if candidate_refs:
+                        for criterion_id in unowned:
+                            templates.append(json.dumps({
+                                "id": next_id, "summary": "Run the focused check.", "paths": [], "symbols": [],
+                                "depends_on": write_ids, "criterion_ids": [criterion_id], "verification": [],
+                                "verification_commands": [{"criterion_id": criterion_id, "candidate_id": candidate_refs[0]["id"], "description": "Run the repository-derived check."}],
+                            }))
+                    ownership_hint = (
+                        f" Unowned criteria: {json.dumps(unowned)}. Keep the existing steps. For each unowned criterion, "
+                        "either add its ID to the criterion_ids of the write step that addresses it"
+                        + (", or, if running a check satisfies it, append a check step shaped like: " + " ".join(templates) if templates else "")
+                        + "."
+                    )
                 messages.extend([
                     ChatMessage(role="assistant", content=response.content or "(no plan returned)"),
                     ChatMessage(role="user", content=(
-                        f"The proposed plan was rejected: {error} Return one corrected JSON object only. "
+                        f"The proposed plan was rejected: {error}{ownership_hint} Return one corrected JSON object only. "
                         f"Allowed repository paths are exactly: {json.dumps(observed_paths)}. "
                         f"Observed symbols are exactly: {json.dumps(observed_symbols)}. "
                         f"Repository-derived verification candidates are exactly: {json.dumps(candidate_refs)}. "
@@ -337,15 +377,36 @@ class AgentService:
                 "Ask for clarification if the requested implementation is materially ambiguous."
                 f"{policy_note}\n\n"
                 + (self._render_approved_plan(approved_plan) if approved_plan else "")
+                + (
+                    "\nImplement every planned write with write_file and run each planned verification "
+                    "command with run_command. Do not stop at prose when an approved plan requires tools."
+                    if approved_plan is not None
+                    else ""
+                )
                 + f"{context}"
             ),
         )
         messages = [system_message, *task.messages]
+        if approved_plan is not None:
+            messages.append(
+                ChatMessage(
+                    role="user",
+                    content=(
+                        "The approved plan is ready. Calling write_file or run_command is how you request approval: Forge shows the user the exact change or command and asks them. Never ask for approval in prose. Implement every planned write with write_file "
+                        "and run each planned verification command with run_command. "
+                        "Do not return prose-only implementation. If native tool calls are unavailable, reply with only "
+                        "JSON tool calls, one object per line, each shaped exactly like "
+                        '{"name": "write_file", "arguments": {"path": "...", "content": "..."}}.'
+                    ),
+                )
+            )
         outcomes: list[AgentToolOutcome] = []
         tools = self._registry.get_definitions()
+        if approved_plan is not None:
+            tools = [tool for tool in tools if tool.name in {"write_file", "run_command"}]
         if plan_execution is not None and approve_revision is not None and active_policy.policy == ExecutionPolicy.NORMAL:
             tools.append(ToolDefinition(name="revise_plan", description="Propose one append-only plan revision as a JSON string; user approval is required.", parameters={"type": "object", "properties": {"plan_json": {"type": "string", "description": "Complete revised implementation plan serialized as JSON."}}, "required": ["plan_json"], "additionalProperties": False}))
-            messages.append(ChatMessage(role="user", content="When appropriate, request approval for a relevant baseline check before writing. If new evidence requires a correction, propose one append-only plan revision with revise_plan. A revision and each subsequent write or command require separate approval. Re-run a relevant check after an approved correction when possible."))
+            messages.append(ChatMessage(role="user", content="When appropriate, run a relevant baseline check with run_command before writing. If new evidence requires a correction, propose one append-only plan revision with revise_plan. A revision and each subsequent write or command require separate approval. Re-run a relevant check after an approved correction when possible."))
         is_read_only = active_policy.policy == ExecutionPolicy.PLAN
         research_plan_acknowledged = False
         # Replaying the same read-only request cannot reveal new repository
@@ -364,13 +425,29 @@ class AgentService:
         research_diagnostics.tool_steps_budget = tool_step_budget
         requested_paths = set(self._unsupported_paths(self._extract_task_text(task), set()))
         completed_requested_inspection = False
+        plan_nudges = 0
         for _ in range(tool_step_budget):
+            plan_steps_completed = plan_execution is not None and all(
+                state.state == PlanStepState.COMPLETED for state in plan_execution.steps
+            )
+            active_tools = tools
+            if plan_steps_completed:
+                active_tools = (
+                    [tool for tool in tools if tool.name == "run_command"]
+                    if command_attempt_count == 0
+                    else []
+                )
             response = await self._provider.generate(
                 GenerationRequest(
                     model=task.model,
                     messages=messages,
                     max_tokens=task.max_tokens,
-                    tools=tools,
+                    tools=active_tools,
+                    tool_choice=None,
+                    # Approved-plan execution follows a fixed contract; greedy
+                    # decoding keeps one approved plan from yielding tool calls
+                    # on one run and prose on the next.
+                    temperature=0 if approved_plan is not None else None,
                 )
             )
 
@@ -383,9 +460,15 @@ class AgentService:
                     research_plan_acknowledged |= bool(re.search(r"\b(unavailable|uncertain|unverified|insufficient)\b", response.content, re.I))
             # If native tool calls are empty, check for legacy text-based tool calls as fallback
             if not tool_calls and response.content:
-                parsed_call = self._parse_legacy_tool_call(response.content)
-                if parsed_call is not None:
-                    tool_calls.append(parsed_call)
+                tool_calls.extend(self._parse_legacy_tool_calls(response.content))
+
+            if not tool_calls and plan_execution is not None and plan_nudges < MAX_PLAN_NUDGES:
+                remaining = self._remaining_plan_work(plan_execution)
+                if remaining:
+                    plan_nudges += 1
+                    messages.append(ChatMessage(role="assistant", content=response.content or ""))
+                    messages.append(ChatMessage(role="user", content=remaining))
+                    continue
 
             if not tool_calls:
                 response = await self._repair_research_answer(task, messages, response, research_diagnostics, self._observed_paths(built_context, outcomes), context_paths=self._context_paths(built_context), inspected_paths=self._inspected_paths(outcomes))
@@ -500,9 +583,16 @@ class AgentService:
                     if tool_key is not None:
                         read_only_tool_results[tool_key] = tool_result
                 step_state = None
-                if not recovery_limit_reached and plan_execution is not None and planned_step is not None and call.name == "write_file":
+                if tool_result.write_denied and planned_step is not None:
+                    # A declined proposal is a review decision, not a failed
+                    # operation: the step stays pending for a different
+                    # proposal, which needs its own approval.
+                    tool_result = tool_result.model_copy(update={"content": tool_result.content + f". Plan step {planned_step.id} remains pending; propose a corrected write_file for it."})
+                elif not recovery_limit_reached and plan_execution is not None and planned_step is not None and call.name == "write_file":
                     step_state = plan_execution.record_write(planned_step, str(call.arguments["path"]), ok=tool_result.ok, result=tool_result.content)
-                if plan_execution is not None and planned_step is not None and planned_verification is not None and call.name == "run_command":
+                # A call stopped by the attempt limit never ran; it must not
+                # replace the last observed result of that check.
+                if plan_execution is not None and planned_step is not None and planned_verification is not None and call.name == "run_command" and tool_result.command_status != "recovery_limit":
                     plan_execution.record_verification(planned_step, planned_verification, status=tool_result.command_status)
                 outcomes.append(
                     AgentToolOutcome(
@@ -692,6 +782,38 @@ class AgentService:
             return None
         return self._normalize_legacy_payload(payload)
 
+    def _parse_legacy_tool_calls(self, content: str) -> list[ToolCall]:
+        """Parse text tool calls, including several bare JSON objects in sequence.
+
+        Some local models emit one JSON object per intended call, separated
+        only by whitespace. Accept that form only when the entire content is
+        such a sequence and every object is a well-formed call; otherwise fall
+        back to the single-call parser. Each call is still dispatched through
+        the normal plan, policy, and approval checks.
+        """
+        text = content.strip()
+        decoder = json.JSONDecoder()
+        calls: list[ToolCall] = []
+        index = 0
+        while index < len(text) and len(calls) <= 8:
+            try:
+                payload, end = decoder.raw_decode(text, index)
+            except json.JSONDecodeError:
+                calls = []
+                break
+            call = self._normalize_legacy_payload(payload)
+            if call is None:
+                calls = []
+                break
+            calls.append(call)
+            index = end
+            while index < len(text) and text[index].isspace():
+                index += 1
+        if len(calls) > 1 and index >= len(text) and len(calls) <= 8:
+            return calls
+        single = self._parse_legacy_tool_call(content)
+        return [single] if single is not None else []
+
     def _normalize_legacy_payload(self, payload: object) -> ToolCall | None:
         if not isinstance(payload, Mapping):
             return None
@@ -699,6 +821,14 @@ class AgentService:
         arguments = payload.get("arguments", payload.get("args", {}))
         if not isinstance(name, str) or not isinstance(arguments, Mapping):
             return None
+        arguments = {
+            key: (
+                value.replace("\\n", "\n").replace("\\r", "\r").replace("\\t", "\t")
+                if isinstance(value, str)
+                else value
+            )
+            for key, value in arguments.items()
+        }
         return ToolCall(name=name, arguments=dict(arguments))
 
     def _extract_task_text(self, task: AgentTaskRequest) -> str:
@@ -722,7 +852,16 @@ class AgentService:
                 content = self._workspace.read_text(finding.path)
             except Exception as exc:
                 raise PlanValidationError(f"Observed finding path could not be read: {finding.path}.") from exc
-            missing = [excerpt for excerpt in finding.evidence if excerpt not in content]
+            finding.evidence = [
+                excerpt.replace("\\n", "\n").replace("\\r", "\r").replace("\\t", "\t")
+                for excerpt in finding.evidence
+            ]
+            missing = [
+                excerpt
+                for excerpt in finding.evidence
+                if excerpt not in content
+                and excerpt.replace("\n", "\r\n") not in content
+            ]
             if missing:
                 raise PlanValidationError(
                     f"Observed finding evidence was not found in {finding.path}: {missing[0][:120]!r}"
@@ -752,11 +891,62 @@ class AgentService:
             claims.extend(re.findall(pattern, detail, flags=re.I))
         return claims
 
+    def _context_excerpts(self, paths: list[str], prompt_text: str) -> dict[str, list[str]]:
+        """Return exact, bounded source lines that were supplied to the planner."""
+        excerpts: dict[str, list[str]] = {}
+        for path in paths:
+            try:
+                content = self._workspace.read_text(path)
+            except Exception:
+                continue
+            lines = []
+            for line in content.splitlines():
+                line = line.strip()
+                if 4 <= len(line) <= 200 and line in prompt_text and line not in lines:
+                    lines.append(line)
+            if lines:
+                excerpts[path] = lines[:200]
+        return excerpts
+
+    @staticmethod
+    def _remaining_plan_work(plan_execution: PlanExecution) -> str | None:
+        """Describe approved work that no tool result has completed yet.
+
+        This only reminds the model; every write and command still goes
+        through the normal plan binding, policy, and approval gates.
+        """
+        states = {state.step_id: state for state in plan_execution.steps}
+        writes = []
+        checks = []
+        for step in plan_execution.plan.steps:
+            state = states[step.id]
+            if not step.verification_commands and state.state == PlanStepState.PENDING:
+                missing = [path for path in step.paths if path not in state.completed_paths]
+                if missing:
+                    writes.append(f"{step.id} ({step.summary}): write_file {', '.join(missing)}")
+        for step in plan_execution.plan.steps:
+            state = states[step.id]
+            for check in step.verification_commands:
+                # A pass observed before the planned writes is a baseline, not
+                # verification of the change, so the check is still owed.
+                if writes or state.verification.get(check.criterion) != "passed":
+                    checks.append(f"run_command argv={json.dumps(check.argv)} cwd={json.dumps(check.cwd)}")
+        if not writes and not checks:
+            return None
+        parts = ["The approved plan is not finished. Continue with tool calls, not prose. Calling write_file or run_command is how you request approval: Forge shows the user the exact change or command and asks them. Never ask for approval in prose."]
+        if writes:
+            parts.append("Pending writes: " + "; ".join(writes) + ".")
+        if checks:
+            parts.append(("After those writes, run the planned verification: " if writes else "Planned verification not yet passing after the writes: ") + "; ".join(checks) + ". If a check failed, address the reported cause with a pending write or one revise_plan proposal before re-running it.")
+        return " ".join(parts)
+
     @staticmethod
     def _render_approved_plan(plan: ImplementationPlan) -> str:
         lines = ["=== APPROVED IMPLEMENTATION PLAN ===", "The plan sequences work only; policy and per-action approval still apply."]
         for step in plan.steps:
             lines.append(f"{step.id}: {step.summary} (paths: {', '.join(step.paths) or 'none'}; depends on: {', '.join(step.depends_on) or 'none'})")
+            for check in step.verification_commands:
+                lines.append(f"  verification for {step.id}: run_command argv={json.dumps(check.argv)} cwd={json.dumps(check.cwd)} (use exactly these arguments)")
         return "\n".join(lines) + "\n\n"
 
     def build_context(

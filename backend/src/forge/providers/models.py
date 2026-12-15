@@ -33,6 +33,8 @@ class ToolResult(BaseModel):
     command_output_truncated: bool = Field(default=False, exclude=True)
     command_status: str | None = Field(default=None, exclude=True)
     write_changed: bool | None = Field(default=None, exclude=True)
+    # True only when the user declined a proposed write; nothing was written.
+    write_denied: bool = Field(default=False, exclude=True)
 
 
 class AssistantMessage(BaseModel):
@@ -89,6 +91,9 @@ class GenerationRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=64)
     max_tokens: int = Field(default=1024, gt=0, le=8192)
     tools: list[ToolDefinition] = Field(default_factory=list)
+    tool_choice: Literal["auto", "required"] | None = None
+    # Optional sampling temperature; providers that do not support it ignore it.
+    temperature: float | None = Field(default=None, ge=0, le=2)
     # Providers that support constrained output may use this JSON Schema for
     # the assistant content. It is optional so the provider-neutral request
     # remains usable by adapters without structured-output support.

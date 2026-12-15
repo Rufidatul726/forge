@@ -28,7 +28,7 @@ def plan_json(path: str = "app.py") -> str:
       "requirements": ["Preserve the existing command."],
       "acceptance_criteria": ["The existing test continues to pass."],
       "repository_findings": [{{"kind": "observed", "detail": "Command is defined here.", "path": "{path}", "symbol": "greet", "evidence": ["def greet"]}}],
-      "steps": [{{"id": "step-1", "summary": "Update greeting behavior.", "paths": ["{path}"], "symbols": ["greet"], "depends_on": [], "verification": ["Run the observed greeting test."]}}],
+      "steps": [{{"id": "step-1", "summary": "Update greeting behavior.", "paths": ["{path}"], "symbols": ["greet"], "depends_on": [], "criterion_ids": ["criterion-1"], "verification": ["Run the observed greeting test."]}}],
       "risks": [], "assumptions": [], "uncertainties": []
     }}'''
 
@@ -62,13 +62,43 @@ def test_plan_output_schema_requires_every_top_level_section():
     assert schema["$defs"]["PlanFinding"]["properties"]["detail"]["enum"] == ["Observed repository excerpt."]
 
 
+def test_grounded_plan_schema_limits_evidence_paths_symbols_and_candidates():
+    schema = ImplementationPlan.grounded_output_schema(
+        {"app.py": ["def greet(name: str) -> str:"], "test_app.py": ["from app import greet"]},
+        ["app.py", "test_app.py"],
+        {"app.py": {"greet"}, "test_app.py": set()},
+        ["candidate-1"],
+    )
+    observed, test_file, unsupported = schema["properties"]["repository_findings"]["items"]["anyOf"]
+    assert observed["properties"]["path"]["enum"] == ["app.py"]
+    assert observed["properties"]["evidence"]["items"]["enum"] == ["def greet(name: str) -> str:"]
+    assert observed["properties"]["symbol"]["enum"] == ["greet"]
+    assert "symbol" not in test_file["properties"]
+    assert unsupported["properties"]["kind"]["enum"] == ["assumption", "uncertainty"]
+    write_step, check_step = (option["properties"] for option in schema["$defs"]["PlanStep"]["anyOf"])
+    assert write_step["paths"]["items"]["enum"] == ["app.py", "test_app.py"]
+    assert write_step["paths"]["minItems"] == 1
+    assert write_step["verification_commands"]["maxItems"] == 0
+    assert check_step["paths"]["maxItems"] == 0
+    assert check_step["verification_commands"]["minItems"] == 1
+    assert check_step["verification_commands"]["items"]["properties"]["candidate_id"]["enum"] == ["candidate-1"]
+    assert "acceptance_criteria" not in write_step
+
+
+def test_grounded_plan_schema_without_candidates_allows_only_write_steps():
+    schema = ImplementationPlan.grounded_output_schema({"app.py": ["def greet():"]}, ["app.py"], {"app.py": {"greet"}}, [])
+    step = schema["$defs"]["PlanStep"]
+    assert "anyOf" not in step
+    assert step["properties"]["verification_commands"]["maxItems"] == 0
+
+
 def test_plan_resolves_verification_candidate_id_to_exact_command():
     from forge.agent.verification import VerificationCandidate
 
     plan = parse_implementation_plan(
         plan_json().replace(
             '"verification": ["Run the observed greeting test."]',
-            '"acceptance_criteria": ["The existing test continues to pass."], "verification": ["Run the observed greeting test."], "verification_commands": [{"criterion": "The existing test continues to pass.", "candidate_id": "candidate-1"}]',
+            '"verification": ["Run the observed greeting test."], "verification_commands": [{"criterion_id": "criterion-1", "candidate_id": "candidate-1"}]',
         ),
         ["app.py"],
         ["greet"],
@@ -135,7 +165,11 @@ def test_prepare_plan_uses_repository_context_and_repairs_once(tmp_path):
     assert len(provider.requests) == 2
     assert not provider.requests[0].tools
     assert provider.requests[0].max_tokens == 2048
-    assert provider.requests[0].response_schema == ImplementationPlan.output_schema()
+    schema = provider.requests[0].response_schema
+    finding_options = schema["properties"]["repository_findings"]["items"]["anyOf"]
+    assert finding_options[0]["properties"]["path"]["enum"] == ["app.py"]
+    assert finding_options[0]["properties"]["evidence"]["items"]["enum"] == ["def greet():", "return 'hello'"]
+    assert set(schema["required"]) == set(schema["properties"])
     assert "Add a greeting option" in provider.requests[0].messages[-1].content
     assert "every criterion is owned by an appropriate step" in provider.requests[0].messages[-1].content
     assert "bind that candidate to the relevant criterion" in provider.requests[0].messages[-1].content
@@ -159,6 +193,22 @@ def test_repair_suggests_only_exact_context_source_lines(tmp_path):
     ))
     assert result.plan is not None and result.repaired
     assert 'return \\"hello\\"' in provider.requests[1].messages[-1].content
+
+
+def test_plan_evidence_decodes_double_escaped_newlines(tmp_path):
+    (tmp_path / "app.py").write_bytes(b"def greet():\r\n    return 'hello'\r\n")
+    plan = parse_implementation_plan(
+        plan_json().replace(
+            '"evidence": ["def greet"]',
+            '"evidence": ["def greet():\\\\n    return \'hello\'"]',
+        ),
+        ["app.py"],
+        ["greet"],
+    )
+
+    AgentService(tmp_path, object())._validate_plan_finding_evidence(plan)
+
+    assert plan.repository_findings[0].evidence == ["def greet():\n    return 'hello'"]
 
 
 def test_plan_rejects_free_text_unobserved_path(tmp_path):
@@ -308,9 +358,15 @@ def test_approved_plan_tracks_write_result_and_blocks_unplanned_paths(tmp_path):
             self.calls += 1
             if self.calls == 1:
                 assert "APPROVED IMPLEMENTATION PLAN" in request.messages[0].content
+                assert "Implement every planned write with write_file" in request.messages[0].content
+                assert "Implement every planned write with write_file" in request.messages[-1].content
+                assert [tool.name for tool in request.tools] == ["write_file", "run_command"]
+                assert request.tool_choice is None
                 return GenerationResult(model=request.model, tool_calls=[ToolCall(name="write_file", arguments={"path": "app.py", "content": "def greet():\n    return 'hi'\n"})])
             if self.calls == 2:
                 return GenerationResult(model=request.model, tool_calls=[ToolCall(name="write_file", arguments={"path": "other.py", "content": "after\n"})])
+            assert [tool.name for tool in request.tools] == ["run_command"]
+            assert request.tool_choice is None
             return GenerationResult(model=request.model, content="Done.")
 
     approvals = []
@@ -684,3 +740,107 @@ def test_planned_cli_does_not_display_or_persist_unverified_model_success(tmp_pa
     assert "planned_checks_unconfirmed" in result.output
     store = SessionStore(tmp_path)
     assert "All tests passed" not in store.get(store.list()[0].id).turns[-1].content
+
+
+def test_plan_rejects_acceptance_criterion_without_owning_step():
+    import json
+    payload = json.loads(plan_json())
+    payload["acceptance_criteria"].append("A custom punctuation test exists.")
+    plan = parse_implementation_plan(json.dumps(payload), ["app.py"], ["greet"])
+    plan.resolve_criterion_ids()
+    with pytest.raises(PlanValidationError, match="not owned by any step: criterion-2"):
+        plan.validate_criterion_ownership()
+
+
+def test_approved_plan_rendering_and_remaining_work_name_exact_verification_argv():
+    import json
+    from forge.agent.planning import PlanExecution
+    from forge.agent.verification import VerificationCandidate
+
+    payload = json.loads(plan_json())
+    payload["acceptance_criteria"].append("The focused test passes.")
+    payload["steps"].append({
+        "id": "step-2", "summary": "Run the focused test.", "paths": [], "depends_on": ["step-1"],
+        "criterion_ids": ["criterion-2"],
+        "verification_commands": [{"criterion_id": "criterion-2", "candidate_id": "candidate-1"}],
+    })
+    plan = parse_implementation_plan(json.dumps(payload), ["app.py"], ["greet"])
+    plan.resolve_criterion_ids()
+    plan.resolve_verification_candidates([VerificationCandidate(argv=["pytest", "--", "test_app.py"], cwd=".", evidence=["test_app.py"])])
+    plan.validate_criterion_ownership()
+
+    rendered = AgentService._render_approved_plan(plan)
+    assert 'argv=["pytest", "--", "test_app.py"]' in rendered
+
+    execution = PlanExecution.start(plan)
+    remaining = AgentService._remaining_plan_work(execution)
+    assert "step-1 (Update greeting behavior.): write_file app.py" in remaining
+    assert 'argv=["pytest", "--", "test_app.py"]' in remaining
+
+    # A baseline pass before the planned write still leaves the check owed.
+    execution.record_verification(plan.steps[1], plan.steps[1].verification_commands[0], status="passed")
+    remaining = AgentService._remaining_plan_work(execution)
+    assert "write_file app.py" in remaining and 'argv=["pytest", "--", "test_app.py"]' in remaining
+
+    execution.record_write(plan.steps[0], "app.py", ok=True, result="ok")
+    execution.record_verification(plan.steps[1], plan.steps[1].verification_commands[0], status="passed")
+    assert AgentService._remaining_plan_work(execution) is None
+
+
+def test_denied_planned_write_keeps_step_pending_for_a_reapproved_correction(tmp_path):
+    (tmp_path / "app.py").write_text("def greet():\n    return 'hello'\n", encoding="utf-8")
+    plan = parse_implementation_plan(plan_json(), ["app.py"], ["greet"])
+
+    class Provider:
+        def __init__(self):
+            self.calls = 0
+
+        async def generate(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                return GenerationResult(model=request.model, tool_calls=[ToolCall(name="write_file", arguments={"path": "app.py", "content": "def greet():\n    return 'wrong'\n"})])
+            if self.calls == 2:
+                assert "step-1 remains pending" in request.messages[-1].content
+                return GenerationResult(model=request.model, tool_calls=[ToolCall(name="write_file", arguments={"path": "app.py", "content": "def greet():\n    return 'hi'\n"})])
+            return GenerationResult(model=request.model, content="Done.")
+
+    decisions = iter([False, True])
+    proposals = []
+    result = run(AgentService(tmp_path, Provider()).run_autonomous(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Update app.py")], context_paths=["app.py"]),
+        approve_write=lambda proposal: proposals.append(proposal) or next(decisions),
+        approve_command=lambda _: False,
+        approved_plan=plan,
+    ))
+    assert len(proposals) == 2
+    assert not result.tool_outcomes[0].ok and result.tool_outcomes[0].plan_step_state is None
+    assert result.tool_outcomes[1].plan_step_state == "completed"
+    assert result.plan_execution.steps[0].state.value == "completed"
+    assert (tmp_path / "app.py").read_text(encoding="utf-8") == "def greet():\n    return 'hi'\n"
+
+
+def test_check_only_step_completes_after_dependencies_and_reopens_on_failure():
+    import json
+    from forge.agent.planning import PlanExecution
+    from forge.agent.verification import VerificationCandidate
+
+    payload = json.loads(plan_json())
+    payload["acceptance_criteria"].append("The focused test passes.")
+    payload["steps"].append({
+        "id": "step-2", "summary": "Run the focused test.", "paths": [], "depends_on": ["step-1"],
+        "criterion_ids": ["criterion-2"],
+        "verification_commands": [{"criterion_id": "criterion-2", "candidate_id": "candidate-1"}],
+    })
+    plan = parse_implementation_plan(json.dumps(payload), ["app.py"], ["greet"])
+    plan.resolve_criterion_ids()
+    plan.resolve_verification_candidates([VerificationCandidate(argv=["pytest", "--", "test_app.py"], cwd=".", evidence=["test_app.py"])])
+    execution = PlanExecution.start(plan)
+    check_step, check = plan.steps[1], plan.steps[1].verification_commands[0]
+
+    execution.record_verification(check_step, check, status="passed")  # baseline before the write
+    assert execution.steps[1].state.value == "pending"
+    execution.record_write(plan.steps[0], "app.py", ok=True, result="ok")
+    execution.record_verification(check_step, check, status="passed")
+    assert execution.steps[1].state.value == "completed"
+    execution.record_verification(check_step, check, status="nonzero_exit")
+    assert execution.steps[1].state.value == "pending"

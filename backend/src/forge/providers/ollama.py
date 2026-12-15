@@ -117,8 +117,15 @@ class OllamaProvider:
                 }
                 for tool in request.tools
             ]
+            if request.tool_choice is not None:
+                body["tool_choice"] = request.tool_choice
         if request.response_schema is not None:
             body["format"] = request.response_schema
+            # Structured output is a contract, not prose: decode greedily so
+            # the same validated context yields a reproducible plan.
+            body["options"]["temperature"] = 0
+        if request.temperature is not None:
+            body["options"]["temperature"] = request.temperature
 
         payload = await self._request_json(
             "POST",
@@ -202,6 +209,8 @@ class OllamaProvider:
                 }
                 for tool in request.tools
             ]
+            if request.tool_choice is not None:
+                payload["tool_choice"] = request.tool_choice
         try:
             async with httpx.AsyncClient(
                 base_url=self._base_url,

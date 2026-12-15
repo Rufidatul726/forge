@@ -290,7 +290,7 @@ def main(
                 model=model_name,
                 messages=task_messages,
                 session_id=session_id,
-                max_tokens=1024,
+                max_tokens=512,
                 research_fresh=fresh_research,
             )
             agent_service = AgentService(root, provider)

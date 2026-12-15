@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -126,6 +126,120 @@ class ImplementationPlan(BaseModel):
             # from adding an unsupported semantic claim to an observed fact.
             finding.clear()
             finding.update({"type": "string", "enum": ["Observed repository excerpt."]})
+        return schema
+
+    @classmethod
+    def grounded_output_schema(
+        cls,
+        excerpts_by_path: Mapping[str, Iterable[str]],
+        observed_paths: Iterable[str],
+        symbols_by_path: Mapping[str, Iterable[str]],
+        candidate_ids: Iterable[str],
+    ) -> dict:
+        """Return ``output_schema`` narrowed to this request's observed facts.
+
+        Providers that enforce the schema during decoding (for example
+        Ollama's ``format``) then cannot emit an invented path, symbol,
+        candidate ID, or a non-literal excerpt. This only narrows what can be
+        produced; every server-side validator still runs on the result.
+        """
+        schema = cls.output_schema()
+        defs = schema.setdefault("$defs", {})
+        paths = sorted(dict.fromkeys(_normalize_path(path) for path in observed_paths))
+        all_symbols = sorted({symbol for values in symbols_by_path.values() for symbol in values})
+        observed_findings: list[dict] = []
+        for path in paths:
+            excerpts = list(dict.fromkeys(excerpts_by_path.get(path, ())))
+            if not excerpts:
+                continue
+            properties: dict = {
+                "kind": {"type": "string", "enum": ["observed"]},
+                "detail": {"type": "string", "enum": ["Observed repository excerpt."]},
+                "path": {"type": "string", "enum": [path]},
+                "evidence": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": excerpts},
+                    "minItems": 1,
+                    "maxItems": 4,
+                },
+            }
+            path_symbols = sorted(set(symbols_by_path.get(path, ())))
+            if path_symbols:
+                properties["symbol"] = {"type": "string", "enum": path_symbols}
+            observed_findings.append({
+                "type": "object",
+                "properties": properties,
+                "required": ["kind", "detail", "path", "evidence"],
+                "additionalProperties": False,
+            })
+        unsupported_finding = {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["assumption", "uncertainty"]},
+                "detail": {"type": "string", "minLength": 1, "maxLength": 1_000},
+            },
+            "required": ["kind", "detail"],
+            "additionalProperties": False,
+        }
+        schema["properties"]["repository_findings"] = {
+            "type": "array",
+            "items": {"anyOf": [*observed_findings, unsupported_finding]},
+            "maxItems": 24,
+        }
+        candidates = sorted(dict.fromkeys(candidate_ids))
+        verification_command = {
+            "type": "object",
+            "properties": {
+                "criterion_id": {"type": "string", "pattern": r"^criterion-[1-9][0-9]*$"},
+                "candidate_id": {"type": "string", "enum": candidates or ["candidate-1"]},
+                "description": {"type": "string", "maxLength": 1_000},
+            },
+            "required": ["criterion_id", "candidate_id", "description"],
+            "additionalProperties": False,
+        }
+        def step_schema(*, check: bool) -> dict:
+            properties = {
+                "id": {"type": "string", "pattern": r"^step-[1-9][0-9]*$"},
+                "summary": {"type": "string", "minLength": 1, "maxLength": 1_000},
+                # A write step names the files it writes; a check step writes
+                # nothing and runs one or more repository-derived candidates.
+                "paths": (
+                    {"type": "array", "maxItems": 0}
+                    if check
+                    else {"type": "array", "items": {"type": "string", "enum": paths}, "minItems": 1, "maxItems": 12}
+                ),
+                "symbols": (
+                    {"type": "array", "items": {"type": "string", "enum": all_symbols}, "maxItems": 20}
+                    if all_symbols and not check
+                    else {"type": "array", "maxItems": 0}
+                ),
+                "depends_on": {"type": "array", "items": {"type": "string", "pattern": r"^step-[1-9][0-9]*$"}, "maxItems": MAX_PLAN_STEPS},
+                "criterion_ids": {"type": "array", "items": {"type": "string", "pattern": r"^criterion-[1-9][0-9]*$"}, "minItems": 1, "maxItems": 16},
+                "verification": {"type": "array", "items": {"type": "string", "maxLength": 1_000}, "maxItems": 8},
+                "verification_commands": (
+                    {"type": "array", "items": verification_command, "minItems": 1, "maxItems": 8}
+                    if check
+                    else {"type": "array", "maxItems": 0}
+                ),
+            }
+            return {
+                "type": "object",
+                "properties": properties,
+                "required": list(properties),
+                "additionalProperties": False,
+            }
+
+        defs["PlanStep"] = (
+            {"anyOf": [step_schema(check=False), step_schema(check=True)]}
+            if candidates
+            else step_schema(check=False)
+        )
+        schema["properties"]["steps"] = {
+            "type": "array",
+            "items": {"$ref": "#/$defs/PlanStep"},
+            "minItems": 1,
+            "maxItems": MAX_PLAN_STEPS,
+        }
         return schema
 
     @model_validator(mode="after")
@@ -251,6 +365,25 @@ class ImplementationPlan(BaseModel):
                 verification.criterion = criterion
                 verification.criterion_id = None
             step.criterion_ids = []
+        return self
+
+    def validate_criterion_ownership(self) -> "ImplementationPlan":
+        """Require every top-level acceptance criterion to be bound by a step.
+
+        Ownership is structural only: it shows the plan addresses each stated
+        criterion somewhere, not that the bound step satisfies it.
+        """
+        owned = {criterion for step in self.steps for criterion in step.acceptance_criteria}
+        unowned = [
+            f"criterion-{index}"
+            for index, criterion in enumerate(self.acceptance_criteria, 1)
+            if criterion not in owned
+        ]
+        if unowned:
+            raise PlanValidationError(
+                "Acceptance criteria are not owned by any step: " + ", ".join(unowned)
+                + ". Add or update a step whose criterion_ids include each one."
+            )
         return self
 
     def validate_repository_facts(
@@ -411,7 +544,19 @@ class PlanExecution(BaseModel):
     def record_verification(self, step: PlanStep, check: PlanVerification, *, status: str | None) -> None:
         # A non-zero/denied/timed-out command never becomes a pass.  The latest
         # observed attempt is retained so recovery and re-verification are visible.
-        self._state(step.id).verification[check.criterion] = "passed" if status == "passed" else (status or "not_started")
+        state = self._state(step.id)
+        state.verification[check.criterion] = "passed" if status == "passed" else (status or "not_started")
+        if step.paths:
+            return
+        # A check-only step writes nothing, so its own checks decide it: it is
+        # complete once every bound check last passed after its dependencies
+        # completed, and reopens if a later run of one of them does not pass.
+        dependencies_complete = all(self._state(item).state == PlanStepState.COMPLETED for item in step.depends_on)
+        all_passed = all(state.verification.get(item.criterion) == "passed" for item in step.verification_commands)
+        if dependencies_complete and all_passed:
+            state.state = PlanStepState.COMPLETED
+        elif state.state == PlanStepState.COMPLETED:
+            state.state = PlanStepState.PENDING
 
 
 def parse_implementation_plan(

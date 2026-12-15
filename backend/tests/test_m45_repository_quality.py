@@ -22,7 +22,7 @@ def make_plan(requirements, path="app.py"):
         "requirements": requirements,
         "acceptance_criteria": ["Greeting behavior remains compatible"],
         "repository_findings": [],
-        "steps": [{"id": "step-1", "summary": "Update greeting", "paths": [path]}],
+        "steps": [{"id": "step-1", "summary": "Update greeting", "paths": [path], "criterion_ids": ["criterion-1"]}],
         "risks": [], "assumptions": [], "uncertainties": [],
     })
 

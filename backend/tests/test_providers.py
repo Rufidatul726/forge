@@ -496,6 +496,7 @@ def test_ollama_generate_with_tools_and_tool_call_response():
     def respond(request: httpx.Request) -> httpx.Response:
         data = json.loads(request.content)
         assert "tools" in data
+        assert data["tool_choice"] == "required"
         assert data["tools"][0]["type"] == "function"
         assert data["tools"][0]["function"]["name"] == "read_file"
         return httpx.Response(
@@ -530,6 +531,7 @@ def test_ollama_generate_with_tools_and_tool_call_response():
                         parameters={"type": "object", "properties": {"path": {"type": "string"}}},
                     )
                 ],
+                tool_choice="required",
             )
         )
     )
@@ -931,3 +933,23 @@ def test_provider_safe_handling_of_malformed_tool_call_payloads():
     assert "_raw_malformed_arguments" in res_ollama.tool_calls[0].arguments
 
 
+
+
+def test_ollama_request_temperature_overrides_default_options():
+    import asyncio
+    import httpx
+    from forge.providers.models import ChatMessage, GenerationRequest
+    from forge.providers.ollama import OllamaProvider
+
+    bodies = []
+
+    def handler(request):
+        import json
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"model": "m", "message": {"role": "assistant", "content": "ok"}, "done": True})
+
+    provider = OllamaProvider("http://127.0.0.1:11434", transport=httpx.MockTransport(handler))
+    asyncio.run(provider.generate(GenerationRequest(model="m", messages=[ChatMessage(role="user", content="hi")], temperature=0)))
+    asyncio.run(provider.generate(GenerationRequest(model="m", messages=[ChatMessage(role="user", content="hi")])))
+    assert bodies[0]["options"]["temperature"] == 0
+    assert "temperature" not in bodies[1]["options"]

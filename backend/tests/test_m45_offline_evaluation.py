@@ -158,7 +158,9 @@ def test_quality_metrics_include_adversarial_execution_and_verification_labels()
 
 @pytest.mark.parametrize("allow,exit_code,expected_write,expected_command", [
     (True, 0, "completed", "passed"),
-    (False, 1, "failed", "nonzero_exit"),
+    # A declined write is a review decision: its step stays pending for a
+    # corrected proposal rather than becoming a failed operation.
+    (False, 1, "pending", "nonzero_exit"),
     (True, 1, "completed", "nonzero_exit"),
 ])
 def test_offline_execution_fixtures_measure_real_tool_outcomes(tmp_path, allow, exit_code, expected_write, expected_command):

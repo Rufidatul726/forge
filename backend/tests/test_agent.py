@@ -109,6 +109,16 @@ def test_autonomous_write_denial_is_reported_without_mutation(tmp_path):
     assert "not approved" in result.tool_outcomes[0].result
 
 
+def test_legacy_tool_call_decodes_double_escaped_newlines(tmp_path):
+    service = AgentService(tmp_path, object())
+    call = service._parse_legacy_tool_call(
+        '```json\n{"name":"write_file","arguments":{"path":"main.py","content":"print(42)\\\\n"}}\n```'
+    )
+
+    assert call is not None
+    assert call.arguments["content"] == "print(42)\n"
+
+
 def test_structured_tool_call_native_execution(tmp_path):
     (tmp_path / "main.py").write_text("def add(a, b): return a + b\n", encoding="utf-8")
 
@@ -577,3 +587,19 @@ def test_workspace_traversal_and_sensitive_file_protections(tmp_path):
     assert "relative path" in result.tool_outcomes[0].result or "Workspace access" in result.tool_outcomes[0].result
     assert result.tool_outcomes[1].ok is False
     assert "Cannot access excluded" in result.tool_outcomes[1].result or "path" in result.tool_outcomes[1].result.lower()
+
+
+def test_legacy_parser_accepts_whitespace_separated_tool_call_objects(tmp_path):
+    from forge.agent import AgentService
+
+    service = AgentService(tmp_path, object())
+    content = (
+        '{"name": "write_file", "arguments": {"path": "app.py", "content": "x = 1\\n"}}\n'
+        '{"name": "run_command", "arguments": {"argv": ["pytest", "--", "test_app.py"], "cwd": "."}}'
+    )
+    calls = service._parse_legacy_tool_calls(content)
+    assert [call.name for call in calls] == ["write_file", "run_command"]
+    assert calls[1].arguments["argv"] == ["pytest", "--", "test_app.py"]
+
+    assert service._parse_legacy_tool_calls('{"name": "write_file", "arguments": {}} trailing prose') == []
+    assert service._parse_legacy_tool_calls("plain prose") == []

@@ -58,4 +58,5 @@ class ToolDispatcher:
             command_output_truncated=result.command_output_truncated,
             command_status=result.command_status,
             write_changed=result.write_changed,
+            write_denied=result.write_denied,
         )

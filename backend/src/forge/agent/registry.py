@@ -17,7 +17,7 @@ from forge.agent.schemas import (
     WebSearchArgs,
     WriteFileArgs,
 )
-from forge.context import CheckpointManager, Workspace, WorkspaceError
+from forge.context import CheckpointManager, Workspace, WorkspaceError, WorkspacePermissionDeniedError
 from forge.context.workspace import WriteProposal
 from forge.execution import CommandError, CommandProposal, CommandRunner
 from forge.execution.commands import CommandExecutionError, CommandPermissionDeniedError, CommandPolicyError, CommandValidationError
@@ -177,6 +177,13 @@ async def _handle_write_file(args: WriteFileArgs, ctx: ToolExecutionContext) -> 
             ),
             observed_paths=[str(result.path)],
             write_changed=result.changed,
+        )
+    except WorkspacePermissionDeniedError as error:
+        return ToolResult(
+            name="write_file",
+            ok=False,
+            content=getattr(error, "public_message", str(error)),
+            write_denied=True,
         )
     except WorkspaceError as error:
         return ToolResult(
