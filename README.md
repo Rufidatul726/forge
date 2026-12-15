@@ -130,6 +130,8 @@ When supported configuration and relevant files are available in context, planni
 
 `forge evaluate-planning` runs versioned offline plan-parser fixtures and reports acceptance and rejection counts. It checks parser boundaries, not the quality of a live model's plans.
 
+`forge evaluate-coding` runs versioned M5 synthetic coding-task reference fixtures. It materializes isolated repositories and measures resulting files plus offline acceptance/regression commands. Its reference solutions validate runner determinism; they are not a Forge or provider quality score.
+
 To prepare and review a plan before running the agent, use `forge --agent --planned -p "your task"`. Approving the plan enables planned write sequencing; each write and command still requires its own approval. The displayed step outcomes track file operations, not test results or proof of task completion.
 
 ### Planned implementation examples

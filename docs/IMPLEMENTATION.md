@@ -4,7 +4,15 @@ This document is the implementation checklist and handoff point for the project.
 
 ## Current status
 
-### M4.5 in progress
+### M5 stage 1 in progress
+
+- [x] Add a versioned deterministic coding-task benchmark covering reproducible bugs, small features, API changes, failing tests, behavior-preserving refactors, code-plus-test work, related files, ambiguous requirements, and insufficient repository information.
+- [x] Evaluate fixture candidates against materialized repository state and offline acceptance/regression commands, rather than final prose alone. Independent metrics report task success, acceptance/regression pass rates, correct changes, scope, unnecessary modifications, unsupported claims, verification coverage, false completion, recovery, tool budgets, and planning-path precision/recall.
+- [ ] Feed real planned agent/provider runs into the M5 benchmark and compare outcomes only with matched task/configuration records.
+
+The `forge evaluate-coding` reference runner has no provider, network, paid API, or model-download dependency. It validates fixture and scoring determinism; it does not establish Forge's general coding quality. A task is successful only when its resulting expected repository state, scoped changes, acceptance checks, and regression checks all pass. A zero-exit command alone is not task success. Empty metric denominators are `null`; no unrelated metrics are combined into a single score.
+
+### M4.5 completed
 
 - [x] Add provider-neutral implementation-plan models with strict schema and dependency validation.
 - [x] Add bounded plan preparation over existing repository context, including rejection of unobserved repository paths and one no-tools repair attempt for malformed provider output.

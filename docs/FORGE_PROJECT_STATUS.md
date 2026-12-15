@@ -1,17 +1,21 @@
 # Forge --- Current Project Status
 
-**Last updated:** 2026-11-29\
+**Last updated:** 2026-12-15\
 **Repository:** https://github.com/Rufidatul726/forge\
 **Branch:** `main`\
 **Local workspace:** `E:\Codes\coding-helper\forge`
 
 ## Current milestone
 
-**M4.2 --- Provider Integration & Research Quality Validation**
+**M5 --- End-to-End Coding Quality and Reliability (stage 1)**
 
-Implementation and automated CI validation are complete. Live acceptance
-is partially demonstrated with Tavily. One repeatable document-retrieval
-failure remains under investigation.
+M4.5's bounded planned implementation workflow has live acceptance evidence
+for Gemini and Ollama. M5 stage 1 adds an offline coding-task outcome benchmark;
+provider comparisons and quality improvements remain open.
+
+The remaining M4.2 incident notes below are retained as historical context;
+they are not the current milestone, commit, or CI status. See
+`docs/IMPLEMENTATION.md` for the current M4.5 completion evidence and M5 scope.
 
 ## Latest verified repository state
 
@@ -111,8 +115,8 @@ not weaken SSRF protections or change providers without evidence.
   M4.2 --- Provider integration and   CI complete; Tavily live test
   research quality                    passed; one retrieval issue remains
 
-  M5 --- MCP and controlled subagent  Not started
-  orchestration                       
+  M5 --- End-to-end coding quality     Stage 1 in progress
+  and reliability
 
   M6 --- Execution isolation and      Not started
   release readiness                   
@@ -125,7 +129,7 @@ not weaken SSRF protections or change providers without evidence.
     Stack Overflow URL.
 3.  Diagnose and, if justified, implement M4.2.1.
 4.  Record the result and close M4 acceptance honestly.
-5.  Only then begin M5.
+5.  Run `forge evaluate-coding` and use its outcome metrics before making M5 quality claims.
 
 ## Engineering constraints
 
@@ -136,5 +140,5 @@ not weaken SSRF protections or change providers without evidence.
     context systems.
 -   Keep normal CI network tests mocked.
 -   Do not require paid providers.
--   Do not start M5/MCP/subagents before M4 is closed.
+-   M5 excludes MCP and subagent orchestration; preserve existing approval and safety boundaries.
 -   Do not claim local testing unless performed on the user's machine.

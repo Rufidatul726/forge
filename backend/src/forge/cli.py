@@ -1108,6 +1108,14 @@ def evaluate_planning_command() -> None:
     console.print_json(json.dumps(evaluate_plan_boundary_benchmark()))
 
 
+@app.command("evaluate-coding")
+def evaluate_coding_command() -> None:
+    """Run M5's deterministic synthetic-repository reference benchmark."""
+    from forge.agent.coding_benchmark import run_reference_coding_benchmark
+
+    console.print_json(json.dumps(run_reference_coding_benchmark()))
+
+
 @app.command("plan")
 def plan_command(
     task_text: str = typer.Argument(..., help="Repository task to plan without executing."),
