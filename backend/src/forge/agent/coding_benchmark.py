@@ -33,6 +33,24 @@ RECOVERY_REFERENCE_CASES = frozenset({"small_feature"})
 CommandStatus = Literal["passed", "failed", "timed_out", "not_executed", "start_failed"]
 
 
+def _dataset_checksum() -> str:
+    """Fingerprint the exact fixture bytes, rather than only its friendly version."""
+    return "sha256:" + hashlib.sha256(DATASET_PATH.read_bytes()).hexdigest()
+
+
+def _forge_commit() -> str | None:
+    """Best-effort provenance only; an exported source tree has no Git metadata."""
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=DATASET_PATH.parents[4],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    value = result.stdout.strip()
+    return value if result.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", value) else None
+
+
 class BenchmarkSafetyError(ValueError):
     """Candidate data cannot be safely materialized into a fixture."""
 
@@ -498,7 +516,9 @@ def evaluate_attempt_record(case: dict[str, Any], record: CodingAttemptRecord) -
         results = []
         for index, argv in enumerate(commands):
             matches = [item for item in record.commands if item.command_id == _command_id(kind, index)]
-            item = matches[-1] if matches else None
+            # Duplicate IDs are ambiguous evidence, including when one says
+            # pass. Never let ordering turn conflicting records into success.
+            item = matches[0] if len(matches) == 1 else None
             # Boundary snapshots alone cannot establish what a command tested:
             # it may modify and restore files before returning. Retain the
             # observations, but do not infer final-state verification from them.
@@ -538,7 +558,10 @@ def _bounded_process(argv: list[str], *, timeout: float, cwd: Path | None = None
     return process.returncode, timed_out, *(buffer.decode("utf-8", errors="replace") for buffer in buffers)
 
 
-def verify_attempt_in_container(record: CodingAttemptRecord, *, base_image: str = "forge-backend:latest", timeout_seconds: float = 30.0) -> TaskOutcome:
+def verify_attempt_in_container(
+    record: CodingAttemptRecord, *, base_image: str = "forge-backend:latest",
+    timeout_seconds: float = 30.0, return_metadata: bool = False,
+) -> TaskOutcome | tuple[TaskOutcome, dict[str, Any]]:
     """Independently verify a complete text snapshot using trusted task commands.
 
     A locally available image is required. Docker creates a dedicated image that
@@ -577,6 +600,23 @@ def verify_attempt_in_container(record: CodingAttemptRecord, *, base_image: str 
     image_tag = "forge-m5-snapshot-" + uuid4().hex
     staging_name = "forge-m5-stage-" + uuid4().hex
     runs: dict[str, tuple[CommandOutcome, ...]] = {}
+    metadata: dict[str, Any] = {
+        "mode": "independent_read_only_snapshot", "base_image": base_image,
+        "image_digest": image_id, "network": "none", "read_only": True,
+        "user": "65534:65534", "capabilities": "dropped", "no_new_privileges": True,
+        "limits": {"cpus": 1, "memory": "256m", "pids": 64, "timeout_seconds": timeout_seconds},
+        "cleanup_failures": [],
+    }
+
+    def cleanup(argv: list[str]) -> None:
+        """Cleanup is observable: a daemon error must never look like success."""
+        try:
+            result = subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=30, check=False)
+            if result.returncode != 0 and "No such" not in (result.stderr or ""):
+                metadata["cleanup_failures"].append({"argv": argv[:3], "exit_code": result.returncode})
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            metadata["cleanup_failures"].append({"argv": argv[:3], "error": type(exc).__name__})
+
     with tempfile.TemporaryDirectory(prefix="forge-m5-image-") as directory:
         context = Path(directory)
         snapshot = context / "snapshot"
@@ -604,16 +644,21 @@ def verify_attempt_in_container(record: CodingAttemptRecord, *, base_image: str 
                     except OSError:
                         outcomes.append(CommandOutcome(tuple(command), "start_failed", None, verified_final_state=False))
                     finally:
-                        subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
+                        cleanup(["docker", "rm", "-f", name])
                 runs[kind] = tuple(outcomes)
         finally:
-            subprocess.run(["docker", "rm", "-f", staging_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
-            subprocess.run(["docker", "image", "rm", image_tag], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
+            cleanup(["docker", "rm", "-f", staging_name])
+            cleanup(["docker", "image", "rm", image_tag])
     final = CandidateAttempt({}, record.completion_claim, tuple(record.claims), tuple(record.planned_paths), record.tool_calls, clarification_requested=record.clarification_requested)
     outcome = _evaluate_state(case, final, record.final_files, runs["acceptance"], runs["regression"], recovery_unknown=bool(record.recovery_of))
     if record.failure and not case.get("expected_files"):
         outcome = replace(outcome, change_correct=False)
-    return outcome
+    # A successful check with an unremoved temporary resource is not a fully
+    # trustworthy verification result. Keep individual check evidence visible,
+    # but make the aggregate authoritative outcome fail closed.
+    if metadata["cleanup_failures"]:
+        outcome = replace(outcome, acceptance_passed=False, regression_passed=False)
+    return (outcome, metadata) if return_metadata else outcome
 
 
 def _benchmark_command_ids(case: dict[str, Any]):
@@ -708,6 +753,26 @@ async def run_live_coding_benchmark(
     attempts: list[CodingAttemptRecord] = []
     recorded_outcomes: list[TaskOutcome] = []
     independent_outcomes: list[TaskOutcome | None] = []
+    verification_details: list[dict[str, Any] | None] = []
+
+    def independently_verify(record: CodingAttemptRecord) -> TaskOutcome | None:
+        if not verify_container:
+            verification_details.append(None)
+            return None
+        try:
+            outcome, details = verify_attempt_in_container(
+                record, base_image=container_image, return_metadata=True,
+            )
+            verification_details.append(details)
+            return outcome
+        except (BenchmarkSafetyError, OSError, RuntimeError, subprocess.TimeoutExpired, ValueError) as exc:
+            # Docker availability is evaluation evidence, not a reason to omit
+            # the task or accidentally fall back to the agent's own claim.
+            verification_details.append({
+                "mode": "independent_read_only_snapshot", "base_image": container_image,
+                "status": "unavailable", "error": str(exc)[:500],
+            })
+            return None
     for case in cases:
         with isolated_coding_fixture(case["id"]) as fixture:
             service = AgentService(fixture.root, provider)
@@ -724,7 +789,7 @@ async def run_live_coding_benchmark(
                 )
                 attempts.append(record)
                 recorded_outcomes.append(evaluate_attempt_record(case, record))
-                independent_outcomes.append(verify_attempt_in_container(record, base_image=container_image) if verify_container else None)
+                independent_outcomes.append(independently_verify(record))
                 continue
             if preparation.plan is None:
                 # A planning failure is still a measurable live result.  Build
@@ -768,17 +833,26 @@ async def run_live_coding_benchmark(
                 )
             attempts.append(record)
             recorded_outcomes.append(evaluate_attempt_record(case, record))
-            independent_outcomes.append(verify_attempt_in_container(record, base_image=container_image) if verify_container else None)
+            independent_outcomes.append(independently_verify(record))
     # A command the agent says it ran cannot prove the final state: it may
     # precede a later write or mutate and restore files.  When selected, the
     # read-only container result is therefore the authoritative live score;
     # preserve the agent's own record separately for verification-behaviour
     # analysis instead of presenting it as a failed product check.
     recorded_report = summarize_coding_outcomes(recorded_outcomes)
-    independent_report = (
-        summarize_coding_outcomes([outcome for outcome in independent_outcomes if outcome is not None])
-        if verify_container else None
-    )
+    verified = [outcome for outcome in independent_outcomes if outcome is not None]
+    independent_report = summarize_coding_outcomes(verified) if verified else None
+    if verify_container:
+        # Missing independent evidence is an authoritative failure, never an
+        # implicit pass from the agent record or a smaller denominator.
+        if independent_report is None:
+            independent_report = summarize_coding_outcomes([])
+        for metric in (
+            "task_success_rate", "acceptance_test_pass_rate", "regression_test_pass_rate",
+            "correct_change_rate", "scope_compliance_rate",
+        ):
+            numerator = independent_report[metric]["numerator"]
+            independent_report[metric] = _ratio(int(numerator), len(cases))
     # Make a distinct outer report.  Reusing ``independent_report`` here would
     # make the nested ``independent_snapshot_verification`` field reference
     # its parent and break JSON serialization with a circular reference.
@@ -790,8 +864,23 @@ async def run_live_coding_benchmark(
         "model": model,
         "configuration_id": configuration_id,
         "evaluation_basis": "independent_read_only_snapshot" if verify_container else "agent_execution_record",
+        "evaluation_timestamp": datetime.now().astimezone().isoformat(),
+        "forge_commit": _forge_commit(),
+        "dataset_checksum": _dataset_checksum(),
+        "task_ids": [case["id"] for case in cases],
+        "execution_limits": {"tool_budgets": {case["id"]: case["tool_budget"] for case in cases}},
         "agent_execution_record": recorded_report,
         "independent_snapshot_verification": independent_report,
+        "independent_verification_details": verification_details,
+        "verification_integrity": {
+            "requested": len(cases) if verify_container else 0,
+            "completed": len(verified),
+            "missing_or_unavailable": len(cases) - len(verified) if verify_container else 0,
+            "agent_independent_agreement": _ratio(
+                sum(recorded.successful == independent.successful for recorded, independent in zip(recorded_outcomes, independent_outcomes) if independent is not None),
+                len(verified),
+            ) if verify_container else None,
+        },
         "attempts": [record.model_dump(mode="json") for record in attempts],
     })
     return report
@@ -851,3 +940,30 @@ def render_coding_report(report: dict[str, Any]) -> str:
         else:
             lines.append("  Final response: not recorded")
     return "\n".join(lines)
+
+
+def compare_coding_reports(reports: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compare provenance-preserving reports without hiding incompatible runs."""
+    if len(reports) < 2:
+        raise ValueError("At least two coding evaluation reports are required")
+    keys = ("dataset_version", "dataset_checksum", "task_ids", "evaluation_basis", "execution_limits")
+    baseline = reports[0]
+    differences: list[dict[str, Any]] = []
+    for index, report in enumerate(reports[1:], start=2):
+        mismatch = [key for key in keys if report.get(key) != baseline.get(key)]
+        if mismatch:
+            differences.append({"report": index, "fields": mismatch})
+    return {
+        "compatible": not differences,
+        "incompatible_conditions": differences,
+        "reports": [
+            {
+                "provider": report.get("provider"), "model": report.get("model"),
+                "configuration_id": report.get("configuration_id"),
+                "task_success_rate": report.get("task_success_rate"),
+                "forge_commit": report.get("forge_commit"),
+                "evaluation_timestamp": report.get("evaluation_timestamp"),
+            }
+            for report in reports
+        ],
+    }

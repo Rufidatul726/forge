@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sys
 from pathlib import Path
@@ -129,6 +130,48 @@ def test_record_evaluation_uses_recorded_results_without_running_commands(monkey
     assert (result.verification_attempted, result.verification_executed, result.verification_completed) == (2, 1, 1)
     assert result.recovery_status == "unknown" and result.recovery_succeeded is None
     assert summarize_coding_outcomes([result])["recovery_success_rate"]["denominator"] == 0
+
+
+def test_duplicate_command_ids_are_ambiguous_not_passing_evidence():
+    from forge.agent.coding_benchmark import AttemptCommandRecord
+    case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "bug_fix")
+    commands = [
+        AttemptCommandRecord(argv=case["acceptance_commands"][0], command_id="acceptance-1", status="passed", exit_code=0),
+        AttemptCommandRecord(argv=case["acceptance_commands"][0], command_id="acceptance-1", status="failed", exit_code=1),
+        AttemptCommandRecord(argv=case["regression_commands"][0], command_id="regression-1", status="passed", exit_code=0),
+    ]
+    record = CodingAttemptRecord(task_id=case["id"], benchmark_version="m5-coding-1", final_files={**case["files"], **case["expected_files"]}, state_complete=True, commands=commands, tool_calls=3)
+    outcome = evaluate_attempt_record(case, record)
+    assert not outcome.acceptance_passed and outcome.acceptance_commands[0].status == "not_executed"
+
+
+def test_coding_report_comparison_rejects_different_provenance():
+    from forge.agent.coding_benchmark import compare_coding_reports
+    report = run_reference_coding_benchmark() | {"dataset_checksum": "sha256:a", "task_ids": ["bug_fix"], "evaluation_basis": "reference", "execution_limits": {}}
+    assert compare_coding_reports([report, dict(report)])["compatible"]
+    changed = dict(report) | {"dataset_checksum": "sha256:b"}
+    result = compare_coding_reports([report, changed])
+    assert not result["compatible"] and result["incompatible_conditions"][0]["fields"] == ["dataset_checksum"]
+
+
+def test_container_unavailability_is_reported_without_falling_back_to_agent_evidence(monkeypatch):
+    from forge.agent.coding_benchmark import run_live_coding_benchmark
+    from forge.providers.models import GenerationResult
+
+    class Provider:
+        async def generate(self, request):
+            # An intentionally ambiguous fixture gives a planning-only run.
+            return GenerationResult(model=request.model, content='{"task_summary":"Ask","missing_information":["target"],"decision":"clarify","clarification_question":"Which target should change?","requirements":[],"acceptance_criteria":[],"repository_findings":[],"steps":[],"risks":[],"assumptions":[],"uncertainties":[]}')
+
+    monkeypatch.setattr("forge.agent.coding_benchmark.verify_attempt_in_container", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("Docker unavailable")))
+    report = asyncio.run(run_live_coding_benchmark(
+        Provider(), provider_name="test", model="test", configuration_id="test",
+        task_ids={"ambiguous_requirement"}, verify_container=True,
+    ))
+    assert report["evaluation_basis"] == "independent_read_only_snapshot"
+    assert report["task_success_rate"] == {"numerator": 0, "denominator": 1, "value": 0.0}
+    assert report["verification_integrity"]["missing_or_unavailable"] == 1
+    assert report["independent_verification_details"][0]["status"] == "unavailable"
 
 
 def test_capture_includes_command_side_changes_and_deletions(tmp_path):

@@ -1158,6 +1158,25 @@ def evaluate_coding_command(
     console.print_json(json.dumps(report))
 
 
+@app.command("compare-coding-reports")
+def compare_coding_reports_command(
+    report: list[Path] = typer.Argument(..., help="Two or more JSON reports produced by evaluate-coding."),
+) -> None:
+    """Compare M5 reports while rejecting mismatched benchmark conditions."""
+    from forge.agent.coding_benchmark import compare_coding_reports
+
+    try:
+        comparison = compare_coding_reports([
+            json.loads(path.read_text(encoding="utf-8")) for path in report
+        ])
+    except (OSError, ValueError, json.JSONDecodeError) as error:
+        console.print(f"[red]Could not compare coding reports:[/] {error}")
+        raise typer.Exit(code=1) from error
+    console.print_json(json.dumps(comparison))
+    if not comparison["compatible"]:
+        raise typer.Exit(code=2)
+
+
 @app.command("plan")
 def plan_command(
     task_text: str = typer.Argument(..., help="Repository task to plan without executing."),
