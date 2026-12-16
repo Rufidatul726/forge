@@ -321,6 +321,8 @@ This example requires configured Tavily and Gemini credentials and may use their
 
 `forge evaluate-coding` is deterministic reference-fixture validation. It does not call a model, assess provider quality, or change the selected workspace. Fixture verification commands are trusted benchmark data, never model output. A captured planned-run attempt must be evaluated from recorded final state; it must not execute a benchmark task in a user's working repository. Reports label command states and missing/unknown measurements explicitly.
 
+Attempt capture is intended for isolated, text-only fixtures. It scans the entire supplied directory and rejects symlinks and unreadable or non-text files; it does not itself establish that the directory is isolated. Evaluation requires an explicitly complete snapshot and uses recorded command outcomes without rerunning them. A passing command must follow the last recorded write, but commands themselves may mutate files, so this ordering alone does not prove that the final state was verified. The live evaluation CLI is not implemented.
+
 - **Model provider rejects a CLI prompt:** Forge displays the upstream HTTP status when available, without printing the provider response body. HTTP 503 indicates the provider reported a service failure; retry later and check provider availability. A status alone does not identify the cause, and retries may consume quota.
 
 - **Research reports a partial result:** Search and page retrieval are separate. A

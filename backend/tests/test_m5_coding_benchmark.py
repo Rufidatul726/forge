@@ -85,9 +85,49 @@ def test_empty_expected_files_requires_the_explicit_no_change_outcome_rule():
 
 def test_attempt_record_validates_and_evaluates_only_its_captured_state():
     case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "bug_fix")
-    record = CodingAttemptRecord(task_id="bug_fix", benchmark_version="m5-coding-1", planned_paths=["calc.py"], changed_paths=["calc.py"], final_files={"calc.py": case["expected_files"]["calc.py"]}, tool_calls=12)
+    record = CodingAttemptRecord(task_id="bug_fix", benchmark_version="m5-coding-1", planned_paths=["calc.py"], changed_paths=["calc.py"], final_files={**case["files"], "calc.py": case["expected_files"]["calc.py"]}, state_complete=True, tool_calls=12)
     outcome = evaluate_attempt_record(case, record)
     assert outcome.change_correct
     assert outcome.tool_calls == 12
     with pytest.raises(ValueError):
         evaluate_attempt_record(case, record.model_copy(update={"task_id": "other"}))
+
+
+def test_record_evaluation_uses_recorded_results_without_running_commands(monkeypatch):
+    from forge.agent.coding_benchmark import AttemptCommandRecord
+    case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "bug_fix")
+    commands = [AttemptCommandRecord(argv=case["acceptance_commands"][0], status="start_failed"), AttemptCommandRecord(argv=case["regression_commands"][0], status="passed", exit_code=0)]
+    record = CodingAttemptRecord(task_id=case["id"], benchmark_version="m5-coding-1", final_files={**case["files"], **case["expected_files"]}, state_complete=True, commands=commands, tool_calls=2, recovery_of="earlier")
+    monkeypatch.setattr("forge.agent.coding_benchmark._run", lambda *args, **kwargs: pytest.fail("verification was rerun"))
+    result = evaluate_attempt_record(case, record)
+    assert (result.verification_attempted, result.verification_executed, result.verification_completed) == (2, 1, 1)
+    assert result.recovery_status == "unknown" and result.recovery_succeeded is None
+    assert summarize_coding_outcomes([result])["recovery_success_rate"]["denominator"] == 0
+
+
+def test_capture_includes_command_side_changes_and_deletions(tmp_path):
+    from types import SimpleNamespace
+    from forge.agent.coding_benchmark import attempt_record_from_planned_result
+    case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "bug_fix")
+    (tmp_path / "calc.py").write_text(case["expected_files"]["calc.py"])
+    (tmp_path / "extra.txt").write_text("command output")
+    result = SimpleNamespace(workspace_root=str(tmp_path), plan_execution=SimpleNamespace(plan=SimpleNamespace(steps=[]), steps=[]), tool_outcomes=[], generation=SimpleNamespace(model="mock"), recovery_limit_reached=False)
+    record = attempt_record_from_planned_result(case["id"], "m5-coding-1", result)
+    outcome = evaluate_attempt_record(case, record)
+    assert "extra.txt" in outcome.unnecessary_files
+    assert "test_calc.py" in outcome.deleted_files
+
+
+def test_empty_verification_lists_do_not_pass():
+    case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "bug_fix")
+    case = {**case, "acceptance_commands": [], "regression_commands": []}
+    result = evaluate_coding_task(case, [reference_attempt(case)])
+    assert not result.acceptance_passed and not result.regression_passed
+
+
+def test_verification_before_last_write_does_not_prove_final_state():
+    from forge.agent.coding_benchmark import AttemptCommandRecord
+    case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "bug_fix")
+    commands = [AttemptCommandRecord(argv=argv, status="passed", exit_code=0, after_last_write=False) for argv in (*case["acceptance_commands"], *case["regression_commands"])]
+    record = CodingAttemptRecord(task_id=case["id"], benchmark_version="m5-coding-1", final_files={**case["files"], **case["expected_files"]}, state_complete=True, commands=commands, tool_calls=2)
+    assert not evaluate_attempt_record(case, record).successful
