@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 import ast
+import asyncio
 from contextlib import contextmanager
 from datetime import datetime
 import json
@@ -25,18 +26,20 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 DATASET_PATH = Path(__file__).parent / "benchmarks" / "m5_coding.json"
+DATASET_V1_PATH = Path(__file__).parent / "benchmarks" / "m5_coding_v1.json"
 RECORD_VERSION = "m5-attempt-1"
 DEFAULT_COMMAND_TIMEOUT_SECONDS = 15.0
 CONTAINER_TIMEOUT_SECONDS = 30.0
 MAX_COMMAND_OUTPUT_BYTES = 64 * 1024
 _ACTIVE_FIXTURES: dict[int, "_IsolatedFixture"] = {}
-RECOVERY_REFERENCE_CASES = frozenset({"small_feature"})
+RECOVERY_REFERENCE_CASES = frozenset({"small_feature", "failed_verification_recovery"})
 CommandStatus = Literal["passed", "failed", "timed_out", "not_executed", "start_failed"]
 
 
-def _dataset_checksum() -> str:
+def _dataset_checksum(version: str | None = None) -> str:
     """Fingerprint the exact fixture bytes, rather than only its friendly version."""
-    return "sha256:" + hashlib.sha256(DATASET_PATH.read_bytes()).hexdigest()
+    path = DATASET_V1_PATH if version == "m5-coding-1" else DATASET_PATH
+    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _forge_commit() -> str | None:
@@ -178,6 +181,20 @@ class AttemptCommandRecord(BaseModel):
     state_after: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
+class ProviderRequestAttempt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    attempt: int = Field(ge=1)
+    category: str = Field(min_length=1, max_length=64)
+    provider: str = Field(min_length=1, max_length=255)
+    model: str = Field(min_length=1, max_length=255)
+    configuration: str | None = Field(default=None, max_length=255)
+    elapsed_ms: float = Field(ge=0)
+    retry_count: int = Field(ge=0)
+    success: bool
+    status_code: int | None = Field(default=None, ge=100, le=599)
+    safe_error: str | None = Field(default=None, max_length=2000)
+
+
 class CodingAttemptRecord(BaseModel):
     """Versioned, provider-neutral evidence from an already completed run."""
     model_config = ConfigDict(extra="forbid")
@@ -213,6 +230,8 @@ class CodingAttemptRecord(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     elapsed_ms: float | None = Field(default=None, ge=0)
+    failure_category: str | None = Field(default=None, max_length=64)
+    provider_attempts: list[ProviderRequestAttempt] = Field(default_factory=list)
 
     @field_validator("planned_paths", "changed_paths")
     @classmethod
@@ -220,8 +239,17 @@ class CodingAttemptRecord(BaseModel):
         return [str(_safe_relative_path(value)).replace("\\", "/") for value in values]
 
 
-def load_coding_dataset() -> dict[str, Any]:
-    return json.loads(DATASET_PATH.read_text(encoding="utf-8"))
+def load_coding_dataset(version: str | None = None) -> dict[str, Any]:
+    path = DATASET_V1_PATH if version == "m5-coding-1" else DATASET_PATH
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _load_dataset_for_version(version: str) -> dict[str, Any]:
+    """Call a monkeypatched or wrapped loader with or without a version argument."""
+    try:
+        return load_coding_dataset(version)
+    except TypeError:
+        return load_coding_dataset()
 
 
 def reference_attempt(case: dict[str, Any]) -> CandidateAttempt:
@@ -448,8 +476,8 @@ def attempt_record_from_planned_result(
     root = Path(result.workspace_root).resolve(strict=True)
     if root != fixture.root or task_id != fixture.task_id or benchmark_version != fixture.benchmark_version:
         raise ValueError("Result does not belong to the selected benchmark fixture")
-    dataset = load_coding_dataset()
-    if benchmark_version != dataset["version"]:
+    dataset = _load_dataset_for_version(benchmark_version)
+    if benchmark_version not in {"m5-coding-1", "m5-coding-2"} or benchmark_version != dataset["version"]:
         raise ValueError("Benchmark version mismatch")
     case = next((item for item in dataset["cases"] if item["id"] == task_id), None)
     if case is None: raise ValueError("Unknown benchmark task")
@@ -528,7 +556,8 @@ def evaluate_attempt_record(case: dict[str, Any], record: CodingAttemptRecord) -
         raise ValueError("Attempt record has no materialized final file state")
     if not record.state_complete:
         raise ValueError("Attempt record does not establish a complete final file state")
-    if record.benchmark_version != load_coding_dataset()["version"]: raise ValueError("Benchmark version mismatch")
+    dataset = _load_dataset_for_version(record.benchmark_version)
+    if record.benchmark_version != dataset["version"]: raise ValueError("Benchmark version mismatch")
     def recorded(kind: str, commands: list[list[str]]) -> tuple[CommandOutcome, ...]:
         results = []
         for index, argv in enumerate(commands):
@@ -586,7 +615,7 @@ def verify_attempt_in_container(
     This is separate from the agent's recorded verification and never mutates
     its source workspace. Docker's daemon and host remain trusted.
     """
-    dataset = load_coding_dataset()
+    dataset = _load_dataset_for_version(record.benchmark_version)
     if record.benchmark_version != dataset["version"]:
         raise ValueError("Benchmark version mismatch")
     case = next((item for item in dataset["cases"] if item["id"] == record.task_id), None)
@@ -805,6 +834,16 @@ def live_evaluation_metrics(
             for command in attempt.commands
         )
     details = [item for item in (verification_details or []) if item is not None]
+    provider_requests = [
+        attempt
+        for attempt_record in attempts
+        for attempt in attempt_record.provider_attempts
+    ]
+    provider_request_failures = [
+        attempt.category
+        for attempt in provider_requests
+        if not attempt.success
+    ]
     return {
         "agent_behavior": {
             "planning_success_rate": _ratio(sum(stop not in _PLANNING_FAILURE_STOPS for stop in stops), total),
@@ -852,6 +891,23 @@ def live_evaluation_metrics(
             "independent_cleanup_failures": sum(len(item.get("cleanup_failures") or []) for item in details),
         },
         "operational": {
+            "provider_request_success_rate": _ratio(
+                sum(attempt.success for attempt in provider_requests),
+                len(provider_requests),
+            ),
+            "provider_request_attempts": len(provider_requests),
+            "provider_retry_attempts": sum(attempt.attempt > 1 for attempt in provider_requests),
+            "provider_failure_categories": {
+                category: provider_request_failures.count(category)
+                for category in sorted(set(provider_request_failures))
+            },
+            "task_failure_categories": {
+                category: sum(attempt.failure_category == category for attempt in attempts)
+                for category in sorted({
+                    attempt.failure_category for attempt in attempts
+                    if attempt.failure_category is not None
+                })
+            },
             "provider_failures": stops.count("provider_failed"),
             "provider_timeouts": sum(
                 stop == "provider_failed" and _is_timeout_failure(attempt.failure)
@@ -900,6 +956,7 @@ async def run_live_coding_benchmark(
     verify_container: bool = False,
     container_image: str = "forge-backend:latest",
     provider_timeout_seconds: float | None = None,
+    provider_total_budget_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Run the actual planned-agent workflow in isolated M5 fixtures.
 
@@ -939,9 +996,23 @@ async def run_live_coding_benchmark(
                 "status": "unavailable", "error": str(exc)[:500],
             })
             return None
+    def provider_attempt_records(service: AgentService) -> list[ProviderRequestAttempt]:
+        return [
+            ProviderRequestAttempt.model_validate(
+                item
+                | {"configuration": configuration_id}
+            )
+            for item in service.provider_attempts
+        ]
+
     for case in cases:
         with isolated_coding_fixture(case["id"]) as fixture:
-            service = AgentService(fixture.root, provider)
+            service = AgentService(
+                fixture.root,
+                provider,
+                provider_total_budget_seconds=provider_total_budget_seconds,
+                provider_request_timeout_seconds=provider_timeout_seconds,
+            )
             request = AgentTaskRequest(model=model, messages=[ChatMessage(role="user", content=case["request"])])
             started = time.monotonic()
             try:
@@ -950,7 +1021,11 @@ async def run_live_coding_benchmark(
                 record = CodingAttemptRecord(
                     task_id=case["id"], benchmark_version=dataset["version"], provider=provider_name,
                     model=model, configuration_id=configuration_id, final_files=_benchmark_state(fixture.root),
-                    state_complete=True, tool_calls=0, failure=getattr(exc, "public_message", str(exc))[:2000], clarification_requested=False, stop_reason="provider_failed",
+                    state_complete=True, tool_calls=0,
+                    failure=getattr(exc, "public_message", str(exc))[:2000],
+                    failure_category=exc.category,
+                    provider_attempts=provider_attempt_records(service),
+                    clarification_requested=False, stop_reason="provider_failed",
                     elapsed_ms=(time.monotonic() - started) * 1000,
                 )
                 attempts.append(record)
@@ -964,7 +1039,10 @@ async def run_live_coding_benchmark(
                 record = CodingAttemptRecord(
                     task_id=case["id"], benchmark_version=dataset["version"], provider=provider_name,
                     model=model, configuration_id=configuration_id, final_files=_benchmark_state(fixture.root),
-                    state_complete=True, tool_calls=0, failure="; ".join(preparation.errors)[:2000], clarification_requested=False, stop_reason="planning_failed",
+                    state_complete=True, tool_calls=0, failure="; ".join(preparation.errors)[:2000],
+                    failure_category="planning_schema_validation",
+                    provider_attempts=provider_attempt_records(service),
+                    clarification_requested=False, stop_reason="planning_failed",
                     elapsed_ms=(time.monotonic() - started) * 1000,
                 )
             elif preparation.plan.needs_clarification:
@@ -978,25 +1056,44 @@ async def run_live_coding_benchmark(
                     final_response=plan.clarification_message(), clarification_requested=True,
                     clarification_question=plan.clarification_question,
                     missing_information=list(plan.missing_information), stop_reason="clarification_requested",
+                    provider_attempts=provider_attempt_records(service),
                     elapsed_ms=(time.monotonic() - started) * 1000,
                 )
             else:
                 approved_plan, benchmark_candidates = _benchmark_verification_plan(preparation.plan, case)
-                result = await service.run_autonomous(
-                    request, approved_plan=approved_plan,
-                    approve_write=lambda proposal: True,
-                    approve_command=lambda proposal: True,
-                    command_state_observer=fixture_command_observer(fixture),
-                    command_id_resolver=_benchmark_command_ids(case),
-                    additional_verification_candidates=benchmark_candidates,
-                )
-                record = attempt_record_from_planned_result(
-                    case["id"], dataset["version"], result, fixture=fixture,
-                    provider=provider_name, configuration_id=configuration_id,
-                    elapsed_ms=(time.monotonic() - started) * 1000,
-                    # Forge's own failure report is not a completion claim.
-                    completion_claim=bool(result.generation.content) and result.stop_reason not in _STOP_FAILURES,
-                )
+                try:
+                    result = await service.run_autonomous(
+                        request, approved_plan=approved_plan,
+                        approve_write=lambda proposal: True,
+                        approve_command=lambda proposal: True,
+                        command_state_observer=fixture_command_observer(fixture),
+                        command_id_resolver=_benchmark_command_ids(case),
+                        additional_verification_candidates=benchmark_candidates,
+                    )
+                    record = attempt_record_from_planned_result(
+                        case["id"], dataset["version"], result, fixture=fixture,
+                        provider=provider_name, configuration_id=configuration_id,
+                        elapsed_ms=(time.monotonic() - started) * 1000,
+                        # Forge's own failure report is not a completion claim.
+                        completion_claim=bool(result.generation.content) and result.stop_reason not in _STOP_FAILURES,
+                    )
+                    record = record.model_copy(update={
+                        "provider_attempts": provider_attempt_records(service),
+                        "failure_category": "agent_execution_failure" if result.stop_reason in _STOP_FAILURES else None,
+                    })
+                except asyncio.CancelledError:
+                    raise
+                except ProviderError as exc:
+                    record = CodingAttemptRecord(
+                        task_id=case["id"], benchmark_version=dataset["version"], provider=provider_name,
+                        model=model, configuration_id=configuration_id, final_files=_benchmark_state(fixture.root),
+                        state_complete=True, tool_calls=0,
+                        failure=getattr(exc, "public_message", str(exc))[:2000],
+                        failure_category=exc.category,
+                        provider_attempts=provider_attempt_records(service),
+                        clarification_requested=False, stop_reason="provider_failed",
+                        elapsed_ms=(time.monotonic() - started) * 1000,
+                    )
             attempts.append(record)
             recorded_outcomes.append(evaluate_attempt_record(case, record))
             independent_outcomes.append(independently_verify(record))
@@ -1038,6 +1135,7 @@ async def run_live_coding_benchmark(
         "execution_limits": {
             "tool_budgets": {case["id"]: case["tool_budget"] for case in cases},
             "provider_timeout_seconds": provider_timeout_seconds,
+            "provider_total_budget_seconds": provider_total_budget_seconds,
             "verification_timeout_seconds": CONTAINER_TIMEOUT_SECONDS if verify_container else None,
         },
         "verification_image": container_image if verify_container else None,

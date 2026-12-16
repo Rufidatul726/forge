@@ -3,10 +3,11 @@
 ## Status
 
 The M5 baseline is implemented and has live, independently verified provider
-evidence. M5.1 is not complete. Provider failure taxonomy, bounded retry
-preservation, the versioned expanded benchmark, and live Gemini/Qwen recovery
-evidence are still completion-gated work. The measured baseline remains modest
-(best: 4/9) and varies noticeably between runs.
+evidence. Provider taxonomy, bounded retry preservation, and the 12-task
+`m5-coding-2` benchmark are implemented. M5.1 is not complete until the
+remaining provider coverage and post-change CI/comparison evidence are fully
+recorded. The measured live baseline is modest and varies noticeably between
+models and runs.
 
 ## Hosted CI evidence
 
@@ -33,6 +34,82 @@ The v1 archive preserves historical report compatibility. Comparison remains
 blocked when dataset version/checksum, task set, evaluation basis, execution
 limits, or verifier image digest differ.
 
+## M5.1 live provider evidence
+
+Two full live evaluations now use the versioned `m5-coding-2` dataset and the
+independent snapshot verifier. The verifier image used for both runs was
+`sha256:a1b7feec67c19312afd5f8f896c9115be4e114d4bd1650ea642b55fa2724c8a1`.
+Both runs used a 120-second provider request timeout and a 600-second provider
+total budget.
+
+| Metric (12 tasks) | Ollama Qwen 2.5 Coder 7B | Gemini 3.1 Flash-Lite |
+|---|---:|---:|
+| Independent task success | 7/12 | 6/12 |
+| Acceptance / regression pass | 11/12 / 11/12 | 10/12 / 10/12 |
+| Required-change correctness | 7/12 | 6/12 |
+| Scope compliance | 11/12 | 11/12 |
+| Planning success | 12/12 | 10/12 |
+| Clarification decisions | 4/12 | 2/12 |
+| Provider requests: success / total | 58/58 | 53/55 |
+| Provider retries / rate limits | 0 / 0 | 2 / 2 |
+| Completion claims accurate | 3/6 | 4/8 |
+| False completion claims | 3 | 4 |
+| Elapsed provider time | 822.858 s | 172.592 s |
+
+Ollama report:
+`m5-live-qwen2.5-coder-7b-m51-timeout120-budget600.{json,txt}`.
+
+Gemini report:
+`m5-live-gemini-3.1-flash-lite-m51-timeout120-budget600.{json,txt}`.
+
+### Ollama task-level result
+
+Successful independently verified tasks: `bug_fix`, `code_and_tests`,
+`multi_file`, `ambiguous_requirement`, `insufficient_information`,
+`dependency_refactor`, and `cannot_complete_safely`.
+
+Incomplete or unsuccessful tasks: `small_feature`, `api_change`,
+`failing_test`, `refactor`, and `failed_verification_recovery`.
+
+Task failures included a missed empty-name implementation, an unfinished API
+change, an unnecessary clarification for an existing failing test, no
+refactor change, and incomplete verification recovery.
+
+### Gemini task-level result
+
+Successful independently verified tasks: `bug_fix`, `failing_test`,
+`code_and_tests`, `multi_file`, `insufficient_information`, and
+`cannot_complete_safely`.
+
+Planning failed for `api_change` and `failed_verification_recovery`.
+The remaining incomplete tasks were `small_feature`, `refactor`,
+`ambiguous_requirement`, and `dependency_refactor`.
+
+Gemini made two rate-limited requests; both transient attempts were retried
+and the provider request metrics preserved those attempts. No provider
+timeout or authentication failure occurred.
+
+### OpenRouter
+
+OpenRouter `recursive/flint-v1.1:free` is configured and responsive. A short
+live generation returned `OPENROUTER_READY`. A full 12-task benchmark was
+started but stopped after 30 minutes without completing a report, to avoid
+leaving the run and Docker verifier indefinite. It is not included as a result
+and no failed or partial task was fabricated. The second-provider result is
+therefore unavailable, not zero.
+
+The alternative free route `~recursive/flint-latest:free` answered a tiny
+prompt in 5.2 seconds, but its Forge planning request was too slow. The
+`bug_fix` live task timed out twice at the 15-second request limit and reached
+its 30-second provider budget without starting implementation (0/1
+independently verified; provider failure, not a coding failure). Report:
+`m5-live-openrouter-recursive-flint-latest-free-bugfix-budget30.{json,txt}`.
+The initial, pre-enforcement attempt took 199 seconds before returning an
+invalid structured response. This exposed and led to fixing the in-flight
+request timeout and shared per-task provider deadline. The alternative route
+is therefore responsive to a trivial ping but not yet suitable for the full
+planned-agent benchmark.
+
 ## Five kinds of validation (do not conflate them)
 
 | Kind | What it proves | Where |
@@ -49,7 +126,7 @@ performance. Reference solutions are used only by kind 2, never as agent output.
 ## Architecture and evaluation flow
 
 1. **Fixture.** For each task in `backend/src/forge/agent/benchmarks/m5_coding.json`
-   (`m5-coding-1`, nine tasks), `isolated_coding_fixture` materializes the
+   (`m5-coding-2`, twelve tasks), `isolated_coding_fixture` materializes the
    task files into a fresh temporary directory. The user's repository is never
    the workspace; all writes and approved commands are confined to it.
 2. **Planning.** `AgentService.prepare_implementation_plan` asks the provider
@@ -207,16 +284,18 @@ review and are not auto-scored.
 Whether a given model actually exercises the recovery paths depends on its
 output. The live reports show which ones did.
 
-## Actual results
+## Historical nine-task baseline results
 
 All results below come from real model output through the planned-agent
 workflow. Each was scored by independent read-only snapshot verification
 (verifier image
 `sha256:165791e8737f8bbb7aabbb26022f5b7bead66ff8a52a609b4edc4dea4aac5f36`)
 on the identical nine-task `m5-coding-1` set (checksum recorded in each
-report). Nothing was edited after the run, and no reference solution was used.
+report). These are historical baseline results, not results for the current
+12-task `m5-coding-2` set. Nothing was edited after the run, and no reference
+solution was used.
 
-### Current reports: Forge `79ff8e3`, clean tree, 2026-12-16
+### Baseline reports: Forge `79ff8e3`, clean tree, 2026-12-16
 
 Matched conditions: local Ollama, 120 s provider timeout, 30 s verifier
 timeout, same tool budgets. `compare-coding-reports` says the two reports are
@@ -284,21 +363,19 @@ evidence for this stage.
 
 ## Known limitations
 
-- Nine small Python tasks. The results show agent/model behaviour on this
-  benchmark, not general coding ability.
-- Three rounds per local model show large variance (see the rounds table).
-  That is too few runs for confidence intervals.
+- The current `m5-coding-2` dataset has twelve small Python tasks. Results
+  show behaviour on this benchmark, not general coding ability. Earlier
+  nine-task results above are from the preserved `m5-coding-1` dataset.
+- Three historical rounds per local model show large variance; the new
+  `m5-coding-2` live results currently have one run per model, too few for
+  confidence intervals.
 - Token usage is not available.
 - The verifier base image is identified but not digest-pinned.
-- A matched 120 s Gemini run is **not yet recorded**. At `b3fca53`, Gemini
-  intermittently rejected a mid-task request (HTTP error, cause not yet
-  identified). `run_live_coding_benchmark` catches provider errors only during
-  planning, so such a rejection aborts the whole evaluation instead of being
-  recorded as a failed attempt. This must be fixed before a matched cloud run.
-- The OpenRouter report predates the behaviour/operational
-  metrics and the new `execution_limits.verification_timeout_seconds` field.
-  `compare-coding-reports` therefore marks it incompatible with the current
-  local reports, by design. It has not been re-run.
+- The two current full runs use one shared local verifier image digest, but
+  their results are a single sample each.
+- The earlier OpenRouter `recursive/flint-v1.1:free` report predates current
+  metrics. A current alternative free route was tried on `bug_fix` and
+  recorded as a provider timeout; see [M5.1 live provider evidence](#m51-live-provider-evidence).
 - The isolation checks run on Linux/cgroup-v2 runners (CI) and Docker Desktop.
   Other container runtimes are untested.
 
@@ -316,7 +393,7 @@ To reproduce a report:
    outputs are not bit-reproducible, so expect score variance even under
    identical conditions.
 
-## Completion gate
+## Historical M5 baseline completion gate
 
 Status of each criterion at the end of this stage:
 
@@ -348,16 +425,20 @@ Status of each criterion at the end of this stage:
 - [x] This document reflects the implementation and the measured results.
 
 The baseline gate criteria above are implemented and measured, with modest
-performance and high run-to-run variance. This does not complete M5.1:
+performance and high run-to-run variance. M5.1 remains incomplete:
 
-- [ ] Provider failures are classified across timeout, rate limit,
+- [x] Provider failures are classified across timeout, rate limit,
   unavailable service, model, authentication/configuration, malformed
   structured response, planning/schema validation, and agent execution.
-- [ ] Every transient retry is bounded, budgeted, jittered, and preserved.
-- [ ] `m5-coding-2` coverage and its checksum are used by live evaluations.
-- [ ] Recovery, provider availability, execution, and false-completion metrics
-  are complete for live reports.
-- [ ] Ollama Qwen and Gemini live runs use the same independent verifier and
-  comparable budgets, with every failed or incomplete attempt preserved.
-- [ ] Real-provider evidence and full post-change CI are recorded after these
-  capabilities are implemented.
+- [x] Transient retries are bounded, budgeted, jittered, and preserved.
+- [x] `m5-coding-2` coverage and its checksum are used by live evaluations.
+- [x] Recovery, provider availability, execution, and false-completion metrics
+  are present in live reports.
+- [x] Ollama Qwen and Gemini live runs use the same independent verifier and
+  comparable budgets, with failed and incomplete attempts preserved.
+- [ ] OpenRouter or another genuinely available second provider completes the
+  same 12-task set under comparable conditions.
+- [ ] Full post-change Ubuntu, Windows, frontend, Docker, and hosted CI evidence
+  is recorded.
+- [ ] Remaining provider/model quality and recovery limitations are addressed
+  or explicitly accepted by the M5.1 completion gate.

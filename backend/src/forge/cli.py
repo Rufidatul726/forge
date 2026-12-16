@@ -1128,6 +1128,7 @@ def evaluate_coding_command(
     verify_container: bool = typer.Option(False, "--verify-container", help="Independently verify each final snapshot in Docker."),
     container_image: str = typer.Option("forge-backend:latest", "--container-image", help="Local image used for snapshot verification."),
     provider_timeout: float | None = typer.Option(None, "--provider-timeout", min=1.0, max=300.0, help="Bound each provider request (Ollama, Gemini or OpenRouter); the applied budget is recorded in the report."),
+    provider_total_budget: float | None = typer.Option(None, "--provider-total-budget", min=1.0, max=3600.0, help="Bound the total provider time spent on one coding task, including bounded retries."),
 ) -> None:
     """Run reference fixtures or an opt-in live planned-agent M5 evaluation."""
     from forge.agent.coding_benchmark import (render_coding_report, run_live_coding_benchmark,
@@ -1150,6 +1151,7 @@ def evaluate_coding_command(
                 verify_container=verify_container, container_image=container_image,
                 # Record the timeout actually applied, for every provider.
                 provider_timeout_seconds=provider_timeout_seconds(settings.default_model, settings, provider_timeout),
+                provider_total_budget_seconds=provider_total_budget,
             ))
         except (ProviderError, ValueError, RuntimeError) as error:
             console.print(f"[red]Could not run live coding evaluation:[/] {getattr(error, 'public_message', str(error))}")

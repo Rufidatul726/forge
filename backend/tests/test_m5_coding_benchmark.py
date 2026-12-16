@@ -1,6 +1,7 @@
 import asyncio
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -14,10 +15,11 @@ from forge.agent.coding_benchmark import (BenchmarkSafetyError, CandidateAttempt
 def test_reference_coding_benchmark_is_deterministic_and_checks_real_repositories():
     result = run_reference_coding_benchmark()
     assert result == run_reference_coding_benchmark()
-    assert result["dataset_version"] == "m5-coding-1"
-    assert result["task_success_rate"] == {"numerator": 9, "denominator": 9, "value": 1.0}
+    assert result["dataset_version"] == "m5-coding-2"
+    assert result["task_success_rate"]["numerator"] == result["task_success_rate"]["denominator"]
+    assert result["task_success_rate"]["denominator"] == 12
     assert result["false_completion_rate"]["value"] == 0
-    assert result["recovery_success_rate"] == {"numerator": 1, "denominator": 1, "value": 1.0}
+    assert result["recovery_success_rate"] == {"numerator": 2, "denominator": 2, "value": 1.0}
     assert {item["task_id"] for item in result["outcomes"]} >= {"bug_fix", "api_change", "ambiguous_requirement", "insufficient_information"}
 
 
@@ -183,13 +185,13 @@ def test_capture_includes_command_side_changes_and_deletions(tmp_path):
         (fixture.root / "extra.txt").write_text("command output")
         (fixture.root / "test_calc.py").unlink()
         result = SimpleNamespace(workspace_root=str(fixture.root), plan_execution=SimpleNamespace(plan=SimpleNamespace(steps=[]), steps=[]), tool_outcomes=[], generation=SimpleNamespace(model="mock"), recovery_limit_reached=False)
-        record = attempt_record_from_planned_result(case["id"], "m5-coding-1", result, fixture=fixture)
+        record = attempt_record_from_planned_result(case["id"], "m5-coding-2", result, fixture=fixture)
         result.workspace_root = str(tmp_path)
         with pytest.raises(ValueError):
-            attempt_record_from_planned_result(case["id"], "m5-coding-1", result, fixture=fixture)
+            attempt_record_from_planned_result(case["id"], "m5-coding-2", result, fixture=fixture)
     result.workspace_root = str(fixture.root)
     with pytest.raises(ValueError):
-        attempt_record_from_planned_result(case["id"], "m5-coding-1", result, fixture=fixture)
+        attempt_record_from_planned_result(case["id"], "m5-coding-2", result, fixture=fixture)
     outcome = evaluate_attempt_record(case, record)
     assert "extra.txt" in outcome.unnecessary_files
     assert "test_calc.py" in outcome.deleted_files
@@ -363,3 +365,134 @@ def test_cloud_provider_timeout_is_applied_and_recordable():
         assert get_provider(name, settings, timeout_seconds=120)._timeout.read == 120
         assert get_provider(name, settings)._timeout.read == 30.0
     assert provider_timeout_seconds("ollama", settings, 120) == 45
+
+
+def test_provider_retry_retries_transient_then_succeeds(tmp_path):
+    from forge.agent.service import AgentService
+    from forge.providers.errors import ProviderUnavailableError
+    from forge.providers.models import ChatMessage, GenerationRequest, GenerationResult
+
+    class Provider:
+        name = "scripted"
+
+        def __init__(self):
+            self.calls = 0
+
+        async def generate(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                raise ProviderUnavailableError(provider_name="scripted")
+            return GenerationResult(model=request.model, content="recovered")
+
+    provider = Provider()
+    service = AgentService(
+        tmp_path,
+        provider,
+        max_provider_attempts=3,
+        provider_total_budget_seconds=5,
+    )
+    result = asyncio.run(service._generate_with_retry(
+        GenerationRequest(model="test", messages=[ChatMessage(role="user", content="hello")])
+    ))
+    assert result.content == "recovered"
+    assert len(service.provider_attempts) == 2
+    assert service.provider_attempts[0]["category"] == "provider_unavailable"
+    assert service.provider_attempts[1]["success"] is True
+
+
+def test_provider_retry_exhaustion_and_permanent_error(tmp_path):
+    from forge.agent.service import AgentService
+    from forge.providers.errors import ProviderAuthenticationError, ProviderTimeoutError
+    from forge.providers.models import ChatMessage, GenerationRequest
+
+    class TimeoutProvider:
+        name = "scripted"
+
+        async def generate(self, request):
+            raise ProviderTimeoutError(provider_name="scripted")
+
+    class AuthProvider:
+        name = "scripted"
+
+        def __init__(self):
+            self.calls = 0
+
+        async def generate(self, request):
+            self.calls += 1
+            raise ProviderAuthenticationError(provider_name="scripted")
+
+    timeout_service = AgentService(
+        tmp_path,
+        TimeoutProvider(),
+        max_provider_attempts=3,
+        provider_total_budget_seconds=5,
+    )
+    with pytest.raises(ProviderTimeoutError):
+        asyncio.run(timeout_service._generate_with_retry(
+            GenerationRequest(model="test", messages=[ChatMessage(role="user", content="hello")])
+        ))
+    assert len(timeout_service.provider_attempts) == 3
+
+    auth_provider = AuthProvider()
+    auth_service = AgentService(tmp_path, auth_provider, max_provider_attempts=3)
+    with pytest.raises(ProviderAuthenticationError):
+        asyncio.run(auth_service._generate_with_retry(
+            GenerationRequest(model="test", messages=[ChatMessage(role="user", content="hello")])
+        ))
+    assert auth_provider.calls == 1
+    assert auth_service.provider_attempts[0]["category"] == "authentication_configuration"
+
+
+def test_provider_retry_does_not_swallow_cancellation(tmp_path):
+    from forge.agent.service import AgentService
+    from forge.providers.models import ChatMessage, GenerationRequest
+
+    class Provider:
+        name = "scripted"
+
+        async def generate(self, request):
+            raise asyncio.CancelledError
+
+    service = AgentService(tmp_path, Provider(), max_provider_attempts=3)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(service._generate_with_retry(
+            GenerationRequest(model="test", messages=[ChatMessage(role="user", content="hello")])
+        ))
+    assert service.provider_attempts == []
+
+
+def test_provider_request_timeout_and_task_budget_bound_slow_provider(tmp_path):
+    from forge.agent.service import AgentService
+    from forge.providers.errors import ProviderTimeoutError
+    from forge.providers.models import ChatMessage, GenerationRequest
+
+    class SlowProvider:
+        name = "scripted"
+
+        def __init__(self):
+            self.calls = 0
+
+        async def generate(self, request):
+            self.calls += 1
+            await asyncio.sleep(10)
+
+    provider = SlowProvider()
+    service = AgentService(
+        tmp_path,
+        provider,
+        max_provider_attempts=3,
+        provider_total_budget_seconds=0.07,
+        provider_request_timeout_seconds=0.02,
+    )
+    request = GenerationRequest(model="test", messages=[ChatMessage(role="user", content="hello")])
+    started = time.monotonic()
+    with pytest.raises(ProviderTimeoutError):
+        asyncio.run(service._generate_with_retry(request))
+    assert time.monotonic() - started < 0.2
+    assert provider.calls == 1
+    assert all(item["category"] == "request_timeout" for item in service.provider_attempts)
+
+    time.sleep(0.06)
+    with pytest.raises(ProviderTimeoutError):
+        asyncio.run(service._generate_with_retry(request))
+    assert provider.calls == 1

@@ -1,6 +1,9 @@
 from forge.config import ForgeSettings
 from forge.providers.errors import (
     ProviderError,
+    ProviderAuthenticationError,
+    ProviderModelUnavailableError,
+    ProviderRateLimitError,
     ProviderRequestError,
     ProviderResponseError,
     ProviderResponseTooLargeError,
@@ -63,6 +66,9 @@ __all__ = [
     "OllamaProvider",
     "OpenRouterProvider",
     "ProviderError",
+    "ProviderAuthenticationError",
+    "ProviderModelUnavailableError",
+    "ProviderRateLimitError",
     "ProviderRequestError",
     "ProviderResponseError",
     "ProviderResponseTooLargeError",

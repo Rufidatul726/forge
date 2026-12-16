@@ -1,5 +1,8 @@
 import json
 import re
+import asyncio
+import random
+import time
 from difflib import get_close_matches
 from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
@@ -134,6 +137,9 @@ class AgentService:
         registry: ToolRegistry | None = None,
         command_runner: CommandRunner | None = None,
         research_service: Any = None,
+        max_provider_attempts: int = 3,
+        provider_total_budget_seconds: float | None = None,
+        provider_request_timeout_seconds: float | None = None,
     ) -> None:
         self._workspace = Workspace(workspace_root)
         self._provider = provider
@@ -141,6 +147,95 @@ class AgentService:
         self._registry = registry or create_default_registry()
         self._checkpoint_manager = CheckpointManager(workspace_root)
         self._research_service = research_service
+        if not 1 <= max_provider_attempts <= 5:
+            raise ValueError("Provider retry attempts must be between 1 and 5")
+        if provider_total_budget_seconds is not None and provider_total_budget_seconds <= 0:
+            raise ValueError("Provider total budget must be positive")
+        if provider_request_timeout_seconds is not None and provider_request_timeout_seconds <= 0:
+            raise ValueError("Provider request timeout must be positive")
+        self._max_provider_attempts = max_provider_attempts
+        self._provider_total_budget_seconds = provider_total_budget_seconds
+        self._provider_request_timeout_seconds = provider_request_timeout_seconds
+        self._provider_deadline: float | None = None
+        self.provider_attempts: list[dict[str, Any]] = []
+
+    async def _generate_with_retry(self, request: GenerationRequest) -> ProviderResponse:
+        """Retry only transient provider failures under a total time budget."""
+        started = time.monotonic()
+        if self._provider_deadline is None and self._provider_total_budget_seconds is not None:
+            self._provider_deadline = started + self._provider_total_budget_seconds
+        deadline = self._provider_deadline
+        retry_count = 0
+        from forge.providers.errors import ProviderError, ProviderTimeoutError
+
+        for attempt_index in range(1, self._max_provider_attempts + 1):
+            attempt_started = time.monotonic()
+            failure: ProviderError | None = None
+            try:
+                timeout = self._provider_request_timeout_seconds
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ProviderTimeoutError(provider_name=getattr(self._provider, "name", None))
+                    timeout = min(timeout, remaining) if timeout is not None else remaining
+                generation = self._provider.generate(request)
+                response = (
+                    await asyncio.wait_for(generation, timeout=timeout)
+                    if timeout is not None
+                    else await generation
+                )
+            except asyncio.CancelledError:
+                raise
+            except asyncio.TimeoutError as exc:
+                failure = ProviderTimeoutError(
+                    provider_name=getattr(self._provider, "name", None),
+                    safe_detail="Request exceeded its configured time budget.",
+                )
+                failure.__cause__ = exc
+            except ProviderError as exc:
+                failure = exc
+            if failure is not None:
+                elapsed = (time.monotonic() - attempt_started) * 1000
+                self.provider_attempts.append({
+                    "attempt": attempt_index,
+                    "category": failure.category,
+                    "provider": getattr(self._provider, "name", "unknown"),
+                    "model": request.model,
+                    "configuration": None,
+                    "elapsed_ms": round(elapsed, 1),
+                    "retry_count": retry_count,
+                    "success": False,
+                    "status_code": getattr(failure, "status_code", None),
+                    "safe_error": failure.public_message,
+                })
+                if (
+                    not failure.retryable
+                    or attempt_index >= self._max_provider_attempts
+                    or (deadline is not None and time.monotonic() >= deadline)
+                ):
+                    raise failure
+                remaining = deadline - time.monotonic() if deadline is not None else None
+                delay = min(0.25 * (2 ** (attempt_index - 1)) + random.uniform(0, 0.25), remaining or 0.25)
+                if remaining is not None and (remaining <= 0 or delay >= remaining):
+                    raise failure
+                await asyncio.sleep(delay)
+                retry_count += 1
+                continue
+            elapsed = (time.monotonic() - attempt_started) * 1000
+            self.provider_attempts.append({
+                "attempt": attempt_index,
+                "category": "success",
+                "provider": getattr(self._provider, "name", "unknown"),
+                "model": request.model,
+                "configuration": None,
+                "elapsed_ms": round(elapsed, 1),
+                "retry_count": retry_count,
+                "success": True,
+                "status_code": None,
+                "safe_error": None,
+            })
+            return response
+        raise RuntimeError("Provider retry loop ended without a response")
 
     @property
     def checkpoint_manager(self) -> CheckpointManager:
@@ -215,7 +310,7 @@ class AgentService:
         errors: list[str] = []
         for attempt in range(2):
             plan = None
-            response = await self._provider.generate(
+            response = await self._generate_with_retry(
                 GenerationRequest(
                     model=task.model,
                     messages=messages,
@@ -473,7 +568,7 @@ class AgentService:
                     if command_attempt_count == 0
                     else []
                 )
-            response = await self._provider.generate(
+            response = await self._generate_with_retry(
                 GenerationRequest(
                     model=task.model,
                     messages=messages,
@@ -776,7 +871,7 @@ class AgentService:
             stop_note = "Requested repository inspection is complete; reserve this turn for synthesis. "
         else:
             stop_note = "The tool step limit was reached. "
-        final_response = await self._provider.generate(
+        final_response = await self._generate_with_retry(
             GenerationRequest(
                 model=task.model,
                 messages=[
@@ -849,7 +944,7 @@ class AgentService:
                 f"{context}"
             ),
         )
-        generation = await self._provider.generate(
+        generation = await self._generate_with_retry(
             GenerationRequest(
                 model=task.model,
                 messages=[system_message, *task.messages],
@@ -894,7 +989,7 @@ class AgentService:
             async for chunk in self._provider.stream_generate(request):
                 yield chunk
         else:
-            result = await self._provider.generate(request)
+            result = await self._generate_with_retry(request)
             yield GenerationChunk(content=result.content, done=True, model=result.model)
 
     def _parse_legacy_tool_call(self, content: str) -> ToolCall | None:
@@ -1348,7 +1443,7 @@ class AgentService:
             supplied_only = "\n".join(f"- {path}" for path in sorted((context_paths or set()) - (inspected_paths or set()))) or "- (none)"
             rejected_paths = "\n".join(f"- {path}" for path in diagnostics.unsupported_paths) or "- (none recorded)"
             citation_labels = ", ".join(sorted(diagnostics.available_citations)) or "(no citations available)"
-            repaired = await self._provider.generate(GenerationRequest(
+            repaired = await self._generate_with_retry(GenerationRequest(
                 model=task.model,
                 messages=[*messages, ChatMessage(role="assistant", content=response.content or "No answer was provided."), ChatMessage(role="user", content=(
                     "Your previous answer could not be checked against supplied citation labels. "

@@ -7,6 +7,7 @@ from uuid import uuid4
 import httpx
 
 from forge.providers.errors import (
+    classify_provider_request_status,
     ProviderRequestError,
     ProviderResponseError,
     ProviderResponseTooLargeError,
@@ -219,7 +220,8 @@ class OllamaProvider:
             ) as client:
                 async with client.stream("POST", "/api/chat", json=payload) as response:
                     if response.status_code >= 400:
-                        raise ProviderRequestError
+                        error_type = classify_provider_request_status(response.status_code, "ollama")
+                        raise error_type(status_code=response.status_code, provider_name="ollama")
                     total_bytes = 0
                     has_sent_done = False
                     async for line in response.aiter_lines():
@@ -298,7 +300,8 @@ class OllamaProvider:
             ) as client:
                 async with client.stream(method, path, json=payload) as response:
                     if response.status_code >= 400:
-                        raise ProviderRequestError
+                        error_type = classify_provider_request_status(response.status_code, "ollama")
+                        raise error_type(status_code=response.status_code, provider_name="ollama")
                     body = await self._read_limited(response)
         except httpx.TimeoutException as exc:
             raise ProviderTimeoutError from exc

@@ -9,6 +9,9 @@ from forge.providers import (
     GeminiProvider,
     OllamaProvider,
     OpenRouterProvider,
+    ProviderAuthenticationError,
+    ProviderModelUnavailableError,
+    ProviderRateLimitError,
     ProviderRequestError,
     ProviderResponseError,
     ProviderResponseTooLargeError,
@@ -109,10 +112,35 @@ def test_provider_http_errors_do_not_expose_upstream_body():
     def respond(request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, text="sensitive upstream response")
 
-    with pytest.raises(ProviderRequestError) as error:
+    with pytest.raises(ProviderUnavailableError) as error:
         asyncio.run(provider(respond).list_models())
 
-    assert error.value.public_message == "The model provider rejected the request."
+    assert error.value.public_message == "The configured model provider is unavailable."
+    assert "sensitive upstream response" not in error.value.public_message
+
+
+@pytest.mark.parametrize(
+    "status_code, expected_error",
+    [
+        (401, ProviderAuthenticationError),
+        (403, ProviderAuthenticationError),
+        (404, ProviderModelUnavailableError),
+        (429, ProviderRateLimitError),
+        (503, ProviderUnavailableError),
+    ],
+)
+def test_provider_status_codes_have_explicit_categories(status_code, expected_error):
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code, text="sensitive upstream response")
+
+    with pytest.raises(expected_error) as error:
+        asyncio.run(provider(respond).generate(
+            GenerationRequest(
+                model="missing-model",
+                messages=[ChatMessage(role="user", content="hello")],
+            )
+        ))
+    assert error.value.status_code == status_code
     assert "sensitive upstream response" not in error.value.public_message
 
 
@@ -168,6 +196,9 @@ def test_generation_request_validates_model_and_token_limits():
             model=" ",
             messages=[ChatMessage(role="user", content="Hello")],
         )
+
+    settings = ForgeSettings(_env_file=None, openrouter_model="~recursive/flint-latest:free")
+    assert settings.openrouter_model == "~recursive/flint-latest:free"
 
     with pytest.raises(ValidationError):
         GenerationRequest(
@@ -411,8 +442,13 @@ def test_openrouter_stream_generate():
     assert chunks[2].done is True
 
 
-@pytest.mark.parametrize("status_code", [400, 401, 404, 500])
-def test_stream_http_errors_raise_provider_request_error(status_code: int):
+@pytest.mark.parametrize("status_code, expected_error", [
+    (400, ProviderRequestError),
+    (401, ProviderRequestError),
+    (404, ProviderRequestError),
+    (500, ProviderUnavailableError),
+])
+def test_stream_http_errors_raise_provider_request_error(status_code: int, expected_error):
     def respond(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(status_code, text="sensitive upstream text")
 
@@ -430,7 +466,7 @@ def test_stream_http_errors_raise_provider_request_error(status_code: int):
             pass
 
     for p in (ollama, gemini, openrouter):
-        with pytest.raises(ProviderRequestError) as exc_info:
+        with pytest.raises(expected_error) as exc_info:
             asyncio.run(consume(p))
         assert "sensitive upstream text" not in exc_info.value.public_message
         if p is gemini:

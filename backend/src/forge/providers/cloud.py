@@ -6,6 +6,7 @@ from uuid import uuid4
 import httpx
 
 from forge.providers.errors import (
+    classify_provider_request_status,
     ProviderRequestError,
     ProviderResponseError,
     ProviderResponseTooLargeError,
@@ -84,7 +85,8 @@ class _CloudProvider:
                     json=payload,
                 ) as response:
                     if response.status_code >= 400:
-                        raise ProviderRequestError(response.status_code, self.name)
+                        error_type = classify_provider_request_status(response.status_code, self.name)
+                        raise error_type(status_code=response.status_code, provider_name=self.name)
                     body = await self._read_limited(response)
         except httpx.TimeoutException as exc:
             raise ProviderTimeoutError from exc
@@ -278,7 +280,8 @@ class GeminiProvider(_CloudProvider):
                     json=payload,
                 ) as response:
                     if response.status_code >= 400:
-                        raise ProviderRequestError(response.status_code, self.name)
+                        error_type = classify_provider_request_status(response.status_code, self.name)
+                        raise error_type(status_code=response.status_code, provider_name=self.name)
                     total_bytes = 0
                     async for line in response.aiter_lines():
                         line = line.strip()
@@ -498,7 +501,8 @@ class OpenRouterProvider(_CloudProvider):
                     json=payload,
                 ) as response:
                     if response.status_code >= 400:
-                        raise ProviderRequestError(response.status_code, self.name)
+                        error_type = classify_provider_request_status(response.status_code, self.name)
+                        raise error_type(status_code=response.status_code, provider_name=self.name)
                     total_bytes = 0
                     async for line in response.aiter_lines():
                         line = line.strip()

@@ -92,7 +92,7 @@ class ForgeSettings(BaseSettings):
         value = value.strip()
         if not value or len(value) > 255:
             raise ValueError("Cloud model name must contain 1-255 characters")
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", value):
+        if not re.fullmatch(r"~?[A-Za-z0-9][A-Za-z0-9._:/-]*", value):
             raise ValueError("Cloud model name contains unsupported characters")
         return value
 
