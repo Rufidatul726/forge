@@ -28,7 +28,7 @@ from forge.agent import (
     ImplementationPlan,
     load_execution_policy_config,
 )
-from forge.providers import ProviderError, ProviderRequestError, get_provider
+from forge.providers import ProviderError, ProviderRequestError, get_provider, provider_timeout_seconds
 from forge.providers.models import ChatMessage
 from forge.sessions import SessionNotFoundError, SessionStore
 from forge.intelligence.context import TokenBudgetBuilder
@@ -1127,7 +1127,7 @@ def evaluate_coding_command(
     task: list[str] = typer.Option([], "--task", help="Run only this benchmark task ID (repeatable)."),
     verify_container: bool = typer.Option(False, "--verify-container", help="Independently verify each final snapshot in Docker."),
     container_image: str = typer.Option("forge-backend:latest", "--container-image", help="Local image used for snapshot verification."),
-    provider_timeout: float | None = typer.Option(None, "--provider-timeout", min=1.0, max=300.0, help="Bound each Ollama provider request and record the budget in the report."),
+    provider_timeout: float | None = typer.Option(None, "--provider-timeout", min=1.0, max=300.0, help="Bound each provider request (Ollama, Gemini or OpenRouter); the applied budget is recorded in the report."),
 ) -> None:
     """Run reference fixtures or an opt-in live planned-agent M5 evaluation."""
     from forge.agent.coding_benchmark import (render_coding_report, run_live_coding_benchmark,
@@ -1142,13 +1142,14 @@ def evaluate_coding_command(
             # Typer validates this explicit evaluation override.
             settings = settings.model_copy(update={"ollama_timeout_seconds": provider_timeout})
         try:
-            provider = get_provider(settings.default_model, settings)
+            provider = get_provider(settings.default_model, settings, timeout_seconds=provider_timeout)
             model_name = asyncio.run(_resolve_cli_model_name(settings.default_model, provider, settings))
             report = asyncio.run(run_live_coding_benchmark(
                 provider, provider_name=settings.default_model, model=model_name,
                 configuration_id=configuration_id, task_ids=set(task) or None,
                 verify_container=verify_container, container_image=container_image,
-                provider_timeout_seconds=settings.ollama_timeout_seconds if settings.default_model == "ollama" else None,
+                # Record the timeout actually applied, for every provider.
+                provider_timeout_seconds=provider_timeout_seconds(settings.default_model, settings, provider_timeout),
             ))
         except (ProviderError, ValueError, RuntimeError) as error:
             console.print(f"[red]Could not run live coding evaluation:[/] {getattr(error, 'public_message', str(error))}")

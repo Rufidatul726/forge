@@ -349,3 +349,17 @@ def test_rooted_paths_are_rejected_on_every_host(path):
     from forge.agent.coding_benchmark import _safe_relative_path
     with pytest.raises(BenchmarkSafetyError):
         _safe_relative_path(path)
+
+
+def test_cloud_provider_timeout_is_applied_and_recordable():
+    # Regression: Gemini/OpenRouter used a fixed 30 s timeout that
+    # --provider-timeout could not change, and reports recorded it as null.
+    from forge.config import ForgeSettings
+    from forge.providers import get_provider, provider_timeout_seconds
+    settings = ForgeSettings(_env_file=None, gemini_api_key="test-key", openrouter_api_key="test-key", ollama_timeout_seconds=45)
+    for name in ("gemini", "openrouter"):
+        assert provider_timeout_seconds(name, settings) == 30.0
+        assert provider_timeout_seconds(name, settings, 120) == 120
+        assert get_provider(name, settings, timeout_seconds=120)._timeout.read == 120
+        assert get_provider(name, settings)._timeout.read == 30.0
+    assert provider_timeout_seconds("ollama", settings, 120) == 45
