@@ -87,6 +87,12 @@ Reports within each budget compare as compatible.
   attempt time). Granite scored 1/9 (5/9 acceptance and regression pass
   rate; 219.0 seconds aggregate attempt time). Both results preserve invalid
   plans, clarification decisions, incomplete work, and failed verification.
+- The matched default-budget cloud comparison (commit `7316e19`) found
+  `gemini-3.1-flash-lite` at 4/9 independently verified success, with one
+  planning failure and several scope/final-state failures. The configured
+  OpenRouter route `recursive/flint-v1.1:free` timed out on all nine tasks and
+  scored 0/9. The two reports are compatible and share the same verifier image
+  digest; neither provider result has been edited to raise its score.
 
 See `m5-live-qwen2.5-coder-7b.json` and
 `m5-live-granite4.1-3b-q4-0.json` for the machine-readable attempts, command
@@ -98,4 +104,7 @@ does not replace hosted CI or improve a model score.
 The current matched-budget artifacts are
 `m5-live-qwen2.5-coder-7b-timeout120.json` and
 `m5-live-granite4.1-3b-q4-0-timeout120.json`, with adjacent human-readable
-`.txt` reports.
+`.txt` reports. The cloud artifacts are
+`m5-live-gemini-3.1-flash-lite.json` and
+`m5-live-openrouter-recursive-flint-v1.1-free.json`, also with adjacent
+human-readable `.txt` reports.
