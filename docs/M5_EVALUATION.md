@@ -56,11 +56,8 @@ total budget.
 | False completion claims | 3 | 4 |
 | Elapsed provider time | 822.858 s | 172.592 s |
 
-Ollama report:
-`m5-live-qwen2.5-coder-7b-m51-timeout120-budget600.{json,txt}`.
-
-Gemini report:
-`m5-live-gemini-3.1-flash-lite-m51-timeout120-budget600.{json,txt}`.
+The raw Ollama and Gemini reports are retained as external run artifacts;
+the table is the repository's review record.
 
 ### Ollama task-level result
 
@@ -102,8 +99,8 @@ The alternative free route `~recursive/flint-latest:free` answered a tiny
 prompt in 5.2 seconds, but its Forge planning request was too slow. The
 `bug_fix` live task timed out twice at the 15-second request limit and reached
 its 30-second provider budget without starting implementation (0/1
-independently verified; provider failure, not a coding failure). Report:
-`m5-live-openrouter-recursive-flint-latest-free-bugfix-budget30.{json,txt}`.
+independently verified; provider failure, not a coding failure). Its raw
+report is retained as an external run artifact.
 The initial, pre-enforcement attempt took 199 seconds before returning an
 invalid structured response. This exposed and led to fixing the in-flight
 request timeout and shared per-task provider deadline. The alternative route
@@ -173,8 +170,8 @@ OLLAMA_MODEL=qwen2.5-coder:7b uv run --locked --project backend --extra dev \
   forge evaluate-coding --live --model ollama \
   --configuration-id ollama-qwen2.5-coder-7b-timeout120 --provider-timeout 120 \
   --verify-container --container-image forge-backend:latest \
-  --output m5-live-qwen2.5-coder-7b-timeout120.json \
-  --human-output m5-live-qwen2.5-coder-7b-timeout120.txt
+  --output .forge/m5-live-qwen2.5-coder-7b-timeout120.json \
+  --human-output .forge/m5-live-qwen2.5-coder-7b-timeout120.txt
 ```
 
 `--task <id>` (repeatable) selects a subset. Compare like-for-like reports:
