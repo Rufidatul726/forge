@@ -783,6 +783,11 @@ def live_evaluation_metrics(
     started = [command for command in commands if command.status in {"passed", "failed", "timed_out"}]
     elapsed = [attempt.elapsed_ms for attempt in attempts if attempt.elapsed_ms is not None]
     unsuccessful = [index for index, ok in enumerate(authoritative) if not ok]
+    agent_checks_passed = [_agent_checks_passed(item) for item in recorded]
+    independent_checks_passed = [
+        None if item is None else item.acceptance_passed and item.regression_passed for item in independent
+    ]
+    compared = [(a, i) for a, i in zip(agent_checks_passed, independent_checks_passed) if i is not None]
 
     required_checks = 0
     missing_checks = 0
@@ -822,11 +827,20 @@ def live_evaluation_metrics(
             "completion_claim_accuracy": _ratio(
                 sum(c and ok for c, ok in zip(claims, authoritative)), sum(claims)),
             "false_completion_claims": sum(c and not ok for c, ok in zip(claims, authoritative)),
+            # Stricter than accuracy: did Forge claim completion although its
+            # own record shows a trusted check failing or not run?
+            "completion_claims_despite_failed_agent_checks": sum(
+                c and not passed for c, passed in zip(claims, agent_checks_passed)),
             "unsuccessful_attempts_reported_honestly": _ratio(
                 sum(not claims[index] for index in unsuccessful), len(unsuccessful)),
         },
         "verification_evidence": {
-            "agent_reported_task_success": sum(item.successful for item in recorded),
+            # Agent-reported: the agent's own run recorded every trusted check
+            # as passed. Independent: the container verifier did. Kept apart.
+            "agent_reported_checks_passed": _ratio(sum(agent_checks_passed), total),
+            "independent_checks_passed": _ratio(
+                sum(bool(item) for item in independent_checks_passed), total) if verify_container else None,
+            "agent_independent_check_agreement": _ratio(sum(a == i for a, i in compared), len(compared)) if verify_container else None,
             "independent_task_success": sum(item is not None and item.successful for item in independent) if verify_container else None,
             "required_checks": required_checks,
             "agent_missing_check_evidence": _ratio(missing_checks, required_checks),
@@ -854,6 +868,16 @@ def live_evaluation_metrics(
             "token_usage": {"available": False, "reason": "not reported by Forge's provider interface"},
         },
     }
+
+
+def _agent_checks_passed(outcome: TaskOutcome) -> bool:
+    """The agent's record shows every trusted check run once and passing.
+
+    Recorded runs never establish final-state verification, so this uses the
+    recorded status alone; it is a claim, not authoritative evidence.
+    """
+    checks = (*outcome.acceptance_commands, *outcome.regression_commands)
+    return bool(checks) and all(item.status == "passed" for item in checks)
 
 
 def _verification_image_digests(report: dict[str, Any]) -> list[str]:
@@ -1030,8 +1054,13 @@ async def run_live_coding_benchmark(
             "requested": len(cases) if verify_container else 0,
             "completed": len(verified),
             "missing_or_unavailable": len(cases) - len(verified) if verify_container else 0,
+            # Does the agent's own check record agree with the independent
+            # check result? (Task success needs more than checks and an agent
+            # record can never prove final state, so comparing task success
+            # here would only restate the independent failure rate.)
             "agent_independent_agreement": _ratio(
-                sum(recorded.successful == independent.successful for recorded, independent in zip(recorded_outcomes, independent_outcomes) if independent is not None),
+                sum(_agent_checks_passed(recorded) == (independent.acceptance_passed and independent.regression_passed)
+                    for recorded, independent in zip(recorded_outcomes, independent_outcomes) if independent is not None),
                 len(verified),
             ) if verify_container else None,
         },
@@ -1088,14 +1117,16 @@ def render_coding_report(report: dict[str, Any]) -> str:
         )
         lines.append(
             f"Completion-claim accuracy: {fraction(behavior['completion_claim_accuracy'])}; false completion claims: "
-            f"{behavior['false_completion_claims']}; agent command success: {fraction(behavior['agent_command_success_rate'])}; "
+            f"{behavior['false_completion_claims']} (despite a failed/unrun agent check: "
+            f"{behavior['completion_claims_despite_failed_agent_checks']}); agent command success:{fraction(behavior['agent_command_success_rate'])}; "
             f"repeated-failed-check stops: {behavior['repeated_failed_check_stops']}"
         )
         lines.append("Stop reasons: " + ", ".join(f"{key}={value}" for key, value in behavior["stop_reason_counts"].items()))
     if evidence is not None:
         lines.append(
-            f"Agent-reported task success: {evidence['agent_reported_task_success']}; independent task success: "
-            f"{'not run' if evidence['independent_task_success'] is None else evidence['independent_task_success']}; "
+            f"Checks all passed — agent-reported: {fraction(evidence['agent_reported_checks_passed'])}; independent: "
+            f"{'not run' if evidence['independent_checks_passed'] is None else fraction(evidence['independent_checks_passed'])}; "
+            f"agreement: {fraction(evidence['agent_independent_check_agreement'])}; "
             f"agent missing check evidence: {fraction(evidence['agent_missing_check_evidence'])}; stale: "
             f"{evidence['agent_stale_check_evidence']}; cleanup failures: {evidence['independent_cleanup_failures']}"
         )

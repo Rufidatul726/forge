@@ -270,7 +270,25 @@ def test_misleading_agent_record_cannot_outrank_independent_failure():
     metrics = _live_metrics([record], [False])
     assert metrics["agent_behavior"]["completion_claim_accuracy"] == {"numerator": 0, "denominator": 1, "value": 0.0}
     assert metrics["agent_behavior"]["false_completion_claims"] == 1
-    assert metrics["verification_evidence"]["independent_task_success"] == 0
+    evidence = metrics["verification_evidence"]
+    assert evidence["independent_task_success"] == 0
+    # Regression: agent-reported verification used to be scored as task
+    # success, which an agent record can never prove, so it was always 0 and
+    # "agreement" merely restated the independent failure rate.
+    assert evidence["agent_reported_checks_passed"] == {"numerator": 1, "denominator": 1, "value": 1.0}
+    assert evidence["independent_checks_passed"] == {"numerator": 0, "denominator": 1, "value": 0.0}
+    assert evidence["agent_independent_check_agreement"] == {"numerator": 0, "denominator": 1, "value": 0.0}
+    assert metrics["agent_behavior"]["completion_claims_despite_failed_agent_checks"] == 0
+
+
+def test_completion_claim_with_failed_agent_check_is_counted():
+    case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "bug_fix")
+    commands = [AttemptCommandRecordAlias(argv=["python", *case["acceptance_commands"][0][1:]], command_id="acceptance-1", status="failed", exit_code=1)]
+    record = CodingAttemptRecord(task_id="bug_fix", benchmark_version="m5-coding-1", final_files=dict(case["files"]),
+                                 state_complete=True, tool_calls=1, commands=commands, completion_claim=True, stop_reason="answered")
+    metrics = _live_metrics([record], [False])
+    assert metrics["agent_behavior"]["completion_claims_despite_failed_agent_checks"] == 1
+    assert metrics["verification_evidence"]["agent_independent_check_agreement"]["numerator"] == 1
 
 
 def test_missing_independent_result_is_failure_and_missing_stale_duplicate_evidence_is_counted():
