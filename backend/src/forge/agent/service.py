@@ -90,6 +90,8 @@ class AgentToolOutcome(BaseModel):
     command_cwd: str | None = None
     command_timeout_seconds: float | None = None
     write_changed: bool | None = None
+    command_state_before: str | None = None
+    command_state_after: str | None = None
 
 
 class AgentTaskResult(BaseModel):
@@ -320,6 +322,7 @@ class AgentService:
         on_plan: Callable[[str], None] | None = None,
         approved_plan: ImplementationPlan | None = None,
         approve_revision: Callable[[ImplementationPlan], bool] | None = None,
+        command_state_observer: Callable[[], str | None] | None = None,
     ) -> AgentTaskResult:
         if not 1 <= max_steps <= MAX_AGENT_STEPS:
             raise ValueError(f"Agent steps must be between 1 and {MAX_AGENT_STEPS}")
@@ -502,6 +505,8 @@ class AgentService:
             # Dispatch each tool call sequentially
             all_repeated = True
             for call in tool_calls:
+                command_state_before = None
+                command_state_after = None
                 planned_step: PlanStep | None = None
                 planned_verification: PlanVerification | None = None
                 plan_error: str | None = None
@@ -577,7 +582,17 @@ class AgentService:
                     if command_key is not None:
                         command_attempt_count += 1
                         command_attempts[command_key] = command_attempts.get(command_key, 0) + 1
+                    if call.name == "run_command" and command_state_observer is not None:
+                        try:
+                            command_state_before = command_state_observer()
+                        except Exception:
+                            command_state_before = None
                     tool_result = await dispatcher.dispatch(call)
+                    if call.name == "run_command" and command_state_observer is not None:
+                        try:
+                            command_state_after = command_state_observer()
+                        except Exception:
+                            command_state_after = None
                     if call.name in {"write_file", "run_command"}:
                         read_only_tool_results.clear()
                     if tool_key is not None:
@@ -613,6 +628,8 @@ class AgentService:
                         command_cwd=call.arguments.get("cwd", ".") if call.name == "run_command" and isinstance(call.arguments.get("cwd", "."), str) else None,
                         command_timeout_seconds=float(call.arguments.get("timeout_seconds", 30.0)) if call.name == "run_command" and isinstance(call.arguments.get("timeout_seconds", 30.0), (int, float)) and not isinstance(call.arguments.get("timeout_seconds", 30.0), bool) else None,
                         write_changed=tool_result.write_changed,
+                        command_state_before=command_state_before,
+                        command_state_after=command_state_after,
                     )
                 )
                 messages.append(

@@ -6,14 +6,18 @@ Fixture commands are trusted dataset data; candidate attempts cannot provide com
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from contextlib import contextmanager
 from datetime import datetime
 import json
+import hashlib
 import os
+import re
 from pathlib import Path, PurePath, PureWindowsPath
 import subprocess
 import sys
 import tempfile
 import time
+import threading
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -23,6 +27,7 @@ DATASET_PATH = Path(__file__).parent / "benchmarks" / "m5_coding.json"
 RECORD_VERSION = "m5-attempt-1"
 DEFAULT_COMMAND_TIMEOUT_SECONDS = 15.0
 MAX_COMMAND_OUTPUT_BYTES = 64 * 1024
+_ACTIVE_FIXTURES: dict[int, "_IsolatedFixture"] = {}
 RECOVERY_REFERENCE_CASES = frozenset({"small_feature"})
 CommandStatus = Literal["passed", "failed", "timed_out", "not_executed", "start_failed"]
 
@@ -130,6 +135,9 @@ class AttemptCommandRecord(BaseModel):
     output_truncated: bool = False
     duration_ms: float | None = Field(default=None, ge=0)
     after_last_write: bool | None = None
+    command_id: str | None = None
+    state_before: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    state_after: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class CodingAttemptRecord(BaseModel):
@@ -206,9 +214,28 @@ def _materialize(root: Path, files: dict[str, str], attempt: CandidateAttempt) -
 def _state(root: Path) -> dict[str, str]:
     files: dict[str, str] = {}
     for item in root.rglob("*"):
-        if item.is_symlink(): raise BenchmarkSafetyError("Fixture contains a symlink")
-        if item.is_file(): files[item.relative_to(root).as_posix()] = item.read_text(encoding="utf-8")
+        path = item.relative_to(root).as_posix()
+        if item.is_symlink():
+            # Record the link itself without opening its target, including when
+            # it points outside the fixture. Such a path cannot match expected
+            # text content and is visible as a modification.
+            files[path] = "\0symlink-sha256:" + hashlib.sha256(os.fsencode(os.readlink(item))).hexdigest()
+        elif item.is_file():
+            raw = item.read_bytes()
+            try:
+                content = raw.decode("utf-8")
+                # Reserve NUL-prefixed representations for non-text entries.
+                if content.startswith("\0"):
+                    raise UnicodeDecodeError("utf-8", raw, 0, 1, "reserved prefix")
+                files[path] = content.replace("\r\n", "\n")
+            except UnicodeDecodeError:
+                files[path] = "\0binary-sha256:" + hashlib.sha256(raw).hexdigest()
     return files
+
+
+def _state_digest(state: dict[str, str]) -> str:
+    payload = json.dumps(state, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _evaluate_once(case: dict[str, Any], attempt: CandidateAttempt) -> tuple[dict[str, str], tuple[CommandOutcome, ...], tuple[CommandOutcome, ...]]:
@@ -281,11 +308,56 @@ def write_coding_report(report: dict[str, Any], output: Path) -> None:
     output.write_text(json.dumps(report, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
 
 
+@contextmanager
+def isolated_coding_fixture(task_id: str):
+    """Create a benchmark-owned fixture; capture is allowed only while it is open."""
+    dataset = load_coding_dataset()
+    case = next((item for item in dataset["cases"] if item["id"] == task_id), None)
+    if case is None:
+        raise ValueError("Unknown benchmark task")
+    with tempfile.TemporaryDirectory(prefix="forge-m5-execution-") as directory:
+        root = Path(directory).resolve()
+        _materialize(root, case["files"], CandidateAttempt({}))
+        fixture = _IsolatedFixture(root, task_id, dataset["version"])
+        _ACTIVE_FIXTURES[id(fixture)] = fixture
+        try:
+            yield fixture
+        finally:
+            fixture.active = False
+            _ACTIVE_FIXTURES.pop(id(fixture), None)
+
+
+@dataclass
+class _IsolatedFixture:
+    root: Path
+    task_id: str
+    benchmark_version: str
+    active: bool = True
+
+
+def _command_id(kind: str, index: int) -> str:
+    return f"{kind}-{index + 1}"
+
+
+def fixture_command_observer(fixture: _IsolatedFixture):
+    """Return an opt-in observation callback scoped to an active fixture."""
+    if _ACTIVE_FIXTURES.get(id(fixture)) is not fixture or not fixture.active:
+        raise ValueError("An active benchmark-owned fixture is required")
+
+    def observe() -> str | None:
+        if _ACTIVE_FIXTURES.get(id(fixture)) is not fixture or not fixture.active:
+            return None
+        return _state_digest(_state(fixture.root))
+
+    return observe
+
+
 def attempt_record_from_planned_result(
     task_id: str,
     benchmark_version: str,
     result: Any,
     *,
+    fixture: _IsolatedFixture,
     provider: str | None = None,
     configuration_id: str | None = None,
     elapsed_ms: float | None = None,
@@ -298,7 +370,11 @@ def attempt_record_from_planned_result(
     """
     if result.plan_execution is None:
         raise ValueError("Only a completed planned execution can be captured")
+    if not isinstance(fixture, _IsolatedFixture) or not fixture.active or _ACTIVE_FIXTURES.get(id(fixture)) is not fixture:
+        raise ValueError("An active benchmark-owned fixture is required")
     root = Path(result.workspace_root).resolve(strict=True)
+    if root != fixture.root or task_id != fixture.task_id or benchmark_version != fixture.benchmark_version:
+        raise ValueError("Result does not belong to the selected benchmark fixture")
     dataset = load_coding_dataset()
     if benchmark_version != dataset["version"]:
         raise ValueError("Benchmark version mismatch")
@@ -314,9 +390,23 @@ def attempt_record_from_planned_result(
             exit_code=outcome.command_exit_code, timed_out=bool(outcome.command_timed_out),
             output_truncated=outcome.command_output_truncated,
             after_last_write=index > last_write,
+            state_before=getattr(outcome, "command_state_before", None),
+            state_after=getattr(outcome, "command_state_after", None),
         )
         for index, outcome in enumerate(result.tool_outcomes) if outcome.name == "run_command"
     ]
+    bound_commands: list[AttemptCommandRecord] = []
+    for command in commands:
+        matched = False
+        for kind in ("acceptance", "regression"):
+            for index, argv in enumerate(case[f"{kind}_commands"]):
+                normalized = [sys.executable if item == "{python}" else item for item in argv]
+                if command.cwd == "." and command.argv in (argv, normalized):
+                    bound_commands.append(command.model_copy(update={"command_id": _command_id(kind, index)}))
+                    matched = True
+        if not matched:
+            bound_commands.append(command)
+    commands = bound_commands
     return CodingAttemptRecord(
         task_id=task_id, benchmark_version=benchmark_version, provider=provider,
         model=getattr(result.generation, "model", None), configuration_id=configuration_id,
@@ -339,13 +429,115 @@ def evaluate_attempt_record(case: dict[str, Any], record: CodingAttemptRecord) -
     if not record.state_complete:
         raise ValueError("Attempt record does not establish a complete final file state")
     if record.benchmark_version != load_coding_dataset()["version"]: raise ValueError("Benchmark version mismatch")
-    def recorded(commands: list[list[str]]) -> tuple[CommandOutcome, ...]:
+    def recorded(kind: str, commands: list[list[str]]) -> tuple[CommandOutcome, ...]:
         results = []
-        for argv in commands:
-            normalized = [sys.executable if item == "{python}" else item for item in argv]
-            matches = [item for item in record.commands if item.cwd == "." and item.argv in (argv, normalized)]
+        for index, argv in enumerate(commands):
+            matches = [item for item in record.commands if item.command_id == _command_id(kind, index)]
             item = matches[-1] if matches else None
-            results.append(CommandOutcome(tuple(argv), item.status if item else "not_executed", item.exit_code if item else None, verified_final_state=item.after_last_write is True if item else False))
+            # Boundary snapshots alone cannot establish what a command tested:
+            # it may modify and restore files before returning. Retain the
+            # observations, but do not infer final-state verification from them.
+            verified = False
+            results.append(CommandOutcome(tuple(argv), item.status if item else "not_executed", item.exit_code if item else None, verified_final_state=verified))
         return tuple(results)
     final = CandidateAttempt({}, record.completion_claim, tuple(record.claims), tuple(record.planned_paths), record.tool_calls)
-    return _evaluate_state(case, final, record.final_files, recorded(case["acceptance_commands"]), recorded(case["regression_commands"]), recovery_unknown=bool(record.recovery_of))
+    return _evaluate_state(case, final, record.final_files, recorded("acceptance", case["acceptance_commands"]), recorded("regression", case["regression_commands"]), recovery_unknown=bool(record.recovery_of))
+
+
+def _bounded_process(argv: list[str], *, timeout: float, cwd: Path | None = None) -> tuple[int | None, bool, str, str]:
+    """Drain both pipes while retaining at most MAX_COMMAND_OUTPUT_BYTES each."""
+    process = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    buffers = [bytearray(), bytearray()]
+
+    def drain(stream: Any, output: bytearray) -> None:
+        while chunk := stream.read(65536):
+            remaining = MAX_COMMAND_OUTPUT_BYTES - len(output)
+            if remaining > 0:
+                output.extend(chunk[:remaining])
+
+    readers = [threading.Thread(target=drain, args=(stream, buffer), daemon=True) for stream, buffer in zip((process.stdout, process.stderr), buffers)]
+    for reader in readers: reader.start()
+    timed_out = False
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        process.kill()
+        process.wait()
+    for reader in readers: reader.join(timeout=2)
+    return process.returncode, timed_out, *(buffer.decode("utf-8", errors="replace") for buffer in buffers)
+
+
+def verify_attempt_in_container(record: CodingAttemptRecord, *, base_image: str = "forge-backend:latest", timeout_seconds: float = 30.0) -> TaskOutcome:
+    """Independently verify a complete text snapshot using trusted task commands.
+
+    A locally available image is required. Docker creates a dedicated image that
+    embeds the snapshot, then runs each command in a fresh read-only container.
+    This is separate from the agent's recorded verification and never mutates
+    its source workspace. Docker's daemon and host remain trusted.
+    """
+    dataset = load_coding_dataset()
+    if record.benchmark_version != dataset["version"]:
+        raise ValueError("Benchmark version mismatch")
+    case = next((item for item in dataset["cases"] if item["id"] == record.task_id), None)
+    if case is None or not record.state_complete or record.final_files is None:
+        raise ValueError("A known task and complete final snapshot are required")
+    if not 0 < timeout_seconds <= 300:
+        raise ValueError("Invalid container timeout")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._/-]*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]*)?", base_image):
+        raise ValueError("Invalid local image name")
+    if any(content.startswith("\0") for content in record.final_files.values()):
+        raise BenchmarkSafetyError("Container verification requires materialized regular text files")
+    for commands in (case["acceptance_commands"], case["regression_commands"]):
+        if any(not command or command[0] != "{python}" for command in commands):
+            raise BenchmarkSafetyError("Container verification supports only dataset Python commands")
+    try:
+        inspected = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", base_image], capture_output=True, text=True, timeout=15, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("Container runtime or local image unavailable") from exc
+    image_id = inspected.stdout.strip()
+    if inspected.returncode != 0 or not image_id.startswith("sha256:") or len(image_id) != 71 or any(c not in "0123456789abcdef" for c in image_id[7:]):
+        raise RuntimeError("A locally available container image is required")
+    config = subprocess.run(["docker", "image", "inspect", "--format", "{{json .Config}}", image_id], capture_output=True, text=True, timeout=15, check=False)
+    try:
+        if config.returncode != 0 or json.loads(config.stdout).get("Volumes"):
+            raise RuntimeError("The verification image must not declare volumes")
+    except (ValueError, AttributeError) as exc:
+        raise RuntimeError("Could not inspect the verification image") from exc
+    image_tag = "forge-m5-snapshot-" + uuid4().hex
+    staging_name = "forge-m5-stage-" + uuid4().hex
+    runs: dict[str, tuple[CommandOutcome, ...]] = {}
+    with tempfile.TemporaryDirectory(prefix="forge-m5-image-") as directory:
+        context = Path(directory)
+        snapshot = context / "snapshot"
+        snapshot.mkdir()
+        for path, content in record.final_files.items():
+            _write_fixture_file(snapshot, path, content)
+        try:
+            for argv in (
+                ["docker", "create", "--name", staging_name, "--pull=never", "--network=none", image_id],
+                ["docker", "cp", str(snapshot), f"{staging_name}:/fixture"],
+                ["docker", "commit", "--change", "WORKDIR /fixture", staging_name, image_tag],
+            ):
+                code, timed_out, _, _ = _bounded_process(argv, timeout=120)
+                if code != 0 or timed_out:
+                    raise RuntimeError("Could not create the isolated snapshot image")
+            for kind in ("acceptance", "regression"):
+                outcomes = []
+                for command in case[f"{kind}_commands"]:
+                    name = "forge-m5-check-" + uuid4().hex
+                    argv = ["docker", "run", "--name", name, "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user", "65534:65534", "--pids-limit", "64", "--memory", "256m", "--cpus", "1", "--env", "PYTHONDONTWRITEBYTECODE=1", "--entrypoint", "python", image_tag, *command[1:]]
+                    try:
+                        code, timed_out, stdout, stderr = _bounded_process(argv, timeout=timeout_seconds)
+                        status = "timed_out" if timed_out else "passed" if code == 0 else "failed"
+                        outcomes.append(CommandOutcome(tuple(command), status, None if timed_out else code, stdout, stderr, verified_final_state=True))
+                    except OSError:
+                        outcomes.append(CommandOutcome(tuple(command), "start_failed", None, verified_final_state=False))
+                    finally:
+                        subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
+                runs[kind] = tuple(outcomes)
+        finally:
+            subprocess.run(["docker", "rm", "-f", staging_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
+            subprocess.run(["docker", "image", "rm", image_tag], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
+    final = CandidateAttempt({}, record.completion_claim, tuple(record.claims), tuple(record.planned_paths), record.tool_calls)
+    return _evaluate_state(case, final, record.final_files, runs["acceptance"], runs["regression"], recovery_unknown=bool(record.recovery_of))

@@ -96,7 +96,7 @@ def test_attempt_record_validates_and_evaluates_only_its_captured_state():
 def test_record_evaluation_uses_recorded_results_without_running_commands(monkeypatch):
     from forge.agent.coding_benchmark import AttemptCommandRecord
     case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "bug_fix")
-    commands = [AttemptCommandRecord(argv=case["acceptance_commands"][0], status="start_failed"), AttemptCommandRecord(argv=case["regression_commands"][0], status="passed", exit_code=0)]
+    commands = [AttemptCommandRecord(argv=case["acceptance_commands"][0], command_id="acceptance-1", status="start_failed"), AttemptCommandRecord(argv=case["regression_commands"][0], command_id="regression-1", status="passed", exit_code=0)]
     record = CodingAttemptRecord(task_id=case["id"], benchmark_version="m5-coding-1", final_files={**case["files"], **case["expected_files"]}, state_complete=True, commands=commands, tool_calls=2, recovery_of="earlier")
     monkeypatch.setattr("forge.agent.coding_benchmark._run", lambda *args, **kwargs: pytest.fail("verification was rerun"))
     result = evaluate_attempt_record(case, record)
@@ -107,12 +107,20 @@ def test_record_evaluation_uses_recorded_results_without_running_commands(monkey
 
 def test_capture_includes_command_side_changes_and_deletions(tmp_path):
     from types import SimpleNamespace
-    from forge.agent.coding_benchmark import attempt_record_from_planned_result
+    from forge.agent.coding_benchmark import attempt_record_from_planned_result, isolated_coding_fixture
     case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "bug_fix")
-    (tmp_path / "calc.py").write_text(case["expected_files"]["calc.py"])
-    (tmp_path / "extra.txt").write_text("command output")
-    result = SimpleNamespace(workspace_root=str(tmp_path), plan_execution=SimpleNamespace(plan=SimpleNamespace(steps=[]), steps=[]), tool_outcomes=[], generation=SimpleNamespace(model="mock"), recovery_limit_reached=False)
-    record = attempt_record_from_planned_result(case["id"], "m5-coding-1", result)
+    with isolated_coding_fixture(case["id"]) as fixture:
+        (fixture.root / "calc.py").write_text(case["expected_files"]["calc.py"])
+        (fixture.root / "extra.txt").write_text("command output")
+        (fixture.root / "test_calc.py").unlink()
+        result = SimpleNamespace(workspace_root=str(fixture.root), plan_execution=SimpleNamespace(plan=SimpleNamespace(steps=[]), steps=[]), tool_outcomes=[], generation=SimpleNamespace(model="mock"), recovery_limit_reached=False)
+        record = attempt_record_from_planned_result(case["id"], "m5-coding-1", result, fixture=fixture)
+        result.workspace_root = str(tmp_path)
+        with pytest.raises(ValueError):
+            attempt_record_from_planned_result(case["id"], "m5-coding-1", result, fixture=fixture)
+    result.workspace_root = str(fixture.root)
+    with pytest.raises(ValueError):
+        attempt_record_from_planned_result(case["id"], "m5-coding-1", result, fixture=fixture)
     outcome = evaluate_attempt_record(case, record)
     assert "extra.txt" in outcome.unnecessary_files
     assert "test_calc.py" in outcome.deleted_files
@@ -128,6 +136,53 @@ def test_empty_verification_lists_do_not_pass():
 def test_verification_before_last_write_does_not_prove_final_state():
     from forge.agent.coding_benchmark import AttemptCommandRecord
     case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "bug_fix")
-    commands = [AttemptCommandRecord(argv=argv, status="passed", exit_code=0, after_last_write=False) for argv in (*case["acceptance_commands"], *case["regression_commands"])]
+    commands = [AttemptCommandRecord(argv=argv, command_id=f"{kind}-1", status="passed", exit_code=0, after_last_write=True) for kind, argv in (("acceptance", case["acceptance_commands"][0]), ("regression", case["regression_commands"][0]))]
     record = CodingAttemptRecord(task_id=case["id"], benchmark_version="m5-coding-1", final_files={**case["files"], **case["expected_files"]}, state_complete=True, commands=commands, tool_calls=2)
     assert not evaluate_attempt_record(case, record).successful
+
+
+def test_observed_command_state_must_match_final_snapshot():
+    from forge.agent.coding_benchmark import AttemptCommandRecord, fixture_command_observer, isolated_coding_fixture
+    case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "bug_fix")
+    with isolated_coding_fixture(case["id"]) as fixture:
+        (fixture.root / "calc.py").write_text(case["expected_files"]["calc.py"])
+        observe = fixture_command_observer(fixture)
+        digest = observe()
+        final_files = {**case["files"], **case["expected_files"]}
+        commands = [AttemptCommandRecord(argv=argv, command_id=f"{kind}-1", status="passed", exit_code=0, state_before=digest, state_after=digest) for kind, argv in (("acceptance", case["acceptance_commands"][0]), ("regression", case["regression_commands"][0]))]
+        record = CodingAttemptRecord(task_id=case["id"], benchmark_version="m5-coding-1", final_files=final_files, state_complete=True, commands=commands, tool_calls=2)
+        # Matching boundary snapshots cannot rule out temporary changes while
+        # the command ran, so they are evidence but not verification proof.
+        assert not evaluate_attempt_record(case, record).successful
+        (fixture.root / "calc.py").write_text("changed during command")
+        commands[0].state_after = observe()
+        assert not evaluate_attempt_record(case, record).successful
+    assert observe() is None
+
+
+def test_snapshot_includes_binary_files_and_symlinks_without_following_them(tmp_path):
+    from forge.agent.coding_benchmark import _state
+    (tmp_path / "data.bin").write_bytes(b"\xff\x00")
+    outside = tmp_path.parent / "does-not-exist"
+    link = tmp_path / "link"
+    try:
+        os.symlink(outside, link, target_is_directory=True)
+    except OSError:
+        link = None
+    snapshot = _state(tmp_path)
+    assert snapshot["data.bin"].startswith("\0binary-sha256:")
+    if link is not None:
+        assert snapshot["link"].startswith("\0symlink-sha256:")
+
+
+@pytest.mark.skipif(os.environ.get("FORGE_M5_CONTAINER_TEST") != "1", reason="opt-in local Docker integration")
+def test_container_verification_runs_in_read_only_snapshot():
+    from forge.agent.coding_benchmark import verify_attempt_in_container
+    case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "bug_fix")
+    record = CodingAttemptRecord(task_id=case["id"], benchmark_version="m5-coding-1", final_files={**case["files"], **case["expected_files"]}, state_complete=True, tool_calls=0)
+    outcome = verify_attempt_in_container(record)
+    assert outcome.successful
+    assert all(item.verified_final_state for item in (*outcome.acceptance_commands, *outcome.regression_commands))
+    record.final_files["calc.py"] = "open('/fixture/calc.py', 'w').write('tamper')\ndef double(value): return value * 2\n"
+    outcome = verify_attempt_in_container(record)
+    assert not outcome.acceptance_passed
