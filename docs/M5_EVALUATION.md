@@ -4,10 +4,10 @@
 
 M5 is **not complete**. Forge has deterministic fixture validation, an actual
 provider-backed planned-agent path, and optional independent Docker snapshot
-verification. This checkout contains one recorded Ollama run for
-`qwen2.5-coder:7b`; it is evidence for that run only, not a completion claim.
-Two distinct available provider configurations have not been independently
-evaluated in this environment.
+verification. Two actual Ollama configurations have now been evaluated, but
+their measured results below include provider timeouts, planning failures, and
+low independently verified task success. The reports are evidence, not a
+completion claim.
 
 ## Gap analysis and implementation plan
 
@@ -17,10 +17,10 @@ separate from evaluator evidence, and Windows/Ubuntu/backend/frontend CI.
 
 This stage adds Docker verification provenance (image digest and limits),
 observable cleanup failures, fail-closed unavailable verification, full report
-provenance, and compatibility-gated report comparison. Remaining operational
-work is to build the verification image, run at least two actual configured
-models on the same task set and budgets, preserve both reports, and record the
-results below without editing failed attempts.
+provenance, compatibility-gated report comparison, and two preserved live
+provider runs. Remaining completion work is to improve/measure provider
+reliability under an explicitly approved execution budget and collect hosted
+Ubuntu/Windows CI evidence; failed attempts must remain in the report.
 
 ## Running
 
@@ -71,9 +71,23 @@ failure. CI's `docker-integration` job runs it with
 
 ## Actual results and limitations
 
-The checked-in `m5-qwen7b.json` / `.txt` record an Ollama
-`qwen2.5-coder:7b` run (`local-qwen-7b`) with 4/9 independently verified task
-successes. It predates the expanded provenance schema, so it is not a complete
-reproducibility artifact for this stage. No second real provider/model result
-is claimed here. CI and deterministic fixtures validate implementation paths;
-they are not live-provider evaluation.
+On 2026-12-16, Forge commit `5888b0e22a771e6cf94b5403bab3a2a9e975b9b1`
+ran the full identical `m5-coding-1` nine-task set through the actual
+planned-agent workflow. Both runs used the independent read-only snapshot
+verifier and image digest
+`sha256:165791e8737f8bbb7aabbb26022f5b7bead66ff8a52a609b4edc4dea4aac5f36`.
+The reports compare as compatible.
+
+- `ollama / qwen2.5-coder:7b` (`ollama-qwen2.5-coder-7b`): 2/9 task success;
+  7 provider planning timeouts. The two successful tasks were clarification
+  decisions, not implementation success.
+- `ollama / granite4.1:3b-q4_0` (`ollama-granite4.1-3b-q4-0`): 1/9 task
+  success; 2 provider timeouts and 1 invalid plan. Its implementation and
+  verification failures remain preserved in the report.
+
+See `m5-live-qwen2.5-coder-7b.json` and
+`m5-live-granite4.1-3b-q4-0.json` for the machine-readable attempts, command
+evidence, verification details, and failure output; corresponding `.txt`
+files are concise human views. The older unversioned `m5-qwen7b` artifact is
+not used as current-stage evidence. Local backend/frontend/Docker validation
+does not replace hosted CI or improve a model score.
