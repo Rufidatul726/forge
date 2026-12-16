@@ -319,8 +319,9 @@ compatible, with no other differences.
 | Elapsed (sum of attempts) | 711.6 s | 220.3 s |
 | Tool budget used | 27/62 | 25/62 |
 
-Files: `m5-live-qwen2.5-coder-7b-timeout120.{json,txt}` and
-`m5-live-granite4.1-3b-q4-0-timeout120.{json,txt}`.
+The raw JSON and text reports are generated evaluation artifacts and are not
+versioned in this repository. This table is the retained review record; raw
+reports belong in the run's CI or release artifact storage.
 
 How to read the false completion claims: in every case, Forge's own trusted
 checks had passed. The failure was in required-change content or scope, which
@@ -337,25 +338,25 @@ is running.
 | 2 | `37a762c` | 5/9 | 1/9 | Granite `refactor` exposed a defect: Forge reported "answered" although the planned check never ran (fixed in `79ff8e3`). |
 | 3 | `79ff8e3` | 4/9 | 0/9 | Current reports |
 
-Rounds 1–2 are kept in `m5-runs/`. Identical conditions gave spreads of 3–5/9
+Raw reports for rounds 1–2 are retained outside Git. Identical conditions gave spreads of 3–5/9
 and 0–2/9. Single-run scores are therefore noisy, and no ranking finer than
 "qwen 7b clearly outperforms granite 3b here" is supported.
 
-### Earlier reports (prior commits, kept for provenance)
+### Earlier reports (prior commits)
 
-- `m5-live-gemini-3.1-flash-lite.json`: re-run at clean Forge `233a4c7`
-  with Gemini's default per-request timeout. 4/9 independently verified, with
+- Gemini re-run at clean Forge `233a4c7` with Gemini's default per-request
+  timeout: 4/9 independently verified, with
   2 provider timeouts (`multi_file`, `ambiguous_requirement`). The report
   records `provider_timeout_seconds: null`; the timeout actually applied was
   the fixed 30 s. That recording gap is fixed in `65a3bd8`. Because this report
   has a different timeout from the 120 s Ollama reports,
   `compare-coding-reports` correctly marks them incompatible. The earlier
   `7316e19` Gemini report (also 4/9, with one planning failure) is kept in
-  `m5-runs/earlier-7316e19/`.
-- `m5-live-openrouter-recursive-flint-v1.1-free.json` (`7316e19`): 0/9,
+- an earlier `7316e19` Gemini run: 4/9, with one planning failure.
+- OpenRouter `recursive/flint-v1.1:free` (`7316e19`): 0/9,
   because every request timed out.
-- `m5-live-qwen2.5-coder-7b.json` and `m5-live-granite4.1-3b-q4-0.json`
-  (`5888b0e`, 30 s budget): 2/9 and 1/9, dominated by provider timeouts.
+- qwen2.5-coder:7b and granite4.1:3b-q4_0 (`5888b0e`, 30 s budget): 2/9 and
+  1/9, dominated by provider timeouts.
 
 These predate the current metrics, so their reports lack the
 behaviour/operational sections. The untracked `m5-qwen7b.*` artifact is not
