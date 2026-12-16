@@ -298,3 +298,60 @@ def test_live_benchmark_records_the_clarification_without_execution():
     text = render_coding_report(report)
     assert "clarification requested: yes" in text
     assert "Which value should DEFAULT be changed to?" in text
+
+
+def test_stopping_with_planned_verification_unrun_is_not_reported_as_answered(tmp_path):
+    # Regression (live granite4.1 run, task "refactor"): the model ran a
+    # look-alike command instead of the planned check, then answered in prose
+    # that verification passed. Forge returned stop_reason "answered", which
+    # the benchmark recorded as a completion claim.
+    from forge.agent.coding_benchmark import _STOP_FAILURES
+    from forge.agent.service import PLAN_INCOMPLETE_NOTICE
+
+    (tmp_path / "app.py").write_text("before\n", encoding="utf-8")
+    (tmp_path / "test_app.py").write_text("def test_app(): pass\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["pytest"]\n', encoding="utf-8")
+    check = PlanVerification(criterion="Tests pass", argv=["pytest", "--", "test_app.py"], cwd=".")
+    plan = ImplementationPlan(
+        task_summary="Fix", acceptance_criteria=["Tests pass"],
+        steps=[
+            PlanStep(id="step-1", summary="Edit", paths=["app.py"]),
+            PlanStep(id="step-2", summary="Check", depends_on=["step-1"], acceptance_criteria=["Tests pass"], verification_commands=[check]),
+        ],
+    )
+    provider = ScriptedProvider({1: [ToolCall(name="write_file", arguments={"path": "app.py", "content": "after\n"})]})
+    runner = FailingRunner()
+    result = run(AgentService(tmp_path, provider, command_runner=runner).run_autonomous(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Fix app")], context_paths=["app.py", "test_app.py", "pyproject.toml"]),
+        approve_write=lambda _: True, approve_command=lambda _: True, approved_plan=plan,
+    ))
+    assert runner.calls == []
+    assert result.stop_reason == "plan_incomplete"
+    assert result.generation.content.endswith(PLAN_INCOMPLETE_NOTICE)
+    assert "plan_incomplete" in _STOP_FAILURES
+
+
+def test_finished_plan_still_answers_normally(tmp_path):
+    from forge.agent.service import PLAN_INCOMPLETE_NOTICE
+
+    (tmp_path / "app.py").write_text("before\n", encoding="utf-8")
+    (tmp_path / "test_app.py").write_text("def test_app(): pass\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["pytest"]\n', encoding="utf-8")
+    check = PlanVerification(criterion="Tests pass", argv=["pytest", "--", "test_app.py"], cwd=".")
+    plan = ImplementationPlan(
+        task_summary="Fix", acceptance_criteria=["Tests pass"],
+        steps=[
+            PlanStep(id="step-1", summary="Edit", paths=["app.py"]),
+            PlanStep(id="step-2", summary="Check", depends_on=["step-1"], acceptance_criteria=["Tests pass"], verification_commands=[check]),
+        ],
+    )
+    provider = ScriptedProvider({
+        1: [ToolCall(name="write_file", arguments={"path": "app.py", "content": "after\n"})],
+        2: [ToolCall(name="run_command", arguments={"argv": check.argv, "cwd": "."})],
+    })
+    result = run(AgentService(tmp_path, provider, command_runner=FailingRunner(lambda argv, _: 0)).run_autonomous(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Fix app")], context_paths=["app.py", "test_app.py", "pyproject.toml"]),
+        approve_write=lambda _: True, approve_command=lambda _: True, approved_plan=plan,
+    ))
+    assert result.stop_reason == "answered"
+    assert PLAN_INCOMPLETE_NOTICE not in result.generation.content

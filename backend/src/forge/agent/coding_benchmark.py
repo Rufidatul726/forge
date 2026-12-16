@@ -516,6 +516,7 @@ _STOP_FAILURES = {
     "verification_failed": "planned verification failed and the approved plan had no corrective write left",
     "repeated_failed_check": "a failed check was requested again on unchanged files",
     "recovery_limit": "command attempt limit reached",
+    "plan_incomplete": "the agent stopped with approved plan steps or planned verification unfinished",
 }
 
 

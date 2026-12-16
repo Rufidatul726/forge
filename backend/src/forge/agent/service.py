@@ -50,6 +50,11 @@ MAX_AGENT_STEPS = 8
 MAX_COMMAND_ATTEMPTS = 8
 MAX_IDENTICAL_COMMAND_ATTEMPTS = 2
 MAX_PLAN_NUDGES = 2
+PLAN_INCOMPLETE_NOTICE = (
+    "Forge: the approved plan is not complete. Planned steps or planned "
+    "verification did not finish, so this task is not verified as done "
+    "regardless of the summary above."
+)
 
 
 class AgentTaskRequest(BaseModel):
@@ -508,6 +513,18 @@ class AgentService:
                     for item in built_context.manifest.included_items
                     if item.path not in {"PROJECT_INSTRUCTIONS", "REPOSITORY_MAP"}
                 ]
+                stop_reason = "answered"
+                # The model stopped calling tools while approved work or
+                # planned verification is still owed (after the nudges ran
+                # out). Its prose may still claim success; Forge must not
+                # present that as completion.
+                if plan_execution is not None and self._remaining_plan_work(plan_execution):
+                    stop_reason = "plan_incomplete"
+                    response = GenerationResult(
+                        model=response.model,
+                        content=(response.content or "").rstrip()[: 64_000 - len(PLAN_INCOMPLETE_NOTICE) - 2] + "\n\n" + PLAN_INCOMPLETE_NOTICE,
+                        done=response.done,
+                    )
                 return AgentTaskResult(
                     generation=response,
                     workspace_root=str(self._workspace.root),
@@ -517,7 +534,7 @@ class AgentService:
                     context_manifest=built_context.manifest,
                     research_diagnostics=research_diagnostics.__dict__,
                     plan_execution=plan_execution,
-                    stop_reason="answered",
+                    stop_reason=stop_reason,
                 )
 
             # Record assistant turn with tool calls
