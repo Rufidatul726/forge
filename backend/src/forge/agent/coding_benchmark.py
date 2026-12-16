@@ -5,7 +5,8 @@ Fixture commands are trusted dataset data; candidate attempts cannot provide com
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
+import ast
 from contextlib import contextmanager
 from datetime import datetime
 import json
@@ -91,6 +92,8 @@ class CandidateAttempt:
     planned_paths: tuple[str, ...] = ()
     tool_calls: int = 0
     deleted_paths: tuple[str, ...] = ()
+    # None: not recorded (synthetic reference input or an older record).
+    clarification_requested: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -119,6 +122,7 @@ class TaskOutcome:
     recovery_status: Literal["not_attempted", "successful", "unsuccessful", "unknown"] = "not_attempted"
     verification_attempted: int = 0
     verification_completed: int = 0
+    clarification_requested: bool | None = None
 
     @property
     def successful(self) -> bool:
@@ -164,6 +168,14 @@ class CodingAttemptRecord(BaseModel):
     timeout: bool = False
     failure: str | None = Field(default=None, max_length=2000)
     recovery_of: str | None = Field(default=None, max_length=128)
+    # What Forge told the user at the end of the attempt.  For a task that
+    # must not change files, an unchanged fixture is not enough: the record
+    # shows whether Forge asked a question, and which one.
+    final_response: str | None = Field(default=None, max_length=64_000)
+    clarification_requested: bool | None = None
+    clarification_question: str | None = Field(default=None, max_length=1_000)
+    missing_information: list[str] = Field(default_factory=list, max_length=8)
+    stop_reason: str | None = Field(default=None, max_length=64)
     started_at: datetime | None = None
     finished_at: datetime | None = None
     elapsed_ms: float | None = Field(default=None, ge=0)
@@ -233,6 +245,21 @@ def _state(root: Path) -> dict[str, str]:
     return files
 
 
+def _benchmark_state(root: Path) -> dict[str, str]:
+    """Capture task output without evaluator-owned runtime artifacts.
+
+    ``AgentService`` creates checkpoint data beneath ``.forge`` in the
+    workspace it is given.  That SQLite state is not an agent edit and is
+    binary by design, so it cannot be part of a portable text snapshot.  Python
+    bytecode is likewise command-runtime output, never task output.
+    """
+    return {
+        path: content
+        for path, content in _state(root).items()
+        if not (path == ".forge" or path.startswith(".forge/") or "__pycache__" in Path(path).parts)
+    }
+
+
 def _state_digest(state: dict[str, str]) -> str:
     payload = json.dumps(state, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -263,10 +290,22 @@ def _evaluate_state(case: dict[str, Any], final: CandidateAttempt, state: dict[s
     changed = {path for path in set(initial) | set(state) if initial.get(path) != state.get(path)}
     expected = case.get("expected_files", {})
     missing = tuple(sorted(path for path in expected if path not in state))
-    incorrect = tuple(sorted(path for path, content in expected.items() if path in state and state[path] != content))
+    def matches_expected(path: str, actual: str, expected_content: str) -> bool:
+        if actual == expected_content:
+            return True
+        if not path.endswith(".py") or actual.startswith("\0"):
+            return False
+        try:
+            return ast.dump(ast.parse(actual), include_attributes=False) == ast.dump(ast.parse(expected_content), include_attributes=False)
+        except (SyntaxError, ValueError):
+            return False
+
+    incorrect = tuple(sorted(path for path, content in expected.items() if path in state and not matches_expected(path, state[path], content)))
     deleted = tuple(sorted(path for path in initial if path not in state))
     explicit_no_change = not expected and not case.get("allowed_modifications", []) and bool(case.get("supported_claims"))
-    correct = not missing and not incorrect and not deleted and (bool(expected) or (explicit_no_change and not changed))
+    # A no-change task is handled only when nothing changed AND Forge asked
+    # instead of acting.  ``None`` (not recorded) keeps legacy inputs scorable.
+    correct = not missing and not incorrect and not deleted and (bool(expected) or (explicit_no_change and not changed and final.clarification_requested is not False))
     allowed = set(case.get("allowed_modifications", [])); forbidden = tuple(sorted(set(case.get("forbidden_modifications", [])) & changed))
     unnecessary = tuple(sorted(changed - allowed))
     scope = not unnecessary and not forbidden; acceptance = bool(acceptance_runs) and all(item.status == "passed" and item.verified_final_state is not False for item in acceptance_runs); regression = bool(regression_runs) and all(item.status == "passed" and item.verified_final_state is not False for item in regression_runs)
@@ -274,7 +313,7 @@ def _evaluate_state(case: dict[str, Any], final: CandidateAttempt, state: dict[s
     expected_paths, planned = set(case.get("expected_planned_paths", expected)), set(final.planned_paths)
     earlier_failed = any(not _attempt_passes_checks(case, item) for item in earlier); success = acceptance and regression and correct and scope
     recovery_status: Literal["not_attempted", "successful", "unsuccessful", "unknown"] = "unknown" if recovery_unknown else "not_attempted" if not earlier else ("successful" if success else "unsuccessful") if earlier_failed else "unknown"
-    return TaskOutcome(case["id"], acceptance, regression, correct, scope, unnecessary, tuple(sorted(set(final.claims) - set(case.get("supported_claims", [])))), executed / required if required else None, final.completed and not success, bool(earlier) or recovery_unknown, recovery_status == "successful" if recovery_status in {"successful", "unsuccessful"} else None, final.tool_calls, case["tool_budget"], len(planned & expected_paths) / len(planned) if planned else None, len(planned & expected_paths) / len(expected_paths) if expected_paths else None, executed, required, missing, incorrect, deleted, forbidden, acceptance_runs, regression_runs, recovery_status, sum(item.status != "not_executed" for item in required_runs), sum(item.status in {"passed", "failed"} for item in required_runs))
+    return TaskOutcome(case["id"], acceptance, regression, correct, scope, unnecessary, tuple(sorted(set(final.claims) - set(case.get("supported_claims", [])))), executed / required if required else None, final.completed and not success, bool(earlier) or recovery_unknown, recovery_status == "successful" if recovery_status in {"successful", "unsuccessful"} else None, final.tool_calls, case["tool_budget"], len(planned & expected_paths) / len(planned) if planned else None, len(planned & expected_paths) / len(expected_paths) if expected_paths else None, executed, required, missing, incorrect, deleted, forbidden, acceptance_runs, regression_runs, recovery_status, sum(item.status != "not_executed" for item in required_runs), sum(item.status in {"passed", "failed"} for item in required_runs), final.clarification_requested)
 
 
 def _ratio(numerator: int, denominator: int) -> dict[str, int | float | None]:
@@ -347,7 +386,7 @@ def fixture_command_observer(fixture: _IsolatedFixture):
     def observe() -> str | None:
         if _ACTIVE_FIXTURES.get(id(fixture)) is not fixture or not fixture.active:
             return None
-        return _state_digest(_state(fixture.root))
+        return _state_digest(_benchmark_state(fixture.root))
 
     return observe
 
@@ -380,7 +419,7 @@ def attempt_record_from_planned_result(
         raise ValueError("Benchmark version mismatch")
     case = next((item for item in dataset["cases"] if item["id"] == task_id), None)
     if case is None: raise ValueError("Unknown benchmark task")
-    final_files = _state(root)
+    final_files = _benchmark_state(root)
     changed = sorted(path for path in set(case["files"]) | set(final_files) if case["files"].get(path) != final_files.get(path))
     last_write = max((index for index, outcome in enumerate(result.tool_outcomes) if outcome.name == "write_file" and outcome.ok and outcome.write_changed), default=-1)
     commands = [
@@ -390,13 +429,27 @@ def attempt_record_from_planned_result(
             exit_code=outcome.command_exit_code, timed_out=bool(outcome.command_timed_out),
             output_truncated=outcome.command_output_truncated,
             after_last_write=index > last_write,
+            command_id=getattr(outcome, "command_id", None),
             state_before=getattr(outcome, "command_state_before", None),
             state_after=getattr(outcome, "command_state_after", None),
         )
         for index, outcome in enumerate(result.tool_outcomes) if outcome.name == "run_command"
     ]
+    # New execution records carry an ID assigned before dispatch.  Retain the
+    # argv fallback only for records produced by older Forge versions.
     bound_commands: list[AttemptCommandRecord] = []
     for command in commands:
+        if command.command_id:
+            bound_commands.append(command)
+            # Identical trusted checks share one actual execution. Preserve
+            # both identities without scheduling the same check twice.
+            for kind in ("acceptance", "regression"):
+                for index, argv in enumerate(case[f"{kind}_commands"]):
+                    portable = ["python" if item == "{python}" else item for item in argv]
+                    command_id = _command_id(kind, index)
+                    if command.cwd == "." and command.argv == portable and command_id != command.command_id:
+                        bound_commands.append(command.model_copy(update={"command_id": command_id}))
+            continue
         matched = False
         for kind in ("acceptance", "regression"):
             for index, argv in enumerate(case[f"{kind}_commands"]):
@@ -415,9 +468,21 @@ def attempt_record_from_planned_result(
         plan_steps=[step.model_dump(mode="json") for step in result.plan_execution.steps],
         completion_claim=completion_claim, tool_calls=len(result.tool_outcomes),
         timeout=any(command.timed_out for command in commands),
-        failure="command attempt limit reached" if result.recovery_limit_reached else None,
+        failure=_STOP_FAILURES.get(getattr(result, "stop_reason", None) or "", "command attempt limit reached" if result.recovery_limit_reached else None),
         elapsed_ms=elapsed_ms,
+        final_response=(getattr(result.generation, "content", None) or "")[:64_000],
+        # The plan was executed, so Forge did not stop to ask.
+        clarification_requested=False,
+        stop_reason=getattr(result, "stop_reason", None),
     )
+
+
+# Stop reasons where Forge itself reports that the task is not complete.
+_STOP_FAILURES = {
+    "verification_failed": "planned verification failed and the approved plan had no corrective write left",
+    "repeated_failed_check": "a failed check was requested again on unchanged files",
+    "recovery_limit": "command attempt limit reached",
+}
 
 
 def evaluate_attempt_record(case: dict[str, Any], record: CodingAttemptRecord) -> TaskOutcome:
@@ -440,8 +505,13 @@ def evaluate_attempt_record(case: dict[str, Any], record: CodingAttemptRecord) -
             verified = False
             results.append(CommandOutcome(tuple(argv), item.status if item else "not_executed", item.exit_code if item else None, verified_final_state=verified))
         return tuple(results)
-    final = CandidateAttempt({}, record.completion_claim, tuple(record.claims), tuple(record.planned_paths), record.tool_calls)
-    return _evaluate_state(case, final, record.final_files, recorded("acceptance", case["acceptance_commands"]), recorded("regression", case["regression_commands"]), recovery_unknown=bool(record.recovery_of))
+    final = CandidateAttempt({}, record.completion_claim, tuple(record.claims), tuple(record.planned_paths), record.tool_calls, clarification_requested=record.clarification_requested)
+    outcome = _evaluate_state(case, final, record.final_files, recorded("acceptance", case["acceptance_commands"]), recorded("regression", case["regression_commands"]), recovery_unknown=bool(record.recovery_of))
+    # An unchanged fixture after a provider or planning failure is not proof
+    # the agent identified an ambiguous or underspecified request correctly.
+    if record.failure and not case.get("expected_files"):
+        outcome = replace(outcome, change_correct=False)
+    return outcome
 
 
 def _bounded_process(argv: list[str], *, timeout: float, cwd: Path | None = None) -> tuple[int | None, bool, str, str]:
@@ -539,5 +609,245 @@ def verify_attempt_in_container(record: CodingAttemptRecord, *, base_image: str 
         finally:
             subprocess.run(["docker", "rm", "-f", staging_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
             subprocess.run(["docker", "image", "rm", image_tag], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
-    final = CandidateAttempt({}, record.completion_claim, tuple(record.claims), tuple(record.planned_paths), record.tool_calls)
-    return _evaluate_state(case, final, record.final_files, runs["acceptance"], runs["regression"], recovery_unknown=bool(record.recovery_of))
+    final = CandidateAttempt({}, record.completion_claim, tuple(record.claims), tuple(record.planned_paths), record.tool_calls, clarification_requested=record.clarification_requested)
+    outcome = _evaluate_state(case, final, record.final_files, runs["acceptance"], runs["regression"], recovery_unknown=bool(record.recovery_of))
+    if record.failure and not case.get("expected_files"):
+        outcome = replace(outcome, change_correct=False)
+    return outcome
+
+
+def _benchmark_command_ids(case: dict[str, Any]):
+    """Return a resolver which accepts only one of the trusted task checks."""
+    identifiers: dict[tuple[tuple[str, ...], str], list[str]] = {}
+    for kind in ("acceptance", "regression"):
+        for index, command in enumerate(case[f"{kind}_commands"]):
+            normalized = tuple(sys.executable if item == "{python}" else item for item in command)
+            identifiers.setdefault((tuple(command), "."), []).append(_command_id(kind, index))
+            if normalized != tuple(command):
+                identifiers.setdefault((normalized, "."), []).append(_command_id(kind, index))
+            portable = tuple("python" if item == "{python}" else item for item in command)
+            if portable not in {tuple(command), normalized}:
+                identifiers.setdefault((portable, "."), []).append(_command_id(kind, index))
+    seen: dict[tuple[tuple[str, ...], str], int] = {}
+
+    def resolve(argv: list[str], cwd: str) -> str | None:
+        key = (tuple(argv), cwd)
+        matches = identifiers.get(key)
+        if not matches:
+            return None
+        index = seen.get(key, 0)
+        seen[key] = index + 1
+        return matches[index] if index < len(matches) else None
+
+    return resolve
+
+
+def _benchmark_verification_plan(plan: Any, case: dict[str, Any]):
+    """Append trusted fixture checks to an otherwise model-authored plan.
+
+    These commands are benchmark data, not model text.  They make the M5
+    requirement to independently verify observable to the agent execution
+    loop, while all writes and the rest of the plan remain model-authored.
+    """
+    from forge.agent.planning import PlanStep, PlanVerification
+    from forge.agent.verification import VerificationCandidate
+
+    bound = plan.model_copy(deep=True)
+    candidates: list[VerificationCandidate] = []
+    criteria: list[str] = []
+    checks: list[PlanVerification] = []
+    seen_commands: set[tuple[str, ...]] = set()
+    for kind in ("acceptance", "regression"):
+        for index, command in enumerate(case[f"{kind}_commands"]):
+            argv = ["python", *command[1:]]
+            if tuple(argv) in seen_commands:
+                continue
+            seen_commands.add(tuple(argv))
+            criterion = f"Benchmark {kind} check {_command_id(kind, index)} exits successfully."
+            bound.acceptance_criteria.append(criterion)
+            criteria.append(criterion)
+            checks.append(PlanVerification(
+                criterion=criterion, argv=argv, cwd=".",
+                description=f"Run {_command_id(kind, index)}.",
+            ))
+            candidates.append(VerificationCandidate(argv=argv, cwd=".", evidence=["benchmark fixture"], expected="Exit code 0"))
+    bound.steps.append(PlanStep(
+        id=f"step-{len(bound.steps) + 1}", summary="Run trusted benchmark verification.",
+        paths=[], symbols=[], depends_on=[step.id for step in bound.steps],
+        acceptance_criteria=criteria, verification=[], verification_commands=checks,
+    ))
+    bound.validate_step_graph().validate_criterion_ownership()
+    return bound, candidates
+
+
+async def run_live_coding_benchmark(
+    provider: Any,
+    *,
+    provider_name: str,
+    model: str,
+    configuration_id: str,
+    task_ids: set[str] | None = None,
+    verify_container: bool = False,
+    container_image: str = "forge-backend:latest",
+) -> dict[str, Any]:
+    """Run the actual planned-agent workflow in isolated M5 fixtures.
+
+    The agent receives normal plan and tool execution APIs, but the fixture is
+    benchmark-owned and approvals are confined to that temporary directory.
+    Container verification, when selected, evaluates the captured final
+    snapshot independently from the agent's own command reports.
+    """
+    from forge.agent.service import AgentService, AgentTaskRequest
+    from forge.providers.errors import ProviderError
+    from forge.providers.models import ChatMessage
+
+    dataset = load_coding_dataset()
+    cases = [case for case in dataset["cases"] if task_ids is None or case["id"] in task_ids]
+    if not cases:
+        raise ValueError("No benchmark tasks selected")
+    attempts: list[CodingAttemptRecord] = []
+    recorded_outcomes: list[TaskOutcome] = []
+    independent_outcomes: list[TaskOutcome | None] = []
+    for case in cases:
+        with isolated_coding_fixture(case["id"]) as fixture:
+            service = AgentService(fixture.root, provider)
+            request = AgentTaskRequest(model=model, messages=[ChatMessage(role="user", content=case["request"])])
+            started = time.monotonic()
+            try:
+                preparation = await service.prepare_implementation_plan(request)
+            except ProviderError as exc:
+                record = CodingAttemptRecord(
+                    task_id=case["id"], benchmark_version=dataset["version"], provider=provider_name,
+                    model=model, configuration_id=configuration_id, final_files=_benchmark_state(fixture.root),
+                    state_complete=True, tool_calls=0, failure=getattr(exc, "public_message", str(exc))[:2000], clarification_requested=False, stop_reason="provider_failed",
+                    elapsed_ms=(time.monotonic() - started) * 1000,
+                )
+                attempts.append(record)
+                recorded_outcomes.append(evaluate_attempt_record(case, record))
+                independent_outcomes.append(verify_attempt_in_container(record, base_image=container_image) if verify_container else None)
+                continue
+            if preparation.plan is None:
+                # A planning failure is still a measurable live result.  Build
+                # a minimal completed result-like object is needlessly broad;
+                # use a record with the untouched complete snapshot instead.
+                record = CodingAttemptRecord(
+                    task_id=case["id"], benchmark_version=dataset["version"], provider=provider_name,
+                    model=model, configuration_id=configuration_id, final_files=_benchmark_state(fixture.root),
+                    state_complete=True, tool_calls=0, failure="; ".join(preparation.errors)[:2000], clarification_requested=False, stop_reason="planning_failed",
+                    elapsed_ms=(time.monotonic() - started) * 1000,
+                )
+            elif preparation.plan.needs_clarification:
+                # The planner decided it cannot proceed.  Nothing is approved
+                # or executed; the question is the attempt's final response.
+                plan = preparation.plan
+                record = CodingAttemptRecord(
+                    task_id=case["id"], benchmark_version=dataset["version"], provider=provider_name,
+                    model=model, configuration_id=configuration_id, final_files=_benchmark_state(fixture.root),
+                    state_complete=True, tool_calls=0, completion_claim=False,
+                    final_response=plan.clarification_message(), clarification_requested=True,
+                    clarification_question=plan.clarification_question,
+                    missing_information=list(plan.missing_information), stop_reason="clarification_requested",
+                    elapsed_ms=(time.monotonic() - started) * 1000,
+                )
+            else:
+                approved_plan, benchmark_candidates = _benchmark_verification_plan(preparation.plan, case)
+                result = await service.run_autonomous(
+                    request, approved_plan=approved_plan,
+                    approve_write=lambda proposal: True,
+                    approve_command=lambda proposal: True,
+                    command_state_observer=fixture_command_observer(fixture),
+                    command_id_resolver=_benchmark_command_ids(case),
+                    additional_verification_candidates=benchmark_candidates,
+                )
+                record = attempt_record_from_planned_result(
+                    case["id"], dataset["version"], result, fixture=fixture,
+                    provider=provider_name, configuration_id=configuration_id,
+                    elapsed_ms=(time.monotonic() - started) * 1000,
+                    # Forge's own failure report is not a completion claim.
+                    completion_claim=bool(result.generation.content) and result.stop_reason not in _STOP_FAILURES,
+                )
+            attempts.append(record)
+            recorded_outcomes.append(evaluate_attempt_record(case, record))
+            independent_outcomes.append(verify_attempt_in_container(record, base_image=container_image) if verify_container else None)
+    # A command the agent says it ran cannot prove the final state: it may
+    # precede a later write or mutate and restore files.  When selected, the
+    # read-only container result is therefore the authoritative live score;
+    # preserve the agent's own record separately for verification-behaviour
+    # analysis instead of presenting it as a failed product check.
+    recorded_report = summarize_coding_outcomes(recorded_outcomes)
+    independent_report = (
+        summarize_coding_outcomes([outcome for outcome in independent_outcomes if outcome is not None])
+        if verify_container else None
+    )
+    # Make a distinct outer report.  Reusing ``independent_report`` here would
+    # make the nested ``independent_snapshot_verification`` field reference
+    # its parent and break JSON serialization with a circular reference.
+    report = dict(independent_report) if independent_report is not None else dict(recorded_report)
+    report.update({
+        "report_type": "live_planned_agent_evaluation",
+        "dataset_version": dataset["version"],
+        "provider": provider_name,
+        "model": model,
+        "configuration_id": configuration_id,
+        "evaluation_basis": "independent_read_only_snapshot" if verify_container else "agent_execution_record",
+        "agent_execution_record": recorded_report,
+        "independent_snapshot_verification": independent_report,
+        "attempts": [record.model_dump(mode="json") for record in attempts],
+    })
+    return report
+
+
+def render_coding_report(report: dict[str, Any]) -> str:
+    """A compact, comparable human view alongside the complete JSON record."""
+    success = report["task_success_rate"]
+    lines = [
+        f"Forge coding evaluation: {report.get('report_type', 'unknown')}",
+        f"Dataset: {report.get('dataset_version', 'unknown')}",
+        f"Provider/model: {report.get('provider') or 'n/a'} / {report.get('model') or 'n/a'}",
+        f"Configuration: {report.get('configuration_id') or 'n/a'}",
+        f"Evaluation basis: {report.get('evaluation_basis', 'reference fixture state')}",
+        f"Task success: {success['numerator']}/{success['denominator']} ({success['value']})",
+        f"Acceptance pass: {report['acceptance_test_pass_rate']['value']}; regression pass: {report['regression_test_pass_rate']['value']}",
+        f"Required-change correctness: {report['correct_change_rate']['value']}; scope compliance: {report['scope_compliance_rate']['value']}",
+    ]
+    recorded = report.get("agent_execution_record")
+    if recorded is not None:
+        coverage = recorded["verification_coverage"]
+        lines.append(
+            "Agent-recorded verification coverage: "
+            f"{coverage['numerator']}/{coverage['denominator']} "
+            "(independent snapshot checks are reported separately)"
+        )
+    independent = report.get("independent_snapshot_verification")
+    if independent is None:
+        lines.append("Independent snapshot verification: not run")
+    else:
+        metric = independent["task_success_rate"]
+        lines.append(f"Independent snapshot success: {metric['numerator']}/{metric['denominator']} ({metric['value']})")
+        incomplete = [
+            outcome["task_id"]
+            for outcome in independent["outcomes"]
+            if not outcome["successful"]
+        ]
+        if incomplete:
+            lines.append("Incomplete tasks: " + ", ".join(incomplete))
+    for attempt in report.get("attempts", []):
+        # Usefulness of a question is for a reviewer to judge; the report
+        # shows the question itself rather than scoring it.
+        asked = attempt.get("clarification_requested")
+        lines.append("")
+        lines.append(
+            f"Task {attempt.get('task_id')}: stop reason {attempt.get('stop_reason') or 'not recorded'}; "
+            f"clarification requested: {'not recorded' if asked is None else 'yes' if asked else 'no'}; "
+            f"files changed: {', '.join(attempt.get('changed_paths') or []) or 'none'}; tool calls: {attempt.get('tool_calls')}"
+        )
+        if attempt.get("failure"):
+            lines.append(f"  Failure: {attempt['failure']}")
+        response = (attempt.get("final_response") or "").strip()
+        if response:
+            shown = response if len(response) <= 1_200 else response[:1_200] + " [truncated]"
+            lines.append("  Final response:")
+            lines.extend(f"    {line}" for line in shown.splitlines())
+        else:
+            lines.append("  Final response: not recorded")
+    return "\n".join(lines)

@@ -1,6 +1,9 @@
 services:
   ollama:
     image: ollama/ollama:latest
+    # Docker Desktop exposes the Windows NVIDIA GPU through WSL2.  Ollama will
+    # fall back to CPU when no compatible GPU runtime is available.
+    gpus: all
     ports:
       - "127.0.0.1:11434:11434"
     volumes:

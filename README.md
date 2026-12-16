@@ -126,11 +126,15 @@ uv run --project backend forge evaluate-planning
 
 `forge plan <task>` creates a concise, provider-neutral implementation plan from bounded repository context. Forge validates its JSON structure and rejects proposed repository paths that were not supplied in that context; it permits one no-tools correction for malformed output. The result is advisory only: it neither modifies files nor authorizes a later write or command.
 
+Every plan first states whether Forge has enough information to make the change. The planner lists any detail it would have to guess (`missing_information`) and records a `decision`: `proceed`, with steps, or `clarify`, with one `clarification_question` and no steps. A clarification is shown as a question; it is never offered for approval and cannot start a write or command. Answer it in a follow-up task (for example with `--continue`) to plan again.
+
 When supported configuration and relevant files are available in context, planning also shows repository-derived test suggestions. Suggestions have not been run and still require command approval.
 
 `forge evaluate-planning` runs versioned offline plan-parser fixtures and reports acceptance and rejection counts. It checks parser boundaries, not the quality of a live model's plans.
 
 `forge evaluate-coding` runs versioned M5 synthetic coding-task reference fixtures. It materializes isolated repositories and measures resulting files plus offline acceptance/regression commands. Its reference solutions validate runner determinism; they are not a Forge or provider quality score.
+
+To evaluate the actual planned agent, opt in explicitly: `uv run --project backend forge evaluate-coding --live --model ollama --configuration-id local-qwen --output m5-live.json --human-output m5-live.txt`. Add `--verify-container` to independently run each captured final snapshot in fresh read-only Docker containers (build `forge-backend:latest` first). The JSON record includes provider, resolved model, configuration label, per-command stable IDs, recorded execution evidence, and separately labelled independent verification. The console summary (or `--human-output`) is a comparable human-readable view; neither report treats an unrun verification as passing.
 
 M5 reference validation is distinct from a real planned-agent evaluation. Reference fixtures accept only dataset-defined commands, reject absolute/traversal/symlink-escaping candidate paths, truncate reported output, use timeouts, and clean their temporary repositories. Verification coverage is started required commands / defined required commands; attempted, started, and completed counts are reported separately. Planning precision and recall use proposed and expected path counts; tool-budget usage reports actual calls / configured budget without capping. The live execution workflow remains incomplete. Missing measurements are reported as `null`, not as passing.
 
@@ -150,7 +154,7 @@ For a multi-file change, describe the behavior and affected boundary rather than
 uv run --project backend forge --agent --planned -p "Add a settings field for the retry delay, use it in the API client, update the related tests, and run the repository-derived focused checks."
 ```
 
-If a separately approved verification command fails, Forge records its actual exit result, bounded output, and any conservative failure hint. It does not assign blame to the change automatically. You can approve one append-only plan revision and a focused re-check; command-attempt limits still apply. A timeout, denied command, or nonzero exit remains visible as such in the planned-run report.
+If a separately approved verification command fails, Forge records its actual exit result, bounded output, and any conservative failure hint. It does not assign blame to the change automatically. You can approve one append-only plan revision and a focused re-check; command-attempt limits still apply. Forge does not re-run a failed command while the files are unchanged: after a failure the next step must be an approved corrective write or a plan revision. When the approved plan has no pending write left and no revision can be proposed, Forge stops and reports the failure instead of retrying. A timeout, denied command, or nonzero exit remains visible as such in the planned-run report.
 
 If the agent proposes a correction, it can request one append-only revision to that plan. You review the revision separately, then review any proposed write or command as usual. A failed check and its rerun remain separate command results.
 

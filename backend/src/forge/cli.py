@@ -311,6 +311,15 @@ def main(
                         for error in prepared.errors:
                             console.print(Text(error))
                         raise typer.Exit(code=1)
+                    if prepared.plan.needs_clarification:
+                        # Not an approvable plan: nothing is offered for
+                        # approval and no write or command is started.
+                        console.print(Panel(Text(prepared.plan.clarification_message()), title="Clarification needed", border_style="cyan"))
+                        console.print("No plan was approved; no files were changed and no commands were run.")
+                        store.append_turns(session_id, [ChatMessage(role="user", content=prompt)])
+                        store.append_turns(session_id, [ChatMessage(role="assistant", content=prepared.plan.clarification_message())])
+                        store.append_outcome(session_id, "clarification_requested", {"missing_information": prepared.plan.missing_information})
+                        return
                     console.print_json(prepared.plan.model_dump_json(indent=2))
                     if prepared.verification_candidates:
                         console.print(Panel(Text(json.dumps([item.model_dump() for item in prepared.verification_candidates], indent=2)), title="Suggested checks (not run)"))
@@ -1111,18 +1120,41 @@ def evaluate_planning_command() -> None:
 @app.command("evaluate-coding")
 def evaluate_coding_command(
     output: Path | None = typer.Option(None, "--output", help="Write the machine-readable JSON report."),
+    human_output: Path | None = typer.Option(None, "--human-output", help="Write the concise human-readable report."),
+    live: bool = typer.Option(False, "--live", help="Run the configured provider through planned-agent M5 tasks."),
+    model: str | None = typer.Option(None, "--model", help="Provider name: ollama, gemini, or openrouter."),
+    configuration_id: str = typer.Option("default", "--configuration-id", help="Stable label for this provider configuration."),
+    task: list[str] = typer.Option([], "--task", help="Run only this benchmark task ID (repeatable)."),
+    verify_container: bool = typer.Option(False, "--verify-container", help="Independently verify each final snapshot in Docker."),
+    container_image: str = typer.Option("forge-backend:latest", "--container-image", help="Local image used for snapshot verification."),
 ) -> None:
-    """Run M5 reference fixtures; this does not invoke a provider."""
-    from forge.agent.coding_benchmark import run_reference_coding_benchmark, write_coding_report
+    """Run reference fixtures or an opt-in live planned-agent M5 evaluation."""
+    from forge.agent.coding_benchmark import (render_coding_report, run_live_coding_benchmark,
+        run_reference_coding_benchmark, write_coding_report)
 
-    report = run_reference_coding_benchmark()
+    if live:
+        settings = ForgeSettings()
+        if model:
+            settings.default_model = model
+        try:
+            provider = get_provider(settings.default_model, settings)
+            model_name = asyncio.run(_resolve_cli_model_name(settings.default_model, provider, settings))
+            report = asyncio.run(run_live_coding_benchmark(
+                provider, provider_name=settings.default_model, model=model_name,
+                configuration_id=configuration_id, task_ids=set(task) or None,
+                verify_container=verify_container, container_image=container_image,
+            ))
+        except (ProviderError, ValueError, RuntimeError) as error:
+            console.print(f"[red]Could not run live coding evaluation:[/] {getattr(error, 'public_message', str(error))}")
+            raise typer.Exit(code=1) from error
+    else:
+        report = run_reference_coding_benchmark()
     if output is not None:
         write_coding_report(report, output)
-    console.print(
-        f"Reference fixture validation: {report['task_success_rate']['numerator']}/"
-        f"{report['task_success_rate']['denominator']} tasks passed; "
-        "this is not live provider evaluation."
-    )
+    human_report = render_coding_report(report)
+    if human_output is not None:
+        human_output.write_text(human_report + "\n", encoding="utf-8")
+    console.print(human_report)
     console.print_json(json.dumps(report))
 
 
@@ -1155,6 +1187,10 @@ def plan_command(
         for error in prepared.errors:
             console.print(f"[dim]- {error}[/]")
         raise typer.Exit(code=1)
+    if prepared.plan.needs_clarification:
+        console.print(Panel(Text(prepared.plan.clarification_message()), title="Clarification needed", border_style="cyan"))
+        console.print("[dim]Forge needs this answered before it can plan a change; nothing was planned.[/]")
+        return
     console.print_json(prepared.plan.model_dump_json(indent=2))
     if prepared.verification_candidates:
         console.print(Panel(Text(json.dumps([item.model_dump() for item in prepared.verification_candidates], indent=2)), title="Suggested checks (not run)"))

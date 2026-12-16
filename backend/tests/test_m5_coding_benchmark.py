@@ -33,6 +33,32 @@ def test_benchmark_detects_wrong_change_scope_claim_and_false_completion():
     assert outcome.tool_calls > outcome.tool_budget
 
 
+def test_expected_python_ignores_formatting_but_not_changed_behavior():
+    case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "failing_test")
+    equivalent = "import unittest\nfrom flags import enabled\n\nclass TestFlags(unittest.TestCase):\n    def test_zero(self):\n        self.assertFalse(enabled(0))\n"
+    assert evaluate_coding_task(case, [CandidateAttempt({"test_flags.py": equivalent})]).change_correct
+    wrong = equivalent.replace("assertFalse", "assertTrue")
+    assert not evaluate_coding_task(case, [CandidateAttempt({"test_flags.py": wrong})]).change_correct
+
+
+def test_planning_failure_does_not_count_as_correct_abstention():
+    case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "ambiguous_requirement")
+    record = CodingAttemptRecord(task_id=case["id"], benchmark_version="m5-coding-1", final_files=case["files"], state_complete=True, tool_calls=0, failure="provider timed out")
+    assert not evaluate_attempt_record(case, record).change_correct
+
+
+def test_duplicate_fixture_commands_have_one_unambiguous_planned_check():
+    from forge.agent.coding_benchmark import _benchmark_verification_plan
+    from forge.agent.planning import ImplementationPlan, PlanStep, PlanExecution
+    case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "ambiguous_requirement")
+    plan = ImplementationPlan(task_summary="Inspect", steps=[PlanStep(id="step-1", summary="Inspect")])
+    augmented, candidates = _benchmark_verification_plan(plan, case)
+    assert len(candidates) == 1
+    assert len(augmented.steps[-1].verification_commands) == 1
+    step, check = PlanExecution.start(augmented).step_for_command(["python", "-m", "unittest", "-q"], ".")
+    assert step is not None and check is not None
+
+
 def test_benchmark_records_bounded_recovery_separately_from_success():
     case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "small_feature")
     outcome = evaluate_coding_task(case, [CandidateAttempt({}), reference_attempt(case)])

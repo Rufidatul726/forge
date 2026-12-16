@@ -25,6 +25,7 @@ def run(coro):
 def plan_json(path: str = "app.py") -> str:
     return f'''{{
       "task_summary": "Add a greeting option.",
+      "missing_information": [], "decision": "proceed", "clarification_question": "",
       "requirements": ["Preserve the existing command."],
       "acceptance_criteria": ["The existing test continues to pass."],
       "repository_findings": [{{"kind": "observed", "detail": "Command is defined here.", "path": "{path}", "symbol": "greet", "evidence": ["def greet"]}}],
@@ -69,7 +70,8 @@ def test_grounded_plan_schema_limits_evidence_paths_symbols_and_candidates():
         {"app.py": {"greet"}, "test_app.py": set()},
         ["candidate-1"],
     )
-    observed, test_file, unsupported = schema["properties"]["repository_findings"]["items"]["anyOf"]
+    proceed, clarify = schema["anyOf"]
+    observed, test_file, unsupported = proceed["properties"]["repository_findings"]["items"]["anyOf"]
     assert observed["properties"]["path"]["enum"] == ["app.py"]
     assert observed["properties"]["evidence"]["items"]["enum"] == ["def greet(name: str) -> str:"]
     assert observed["properties"]["symbol"]["enum"] == ["greet"]
@@ -85,11 +87,23 @@ def test_grounded_plan_schema_limits_evidence_paths_symbols_and_candidates():
     assert "acceptance_criteria" not in write_step
 
 
-def test_grounded_plan_schema_without_candidates_allows_only_write_steps():
+def test_grounded_plan_schema_branches_on_an_explicit_decision_before_any_step():
     schema = ImplementationPlan.grounded_output_schema({"app.py": ["def greet():"]}, ["app.py"], {"app.py": {"greet"}}, [])
-    step = schema["$defs"]["PlanStep"]
-    assert "anyOf" not in step
-    assert step["properties"]["verification_commands"]["maxItems"] == 0
+    proceed, clarify = schema["anyOf"]
+    for branch in (proceed, clarify):
+        order = list(branch["properties"])
+        # Decoding emits properties in order: the decision precedes every step.
+        assert order.index("missing_information") < order.index("decision") < order.index("steps")
+        assert set(branch["required"]) == set(branch["properties"])
+    assert proceed["properties"]["decision"]["enum"] == ["proceed"]
+    assert proceed["properties"]["missing_information"]["maxItems"] == 0
+    assert proceed["properties"]["clarification_question"]["enum"] == [""]
+    assert proceed["properties"]["steps"]["minItems"] == 1
+    assert schema["$defs"]["PlanStep"]["properties"]["verification_commands"]["maxItems"] == 0
+    assert clarify["properties"]["decision"]["enum"] == ["clarify"]
+    assert clarify["properties"]["missing_information"]["minItems"] == 1
+    assert clarify["properties"]["clarification_question"]["minLength"] == 1
+    assert clarify["properties"]["steps"]["maxItems"] == 0
 
 
 def test_plan_resolves_verification_candidate_id_to_exact_command():
@@ -166,10 +180,12 @@ def test_prepare_plan_uses_repository_context_and_repairs_once(tmp_path):
     assert not provider.requests[0].tools
     assert provider.requests[0].max_tokens == 2048
     schema = provider.requests[0].response_schema
-    finding_options = schema["properties"]["repository_findings"]["items"]["anyOf"]
+    proceed, clarify = schema["anyOf"]
+    finding_options = proceed["properties"]["repository_findings"]["items"]["anyOf"]
     assert finding_options[0]["properties"]["path"]["enum"] == ["app.py"]
     assert finding_options[0]["properties"]["evidence"]["items"]["enum"] == ["def greet():", "return 'hello'"]
-    assert set(schema["required"]) == set(schema["properties"])
+    assert set(proceed["required"]) == set(proceed["properties"])
+    assert clarify["properties"]["steps"]["maxItems"] == 0
     assert "Add a greeting option" in provider.requests[0].messages[-1].content
     assert "every criterion is owned by an appropriate step" in provider.requests[0].messages[-1].content
     assert "bind that candidate to the relevant criterion" in provider.requests[0].messages[-1].content
@@ -478,8 +494,10 @@ def test_command_outcome_preserves_failure_and_denial(tmp_path):
 
         async def generate(self, request):
             self.turn += 1
-            if self.turn <= 2:
+            if self.turn == 1:
                 return GenerationResult(model=request.model, tool_calls=[ToolCall(name="run_command", arguments={"argv": ["python", "-c", "import sys; print('failure detail'); sys.exit(3)"]})])
+            if self.turn == 2:
+                return GenerationResult(model=request.model, tool_calls=[ToolCall(name="run_command", arguments={"argv": ["python", "-c", "print('second check')"]})])
             return GenerationResult(model=request.model, content="Commands reported.")
 
     decisions = iter([True, False])
@@ -556,12 +574,14 @@ def test_command_retry_limit_stops_following_tools_in_same_batch(tmp_path):
         AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Run checks")]),
         approve_write=lambda _: True, approve_command=lambda _: True,
     ))
-    assert runner.calls == 2
-    assert result.recovery_limit_reached
-    assert result.tool_outcomes[2].command_status == "recovery_limit"
+    # The failed command is not re-run on unchanged files; a second repeat
+    # stops the task and the rest of the batch is not executed.
+    assert runner.calls == 1
+    assert [outcome.command_status for outcome in result.tool_outcomes[:3]] == ["nonzero_exit", "repeat_blocked", "repeat_blocked"]
+    assert result.stop_reason == "repeated_failed_check"
     assert not result.tool_outcomes[3].ok
     assert not (tmp_path / "unexpected.py").exists()
-    assert "verification may be unresolved" in result.generation.content
+    assert "Verification failed; the task is not complete." in result.generation.content
 
 
 def test_planned_report_distinguishes_actual_commands_and_unconfirmed_checks():
@@ -600,7 +620,10 @@ def test_bound_verification_records_the_exact_command_result_against_its_criteri
     plan = ImplementationPlan(
         task_summary="Fix",
         acceptance_criteria=["Tests pass"],
-        steps=[PlanStep(id="step-1", summary="Edit", paths=["app.py"], acceptance_criteria=["Tests pass"], verification_commands=[check])],
+        steps=[
+            PlanStep(id="step-1", summary="Edit", paths=["app.py"], acceptance_criteria=["Tests pass"], verification_commands=[check]),
+            PlanStep(id="step-2", summary="Adjust the test", paths=["test_app.py"]),
+        ],
     )
 
     class Runner:
@@ -617,7 +640,8 @@ def test_bound_verification_records_the_exact_command_result_against_its_criteri
             calls = {
                 1: ToolCall(name="write_file", arguments={"path": "app.py", "content": "after\n"}),
                 2: ToolCall(name="run_command", arguments={"argv": check.argv, "cwd": "."}),
-                3: ToolCall(name="run_command", arguments={"argv": check.argv, "cwd": "."}),
+                3: ToolCall(name="write_file", arguments={"path": "test_app.py", "content": "def test_app(): assert True\n"}),
+                4: ToolCall(name="run_command", arguments={"argv": check.argv, "cwd": "."}),
             }
             return GenerationResult(model="test", tool_calls=[calls[self.turn]]) if self.turn in calls else GenerationResult(model="test", content="Done")
 

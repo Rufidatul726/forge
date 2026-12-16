@@ -19,6 +19,7 @@ from forge.providers.models import ChatMessage, GenerationResult
 def make_plan(requirements, path="app.py"):
     return json.dumps({
         "task_summary": "Update greeting",
+        "missing_information": [], "decision": "proceed", "clarification_question": "",
         "requirements": requirements,
         "acceptance_criteria": ["Greeting behavior remains compatible"],
         "repository_findings": [],

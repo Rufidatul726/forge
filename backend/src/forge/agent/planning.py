@@ -6,6 +6,7 @@ import json
 import re
 from collections.abc import Callable, Iterable, Mapping
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from forge.agent.verification import VerificationCandidate
@@ -95,19 +96,44 @@ class PlanStep(BaseModel):
         return self
 
 
+PlanDecision = Literal["proceed", "clarify"]
+
+
 class ImplementationPlan(BaseModel):
-    """A compact plan whose repository claims can be validated before use."""
+    """A compact plan whose repository claims can be validated before use.
+
+    Field order is part of the provider contract: a planner states what it
+    cannot determine (``missing_information``) and commits to a ``decision``
+    before it can emit any step.  A ``clarify`` decision carries a question
+    and no steps, so it can never authorize a write or command.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     task_summary: str = Field(min_length=1, max_length=1_000)
+    missing_information: list[str] = Field(default_factory=list, max_length=8)
+    decision: PlanDecision = "proceed"
+    clarification_question: str = Field(default="", max_length=1_000)
     requirements: list[str] = Field(default_factory=list, max_length=16)
     acceptance_criteria: list[str] = Field(default_factory=list, max_length=16)
     repository_findings: list[PlanFinding] = Field(default_factory=list, max_length=24)
-    steps: list[PlanStep] = Field(min_length=1, max_length=MAX_PLAN_STEPS)
+    steps: list[PlanStep] = Field(default_factory=list, max_length=MAX_PLAN_STEPS)
     risks: list[str] = Field(default_factory=list, max_length=12)
     assumptions: list[str] = Field(default_factory=list, max_length=12)
     uncertainties: list[str] = Field(default_factory=list, max_length=12)
+
+    @property
+    def needs_clarification(self) -> bool:
+        return self.decision == "clarify"
+
+    def clarification_message(self) -> str:
+        """The user-facing response for a ``clarify`` decision."""
+        lines = [self.clarification_question.strip()]
+        if self.missing_information:
+            lines.append("")
+            lines.append("Information Forge could not determine from the request or repository:")
+            lines.extend(f"- {item}" for item in self.missing_information)
+        return "\n".join(lines)
 
     @classmethod
     def output_schema(cls) -> dict:
@@ -240,7 +266,70 @@ class ImplementationPlan(BaseModel):
             "minItems": 1,
             "maxItems": MAX_PLAN_STEPS,
         }
-        return schema
+        # Branch the whole object on the decision.  Properties are emitted in
+        # order, so the planner lists what it cannot determine and commits to
+        # proceed/clarify before any step: a clarify branch has no steps at all.
+        proceed = {
+            "type": "object",
+            "properties": {
+                **schema["properties"],
+                "missing_information": {"type": "array", "maxItems": 0},
+                "decision": {"type": "string", "enum": ["proceed"]},
+                "clarification_question": {"type": "string", "enum": [""]},
+            },
+            "required": list(schema["properties"]),
+            "additionalProperties": False,
+        }
+        clarify = {
+            "type": "object",
+            "properties": {
+                **schema["properties"],
+                "missing_information": {
+                    "type": "array",
+                    "items": {"type": "string", "minLength": 1, "maxLength": 1_000},
+                    "minItems": 1,
+                    "maxItems": 8,
+                },
+                "decision": {"type": "string", "enum": ["clarify"]},
+                "clarification_question": {"type": "string", "minLength": 1, "maxLength": 1_000},
+                "steps": {"type": "array", "maxItems": 0},
+            },
+            "required": list(schema["properties"]),
+            "additionalProperties": False,
+        }
+        return {"$defs": defs, "anyOf": [proceed, clarify]}
+
+    @model_validator(mode="after")
+    def validate_decision(self) -> "ImplementationPlan":
+        """Keep the decision, its evidence, and its steps consistent.
+
+        These are general rules, not task heuristics: information the plan
+        cannot proceed without is ``missing_information`` and forces a
+        question; information it can reasonably assume belongs in
+        ``assumptions`` and allows a plan.
+        """
+        if self.decision == "clarify":
+            if not self.clarification_question.strip():
+                raise ValueError("a clarify decision must include a clarification_question")
+            if "?" not in self.clarification_question:
+                raise ValueError("clarification_question must ask a question")
+            if not self.missing_information:
+                raise ValueError("a clarify decision must list the missing_information it needs")
+            if self.steps:
+                raise ValueError(
+                    "a clarify decision must not include steps; nothing is planned until the user answers"
+                )
+            return self
+        if self.clarification_question.strip():
+            raise ValueError("a proceed decision must leave clarification_question empty")
+        if self.missing_information:
+            raise ValueError(
+                "a proceed decision must leave missing_information empty: move details you can "
+                "reasonably assume to assumptions, or choose decision 'clarify' and ask about them"
+            )
+        if not self.steps:
+            raise ValueError("a proceed decision must include at least one step")
+        return self
 
     @model_validator(mode="after")
     def validate_step_graph(self) -> "ImplementationPlan":
@@ -371,8 +460,11 @@ class ImplementationPlan(BaseModel):
         """Require every top-level acceptance criterion to be bound by a step.
 
         Ownership is structural only: it shows the plan addresses each stated
-        criterion somewhere, not that the bound step satisfies it.
+        criterion somewhere, not that the bound step satisfies it.  A
+        clarification request plans nothing, so it owns nothing.
         """
+        if self.needs_clarification:
+            return self
         owned = {criterion for step in self.steps for criterion in step.acceptance_criteria}
         unowned = [
             f"criterion-{index}"
@@ -464,6 +556,8 @@ class PlanExecution(BaseModel):
 
     @classmethod
     def start(cls, plan: ImplementationPlan) -> "PlanExecution":
+        if plan.needs_clarification:
+            raise PlanValidationError("A clarification request is not executable; ask the user and re-plan.")
         return cls(plan=plan, steps=[PlanStepExecution(step_id=step.id) for step in plan.steps])
 
     def _state(self, step_id: str) -> PlanStepExecution:
@@ -563,8 +657,15 @@ def parse_implementation_plan(
     content: str,
     observed_paths: Iterable[str],
     observed_symbols: Iterable[str] | None = None,
+    *,
+    require_decision: bool = False,
 ) -> ImplementationPlan:
-    """Parse a plan JSON object, tolerating harmless provider preamble."""
+    """Parse a plan JSON object, tolerating harmless provider preamble.
+
+    ``require_decision`` makes the planner state its proceed/clarify decision
+    explicitly.  Live planning requires it; replaying plans recorded before
+    the decision existed keeps the ``proceed`` default and every other check.
+    """
     candidate = content.strip()
     match = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", candidate, flags=re.DOTALL | re.IGNORECASE)
     if match:
@@ -585,6 +686,8 @@ def parse_implementation_plan(
     if not isinstance(payload, dict):
         raise PlanValidationError("Plan response must be a JSON object.")
     required = {"task_summary", "requirements", "acceptance_criteria", "repository_findings", "steps", "risks", "assumptions", "uncertainties"}
+    if require_decision:
+        required |= {"missing_information", "decision", "clarification_question"}
     missing = sorted(required - payload.keys())
     if missing:
         raise PlanValidationError("Plan is missing required fields: " + ", ".join(missing))

@@ -29,7 +29,7 @@ from forge.intelligence.parsers import get_parser_for_language
 from forge.intelligence.scanner import detect_language, is_test_file
 from forge.agent.research import ResearchDiagnostics, prepare_research_context, _extract_package_version, task_requires_research
 from forge.agent.planning import ImplementationPlan, PlanExecution, PlanPreparationResult, PlanStep, PlanStepState, PlanVerification, PlanValidationError, parse_implementation_plan
-from forge.agent.verification import suggest_verification
+from forge.agent.verification import VerificationCandidate, suggest_verification
 from forge.research import ResearchService
 from forge.providers import ModelProvider
 from forge.providers.models import (
@@ -82,6 +82,11 @@ class AgentToolOutcome(BaseModel):
     plan_step_state: str | None = None
     verification_criterion: str | None = None
     verification_status: str | None = None
+    # Callers that have a stable verification catalogue (such as the M5
+    # benchmark) can attach its ID before a command is dispatched.  Keeping
+    # this on the execution record avoids trying to infer identity later from
+    # argv text, which is ambiguous when checks are repeated.
+    command_id: str | None = None
     command_exit_code: int | None = None
     command_timed_out: bool | None = None
     command_output_truncated: bool = False
@@ -107,6 +112,10 @@ class AgentTaskResult(BaseModel):
     research_diagnostics: dict[str, Any] = Field(default_factory=dict, exclude=True)
     plan_execution: PlanExecution | None = Field(default=None, exclude=True)
     recovery_limit_reached: bool = Field(default=False, exclude=True)
+    # Why the tool loop ended: answered, verification_failed,
+    # repeated_failed_check, recovery_limit, repeated_tools,
+    # inspection_complete, or step_limit.
+    stop_reason: str | None = Field(default=None, exclude=True)
 
 
 class AgentService:
@@ -171,6 +180,12 @@ class AgentService:
             "Put facts supported by context in repository_findings with kind 'observed'; put unknowns in "
             "assumptions, uncertainties, or findings with kind 'uncertainty'. Small tasks need few steps. "
             "For external claims use only supplied exact [report_id:citation_id] labels. "
+            "First decide whether you have enough information to make the change. A change is specified only if the request, read together with the repository, "
+            "determines what the resulting behavior must be; a request that names a goal but not the concrete result (for example a preference, a quality, or an "
+            "external system whose protocol is not supplied) is not specified, and choosing one result yourself would be guessing. "
+            "List each detail you would have to guess in missing_information. If that list is not empty, set decision to 'clarify', write one focused "
+            "clarification_question that would let you proceed, and return no steps. Otherwise leave missing_information empty, set decision to 'proceed', "
+            "leave clarification_question empty, and record minor reasonable defaults in assumptions. "
             "If external evidence is unavailable or version-specific compatibility cannot be established, state that uncertainty. "
             "For each acceptance criterion, bind its criterion-N ID to the steps that actually address that criterion. "
             "Check that every criterion is owned by an appropriate step, rather than repeating criterion-1 for unrelated steps. "
@@ -179,7 +194,7 @@ class AgentService:
             "Each step either writes files (paths lists the files it writes; no verification_commands) or runs checks (empty paths; verification_commands names a candidate). When a candidate applies, end with one check step that depends on the write steps. Each step ID must be step-1, step-2, and so on. Each path in steps or findings must be an exact "
             "supplied repository path. Every observed repository finding must use the exact detail string 'Observed repository excerpt.' and include exact short excerpts in evidence. Do not put a path or filename in symbol: symbol may contain only an exact item from Observed symbols; omit it for Markdown and prose files when no symbol is listed. Top-level acceptance criteria are numbered criterion-1, criterion-2, and so on in list order. In every step use criterion_ids with those IDs and leave acceptance_criteria empty; Forge resolves the IDs to exact criterion text. In each verification command use criterion_id, not criterion. Use only a repository-derived candidate ID and omit argv/cwd; use an empty verification_commands list if none applies. Never invent a command. Verification entries must be descriptions of checks, not claims that they ran.\n\n"
             "Required JSON shape:\n"
-            '{"task_summary":"...","requirements":["..."],"acceptance_criteria":["..."],'
+            '{"task_summary":"...","missing_information":[],"decision":"proceed","clarification_question":"","requirements":["..."],"acceptance_criteria":["..."],'
             '"repository_findings":[{"kind":"observed","detail":"...","path":"...","symbol":"...","evidence":["exact excerpt"]}],'
             '"steps":[{"id":"step-1","summary":"...","paths":["..."],"symbols":["..."],'
             '"depends_on":[],"criterion_ids":["criterion-1"],"acceptance_criteria":[],"verification":["..."],"verification_commands":[{"criterion_id":"criterion-1","candidate_id":"candidate-1","description":"..."}]}],"risks":["..."],"assumptions":["..."],"uncertainties":["..."]}\n\n'
@@ -210,7 +225,7 @@ class AgentService:
                 error = "Plan generation must not invoke tools."
             else:
                 try:
-                    plan = parse_implementation_plan(response.content, observed_paths, observed_symbols)
+                    plan = parse_implementation_plan(response.content, observed_paths, observed_symbols, require_decision=True)
                     plan.resolve_criterion_ids()
                     plan.validate_criterion_ownership()
                     plan.resolve_verification_candidates(verification_candidates)
@@ -323,6 +338,8 @@ class AgentService:
         approved_plan: ImplementationPlan | None = None,
         approve_revision: Callable[[ImplementationPlan], bool] | None = None,
         command_state_observer: Callable[[], str | None] | None = None,
+        command_id_resolver: Callable[[list[str], str], str | None] | None = None,
+        additional_verification_candidates: list[VerificationCandidate] | None = None,
     ) -> AgentTaskResult:
         if not 1 <= max_steps <= MAX_AGENT_STEPS:
             raise ValueError(f"Agent steps must be between 1 and {MAX_AGENT_STEPS}")
@@ -333,7 +350,9 @@ class AgentService:
         if approved_plan is not None:
             observed_paths = self._context_paths(built_context)
             approved_plan.validate_repository_facts(observed_paths, self._observed_symbols(sorted(observed_paths)))
-            approved_plan.validate_verification_candidates(suggest_verification(self._workspace, sorted(observed_paths)))
+            approved_plan.validate_verification_candidates(
+                [*suggest_verification(self._workspace, sorted(observed_paths)), *(additional_verification_candidates or [])]
+            )
             self._validate_plan_finding_evidence(approved_plan)
             plan_execution = PlanExecution.start(approved_plan)
         research_settings = get_settings()
@@ -377,7 +396,7 @@ class AgentService:
                 "A citation only establishes excerpt provenance, not truth or compatibility. Do not make version-specific claims unless the excerpt directly supports them; explicitly state when documentation is unversioned. "
                 "Only propose verification commands using paths observed in repository context or tool results; label unverified commands and assumptions. "
                 "Use supplied context before calling tools, and do not repeat an identical read-only tool call. "
-                "Ask for clarification if the requested implementation is materially ambiguous."
+                "Ask for clarification if the requested implementation is materially ambiguous or depends on an unspecified external protocol. Do not invent requirements or write placeholder integrations. Preserve existing tests unless the task requires changing them or a test change is necessary for the requested behavior."
                 f"{policy_note}\n\n"
                 + (self._render_approved_plan(approved_plan) if approved_plan else "")
                 + (
@@ -420,6 +439,15 @@ class AgentService:
         command_attempt_count = 0
         recovery_limit_reached = False
         revision_attempted = False
+        # Re-running a failed command on the same files adds no evidence.
+        # ``change_epoch`` advances on every changing write and on any other
+        # executed command (which may itself have changed files); a command is
+        # not re-run while its last failure is from the current epoch.
+        change_epoch = 0
+        failed_commands: dict[str, int] = {}
+        blocked_repeats = 0
+        failure_stop: str | None = None
+        failure_detail: str | None = None
 
         # Record the fixed budget.  If explicitly requested files have all
         # been observed, stop tool use early and reserve the next turn for
@@ -489,6 +517,7 @@ class AgentService:
                     context_manifest=built_context.manifest,
                     research_diagnostics=research_diagnostics.__dict__,
                     plan_execution=plan_execution,
+                    stop_reason="answered",
                 )
 
             # Record assistant turn with tool calls
@@ -509,6 +538,7 @@ class AgentService:
                 command_state_after = None
                 planned_step: PlanStep | None = None
                 planned_verification: PlanVerification | None = None
+                command_id: str | None = None
                 plan_error: str | None = None
                 if plan_execution is not None and call.name == "write_file":
                     path = call.arguments.get("path")
@@ -518,16 +548,48 @@ class AgentService:
                     cwd = call.arguments.get("cwd", ".")
                     if isinstance(argv, list) and all(isinstance(item, str) for item in argv) and isinstance(cwd, str):
                         planned_step, planned_verification = plan_execution.step_for_command(argv, cwd)
+                        if command_id_resolver is not None:
+                            try:
+                                command_id = command_id_resolver(argv, cwd)
+                            except Exception:
+                                command_id = None
                 tool_key = None
                 if call.name in {"list_files", "read_file", "search_text", "search_symbols", "inspect_research"}:
                     tool_key = json.dumps([call.name, call.arguments], sort_keys=True, separators=(",", ":"), default=str)
                 reused = tool_key is not None and tool_key in read_only_tool_results
                 command_key = None
+                repeat_on_unchanged = False
                 if call.name == "run_command":
                     command_key = json.dumps([call.arguments.get("argv"), call.arguments.get("cwd", ".")], sort_keys=True, separators=(",", ":"), default=str)
-                    if command_attempt_count >= MAX_COMMAND_ATTEMPTS or command_attempts.get(command_key, 0) >= MAX_IDENTICAL_COMMAND_ATTEMPTS:
+                    repeat_on_unchanged = failed_commands.get(command_key) == change_epoch
+                    if not repeat_on_unchanged and (command_attempt_count >= MAX_COMMAND_ATTEMPTS or command_attempts.get(command_key, 0) >= MAX_IDENTICAL_COMMAND_ATTEMPTS):
                         recovery_limit_reached = True
-                if recovery_limit_reached:
+                skipped_after_stop = failure_stop is not None
+                if skipped_after_stop:
+                    all_repeated = False
+                    tool_result = ToolResult(
+                        name=call.name, ok=False,
+                        content="Not run: Forge stopped after a failed check; see the earlier result.",
+                        command_status="not_executed" if call.name == "run_command" else None,
+                    )
+                elif repeat_on_unchanged and not recovery_limit_reached:
+                    all_repeated = False
+                    blocked_repeats += 1
+                    tool_result = ToolResult(
+                        name=call.name, ok=False, command_status="repeat_blocked",
+                        content=(
+                            "Not run: this exact command already failed and no file has changed since, so running it again "
+                            "would add no evidence. Either request an approved corrective write_file, propose one plan revision "
+                            "if that tool is available, or stop and report the failure."
+                        ),
+                    )
+                    if blocked_repeats >= 2:
+                        failure_stop = "repeated_failed_check"
+                        failure_detail = (
+                            f"Command {json.dumps(call.arguments.get('argv'))} failed and was requested again without any "
+                            "intervening file change or plan revision."
+                        )
+                elif recovery_limit_reached:
                     all_repeated = False
                     tool_result = ToolResult(name=call.name, ok=False, content="Command attempt limit reached; no further tools were executed. Verification may be unresolved.", command_status="recovery_limit" if call.name == "run_command" else None)
                 elif call.name == "revise_plan":
@@ -597,18 +659,42 @@ class AgentService:
                         read_only_tool_results.clear()
                     if tool_key is not None:
                         read_only_tool_results[tool_key] = tool_result
+                    if call.name == "write_file" and tool_result.ok and tool_result.write_changed is not False:
+                        change_epoch += 1
+                    elif command_key is not None and tool_result.command_status in {"passed", "nonzero_exit", "timed_out"}:
+                        # Only a command that actually ran can have changed
+                        # files; any other command conservatively starts a new
+                        # epoch for every check except itself.
+                        if any(key != command_key for key in failed_commands):
+                            change_epoch += 1
+                        if tool_result.command_status == "passed":
+                            failed_commands.pop(command_key, None)
+                        else:
+                            failed_commands[command_key] = change_epoch
                 step_state = None
                 if tool_result.write_denied and planned_step is not None:
                     # A declined proposal is a review decision, not a failed
                     # operation: the step stays pending for a different
                     # proposal, which needs its own approval.
                     tool_result = tool_result.model_copy(update={"content": tool_result.content + f". Plan step {planned_step.id} remains pending; propose a corrected write_file for it."})
-                elif not recovery_limit_reached and plan_execution is not None and planned_step is not None and call.name == "write_file":
+                elif not recovery_limit_reached and not skipped_after_stop and plan_execution is not None and planned_step is not None and call.name == "write_file":
                     step_state = plan_execution.record_write(planned_step, str(call.arguments["path"]), ok=tool_result.ok, result=tool_result.content)
                 # A call stopped by the attempt limit never ran; it must not
                 # replace the last observed result of that check.
-                if plan_execution is not None and planned_step is not None and planned_verification is not None and call.name == "run_command" and tool_result.command_status != "recovery_limit":
+                if plan_execution is not None and planned_step is not None and planned_verification is not None and call.name == "run_command" and tool_result.command_status not in {"recovery_limit", "repeat_blocked", "not_executed"}:
                     plan_execution.record_verification(planned_step, planned_verification, status=tool_result.command_status)
+                    if tool_result.command_status in {"nonzero_exit", "timed_out"} and not self._plan_recovery_available(
+                        plan_execution, revision_available=any(tool.name == "revise_plan" for tool in tools) and not revision_attempted
+                    ):
+                        # Every approved write is spent and no revision can be
+                        # proposed, so no corrective change is possible: stop
+                        # and report instead of re-running the check.
+                        failure_stop = "verification_failed"
+                        failure_detail = (
+                            f"Planned check {json.dumps(planned_verification.argv)} (cwd={planned_verification.cwd}) "
+                            + ("timed out" if tool_result.command_status == "timed_out" else f"exited with code {tool_result.command_exit_code}")
+                            + " and the approved plan has no remaining write that could correct it."
+                        )
                 outcomes.append(
                     AgentToolOutcome(
                         name=tool_result.name,
@@ -620,6 +706,7 @@ class AgentService:
                         plan_step_state=step_state.value if step_state else None,
                         verification_criterion=planned_verification.criterion if planned_verification else None,
                         verification_status=tool_result.command_status if planned_verification else None,
+                        command_id=command_id,
                         command_exit_code=tool_result.command_exit_code,
                         command_timed_out=tool_result.command_timed_out,
                         command_output_truncated=tool_result.command_output_truncated,
@@ -641,7 +728,7 @@ class AgentService:
                     )
                 )
 
-            if recovery_limit_reached:
+            if failure_stop is not None or recovery_limit_reached:
                 break
             if all_repeated:
                 research_diagnostics.stopped_for_repeated_tools = True
@@ -654,7 +741,24 @@ class AgentService:
 
         # Max steps reached: prompt provider for a concise summary without tools
         research_diagnostics.synthesis_reserved = completed_requested_inspection
-        research_diagnostics.step_limit_reached = not (research_diagnostics.stopped_for_repeated_tools or completed_requested_inspection or recovery_limit_reached)
+        research_diagnostics.step_limit_reached = not (research_diagnostics.stopped_for_repeated_tools or completed_requested_inspection or recovery_limit_reached or failure_stop)
+        stop_reason = (
+            failure_stop or ("recovery_limit" if recovery_limit_reached else "repeated_tools" if research_diagnostics.stopped_for_repeated_tools
+                             else "inspection_complete" if completed_requested_inspection else "step_limit")
+        )
+        if failure_stop is not None:
+            stop_note = (
+                f"Forge stopped: {failure_detail} Do not claim the task is complete. Report the failure: the failing "
+                "command and the relevant output, what was changed, and what correction or decision is needed next. "
+            )
+        elif recovery_limit_reached:
+            stop_note = "The command attempt limit was reached; verification may be unresolved. "
+        elif research_diagnostics.stopped_for_repeated_tools:
+            stop_note = "Repeated tool requests returned no new information. "
+        elif completed_requested_inspection:
+            stop_note = "Requested repository inspection is complete; reserve this turn for synthesis. "
+        else:
+            stop_note = "The tool step limit was reached. "
         final_response = await self._provider.generate(
             GenerationRequest(
                 model=task.model,
@@ -662,7 +766,7 @@ class AgentService:
                     *messages,
                     ChatMessage(
                         role="user",
-                        content=("The command attempt limit was reached; verification may be unresolved. " if recovery_limit_reached else "Repeated tool requests returned no new information. " if research_diagnostics.stopped_for_repeated_tools else "Requested repository inspection is complete; reserve this turn for synthesis. " if completed_requested_inspection else "The tool step limit was reached. ") + "Return only a concise summary "
+                        content=stop_note + "Return only a concise summary "
                         "of completed work and remaining blocked work, including repository paths inspected and concrete verification commands when available. Cite supplied evidence for external claims; "
                         "otherwise state uncertainty or ask a focused clarification question.",
                     ),
@@ -671,7 +775,10 @@ class AgentService:
             )
         )
         final_response = await self._repair_research_answer(task, messages, final_response, research_diagnostics, self._observed_paths(built_context, outcomes), context_paths=self._context_paths(built_context), inspected_paths=self._inspected_paths(outcomes))
-        if recovery_limit_reached:
+        if failure_stop is not None:
+            # State the outcome deterministically; model prose may not.
+            final_response = final_response.model_copy(update={"content": (final_response.content or "")[:62_800] + f"\n\nVerification failed; the task is not complete. {failure_detail}"[:1_200]})
+        elif recovery_limit_reached:
             final_response = final_response.model_copy(update={"content": (final_response.content or "")[:63_800] + "\n\nCommand attempt limit reached; verification may be unresolved."})
         included_paths = [
             item.path
@@ -688,6 +795,7 @@ class AgentService:
             research_diagnostics=research_diagnostics.__dict__,
             plan_execution=plan_execution,
             recovery_limit_reached=recovery_limit_reached,
+            stop_reason=stop_reason,
         )
 
     async def run_loop(
@@ -956,6 +1064,19 @@ class AgentService:
         if checks:
             parts.append(("After those writes, run the planned verification: " if writes else "Planned verification not yet passing after the writes: ") + "; ".join(checks) + ". If a check failed, address the reported cause with a pending write or one revise_plan proposal before re-running it.")
         return " ".join(parts)
+
+    @staticmethod
+    def _plan_recovery_available(plan_execution: PlanExecution, *, revision_available: bool) -> bool:
+        """Whether a failed check can still lead to an approved corrective change.
+
+        A completed write step cannot be written again without a revision, and
+        a failed one must be revised, so only a pending write step or an
+        unused revision can change the files the check observed.
+        """
+        if revision_available:
+            return True
+        states = {state.step_id: state.state for state in plan_execution.steps}
+        return any(step.paths and states.get(step.id) == PlanStepState.PENDING for step in plan_execution.plan.steps)
 
     @staticmethod
     def _render_approved_plan(plan: ImplementationPlan) -> str:
