@@ -2,10 +2,36 @@
 
 ## Status
 
-The M5 gate is met (see [Completion gate](#completion-gate)). The evaluation
-machinery is validated. Real provider-backed results, independently verified,
-are recorded below. Those results are **modest** (best: 4/9) and vary
-noticeably between runs. This document reports them as measured.
+The M5 baseline is implemented and has live, independently verified provider
+evidence. M5.1 is not complete. Provider failure taxonomy, bounded retry
+preservation, the versioned expanded benchmark, and live Gemini/Qwen recovery
+evidence are still completion-gated work. The measured baseline remains modest
+(best: 4/9) and varies noticeably between runs.
+
+## Hosted CI evidence
+
+GitHub Actions run **#63**
+([49827505912](https://github.com/Rufidatul726/forge/actions/runs/49827505912))
+passed on 2026-12-16 at commit `233a4c7a49aa0429d56d6dc04db6cc75d13811b9`.
+All four jobs passed: Ubuntu backend, Windows backend, frontend, and
+`docker-integration`.
+
+This is implemented-CI evidence only. It does not establish live model
+availability, provider success, coding quality, or M5.1 completion. Docker CI
+also does not replace independent live snapshot verification.
+
+## Dataset versions
+
+- `m5-coding-1` is preserved at
+  `backend/src/forge/agent/benchmarks/m5_coding_v1.json`.
+  `sha256:3e3daabd1a38972a3701f5720bc7791b21a3bb4cb3b0ec6a85ac4b046fd95bae`
+- `m5-coding-2` is the current 12-task benchmark at
+  `backend/src/forge/agent/benchmarks/m5_coding.json`.
+  `sha256:b527163a399dcc6979c325cda94b76b829378f69d98bd6472af5686609cd2b5c`
+
+The v1 archive preserves historical report compatibility. Comparison remains
+blocked when dataset version/checksum, task set, evaluation basis, execution
+limits, or verifier image digest differ.
 
 ## Five kinds of validation (do not conflate them)
 
@@ -238,8 +264,15 @@ and 0–2/9. Single-run scores are therefore noisy, and no ranking finer than
 
 ### Earlier reports (prior commits, kept for provenance)
 
-- `m5-live-gemini-3.1-flash-lite.json` (Forge `7316e19`, default budget):
-  4/9 independently verified, with one planning failure.
+- `m5-live-gemini-3.1-flash-lite.json`: re-run at clean Forge `233a4c7`
+  with Gemini's default per-request timeout. 4/9 independently verified, with
+  2 provider timeouts (`multi_file`, `ambiguous_requirement`). The report
+  records `provider_timeout_seconds: null`; the timeout actually applied was
+  the fixed 30 s. That recording gap is fixed in `65a3bd8`. Because this report
+  has a different timeout from the 120 s Ollama reports,
+  `compare-coding-reports` correctly marks them incompatible. The earlier
+  `7316e19` Gemini report (also 4/9, with one planning failure) is kept in
+  `m5-runs/earlier-7316e19/`.
 - `m5-live-openrouter-recursive-flint-v1.1-free.json` (`7316e19`): 0/9,
   because every request timed out.
 - `m5-live-qwen2.5-coder-7b.json` and `m5-live-granite4.1-3b-q4-0.json`
@@ -257,11 +290,15 @@ evidence for this stage.
   That is too few runs for confidence intervals.
 - Token usage is not available.
 - The verifier base image is identified but not digest-pinned.
-- The cloud reports (Gemini, OpenRouter) predate the behaviour/operational
+- A matched 120 s Gemini run is **not yet recorded**. At `b3fca53`, Gemini
+  intermittently rejected a mid-task request (HTTP error, cause not yet
+  identified). `run_live_coding_benchmark` catches provider errors only during
+  planning, so such a rejection aborts the whole evaluation instead of being
+  recorded as a failed attempt. This must be fixed before a matched cloud run.
+- The OpenRouter report predates the behaviour/operational
   metrics and the new `execution_limits.verification_timeout_seconds` field.
-  `compare-coding-reports` therefore marks them incompatible with the current
-  local reports, by design. Re-running them requires provider credentials and
-  possibly billing, so they were not re-run in this stage.
+  `compare-coding-reports` therefore marks it incompatible with the current
+  local reports, by design. It has not been re-run.
 - The isolation checks run on Linux/cgroup-v2 runners (CI) and Docker Desktop.
   Other container runtimes are untested.
 
@@ -310,8 +347,17 @@ Status of each criterion at the end of this stage:
 - [x] Ubuntu, Windows, frontend and Docker CI pass at `79ff8e3`.
 - [x] This document reflects the implementation and the measured results.
 
-Taken together, this meets the M5 gate as defined: the coding agent's
-performance has been **measured**, independently verified, under recorded and
-reproducible conditions. The measured performance is modest: at best 4/9 for a
-local 7B model, with high run-to-run variance. Improving that is future work,
-not part of this gate.
+The baseline gate criteria above are implemented and measured, with modest
+performance and high run-to-run variance. This does not complete M5.1:
+
+- [ ] Provider failures are classified across timeout, rate limit,
+  unavailable service, model, authentication/configuration, malformed
+  structured response, planning/schema validation, and agent execution.
+- [ ] Every transient retry is bounded, budgeted, jittered, and preserved.
+- [ ] `m5-coding-2` coverage and its checksum are used by live evaluations.
+- [ ] Recovery, provider availability, execution, and false-completion metrics
+  are complete for live reports.
+- [ ] Ollama Qwen and Gemini live runs use the same independent verifier and
+  comparable budgets, with every failed or incomplete attempt preserved.
+- [ ] Real-provider evidence and full post-change CI are recorded after these
+  capabilities are implemented.
