@@ -1,5 +1,6 @@
 import asyncio
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -255,3 +256,55 @@ def test_container_verification_runs_in_read_only_snapshot():
     record.final_files["calc.py"] = "open('/fixture/calc.py', 'w').write('tamper')\ndef double(value): return value * 2\n"
     outcome = verify_attempt_in_container(record)
     assert not outcome.acceptance_passed
+
+
+def _container_case(command: str) -> dict:
+    return {
+        "id": "container_case", "files": {"app.py": "VALUE = 1\n"},
+        "expected_files": {"app.py": "VALUE = 1\n"}, "allowed_modifications": [],
+        "forbidden_modifications": [], "supported_claims": [], "tool_budget": 1,
+        "acceptance_commands": [["{python}", "-c", command]],
+        "regression_commands": [["{python}", "-c", command]],
+    }
+
+
+@pytest.mark.skipif(os.environ.get("FORGE_M5_CONTAINER_TEST") != "1", reason="opt-in local Docker integration")
+def test_container_verification_covers_failure_timeout_snapshot_and_cleanup(monkeypatch):
+    from forge.agent.coding_benchmark import verify_attempt_in_container
+
+    dataset = load_coding_dataset()
+
+    def evaluate(case: dict, files: dict[str, str], timeout: float = 30):
+        monkeypatch.setattr("forge.agent.coding_benchmark.load_coding_dataset", lambda: {**dataset, "cases": [case]})
+        record = CodingAttemptRecord(task_id=case["id"], benchmark_version=dataset["version"], final_files=files, state_complete=True, tool_calls=0)
+        return verify_attempt_in_container(record, timeout_seconds=timeout, return_metadata=True)
+
+    ok = _container_case("from pathlib import Path; assert Path('app.py').read_text() == 'VALUE = 1\\n'")
+    outcome, metadata = evaluate(ok, dict(ok["files"]))
+    assert outcome.successful and metadata["image_digest"].startswith("sha256:")
+    assert metadata["network"] == "none" and metadata["read_only"] and not metadata["cleanup_failures"]
+
+    missing, _ = evaluate(ok, {})
+    extra, _ = evaluate(ok, {**ok["files"], "unexpected.py": "x = 1\n"})
+    assert not missing.change_correct and missing.missing_expected_files == ("app.py",)
+    assert not extra.scope_compliant and extra.unnecessary_files == ("unexpected.py",)
+
+    failed, _ = evaluate(_container_case("raise SystemExit(3)"), {"app.py": "VALUE = 1\n"})
+    timed_out, _ = evaluate(_container_case("import time; time.sleep(2)"), {"app.py": "VALUE = 1\n"}, timeout=0.05)
+    assert not failed.acceptance_passed and failed.acceptance_commands[0].status == "failed"
+    assert timed_out.acceptance_commands[0].status == "timed_out"
+
+    # The verifier's generated resources must be gone after both failure modes.
+    names = subprocess.run(["docker", "ps", "-a", "--format", "{{.Names}}"], capture_output=True, text=True, check=True).stdout
+    assert "forge-m5-stage-" not in names and "forge-m5-check-" not in names
+
+
+def test_container_verification_rejects_unmaterializable_and_unavailable_snapshots():
+    from forge.agent.coding_benchmark import verify_attempt_in_container
+    case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "bug_fix")
+    binary = CodingAttemptRecord(task_id=case["id"], benchmark_version="m5-coding-1", final_files={**case["files"], "payload.bin": "\0binary-sha256:abc"}, state_complete=True, tool_calls=0)
+    with pytest.raises(BenchmarkSafetyError):
+        verify_attempt_in_container(binary)
+    unavailable = CodingAttemptRecord(task_id=case["id"], benchmark_version="m5-coding-1", final_files=dict(case["files"]), state_complete=True, tool_calls=0)
+    with pytest.raises(RuntimeError, match="container image"):
+        verify_attempt_in_container(unavailable, base_image="forge-m5-image-that-does-not-exist:never")

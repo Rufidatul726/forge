@@ -62,6 +62,13 @@ regression checks. The report separately supplies planning, clarification,
 tool use, recovery, command/evidence coverage, agent/evaluator agreement,
 provider failures, timeouts, and per-task error details.
 
+The Docker-gated integration suite builds `forge-backend:latest` and covers a
+correct snapshot, an incorrect read-only mutation attempt, missing required
+files, unexpected files, process failure, timeout, binary snapshot rejection,
+absent-image handling, digest/limits provenance, and cleanup after success and
+failure. CI's `docker-integration` job runs it with
+`FORGE_M5_CONTAINER_TEST=1`.
+
 ## Actual results and limitations
 
 The checked-in `m5-qwen7b.json` / `.txt` record an Ollama

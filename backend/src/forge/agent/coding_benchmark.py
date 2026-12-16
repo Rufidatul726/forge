@@ -591,7 +591,13 @@ def verify_attempt_in_container(
     image_id = inspected.stdout.strip()
     if inspected.returncode != 0 or not image_id.startswith("sha256:") or len(image_id) != 71 or any(c not in "0123456789abcdef" for c in image_id[7:]):
         raise RuntimeError("A locally available container image is required")
-    config = subprocess.run(["docker", "image", "inspect", "--format", "{{json .Config}}", image_id], capture_output=True, text=True, timeout=15, check=False)
+    try:
+        config = subprocess.run(
+            ["docker", "image", "inspect", "--format", "{{json .Config}}", image_id],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("Could not inspect the verification image") from exc
     try:
         if config.returncode != 0 or json.loads(config.stdout).get("Volumes"):
             raise RuntimeError("The verification image must not declare volumes")
