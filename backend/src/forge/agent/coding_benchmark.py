@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 DATASET_PATH = Path(__file__).parent / "benchmarks" / "m5_coding.json"
 RECORD_VERSION = "m5-attempt-1"
 DEFAULT_COMMAND_TIMEOUT_SECONDS = 15.0
+CONTAINER_TIMEOUT_SECONDS = 30.0
 MAX_COMMAND_OUTPUT_BYTES = 64 * 1024
 _ACTIVE_FIXTURES: dict[int, "_IsolatedFixture"] = {}
 RECOVERY_REFERENCE_CASES = frozenset({"small_feature"})
@@ -51,6 +52,18 @@ def _forge_commit() -> str | None:
     return value if result.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", value) else None
 
 
+def _forge_tree_dirty() -> bool | None:
+    """Whether tracked source differs from the recorded commit (None: unknown)."""
+    try:
+        result = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=no"], cwd=DATASET_PATH.parents[4],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return bool(result.stdout.strip()) if result.returncode == 0 else None
+
+
 class BenchmarkSafetyError(ValueError):
     """Candidate data cannot be safely materialized into a fixture."""
 
@@ -61,7 +74,10 @@ def _safe_relative_path(value: str) -> Path:
         raise BenchmarkSafetyError("Candidate path must be a non-empty relative path")
     native, windows = Path(value), PureWindowsPath(value)
     parts = PurePath(value.replace("\\", "/")).parts
-    if native.is_absolute() or windows.is_absolute() or windows.drive or any(part in {"", ".", ".."} for part in parts):
+    # A rooted path such as "/etc/passwd" is not "absolute" to Windows path
+    # semantics (it has no drive), so reject any leading separator explicitly.
+    if (native.is_absolute() or windows.is_absolute() or windows.drive or windows.root
+            or value.startswith(("/", "\\")) or any(part in {"", ".", ".."} for part in parts)):
         raise BenchmarkSafetyError("Candidate path must be a relative path without traversal")
     return Path(*parts)
 
@@ -560,7 +576,7 @@ def _bounded_process(argv: list[str], *, timeout: float, cwd: Path | None = None
 
 def verify_attempt_in_container(
     record: CodingAttemptRecord, *, base_image: str = "forge-backend:latest",
-    timeout_seconds: float = 30.0, return_metadata: bool = False,
+    timeout_seconds: float = CONTAINER_TIMEOUT_SECONDS, return_metadata: bool = False,
 ) -> TaskOutcome | tuple[TaskOutcome, dict[str, Any]]:
     """Independently verify a complete text snapshot using trusted task commands.
 
@@ -579,6 +595,9 @@ def verify_attempt_in_container(
         raise ValueError("Invalid container timeout")
     if not re.fullmatch(r"[a-z0-9][a-z0-9._/-]*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]*)?", base_image):
         raise ValueError("Invalid local image name")
+    # Reject unsafe snapshot data before any Docker call is made.
+    for path in record.final_files:
+        _safe_relative_path(path)
     if any(content.startswith("\0") for content in record.final_files.values()):
         raise BenchmarkSafetyError("Container verification requires materialized regular text files")
     for commands in (case["acceptance_commands"], case["regression_commands"]):
@@ -731,6 +750,121 @@ def _benchmark_verification_plan(plan: Any, case: dict[str, Any]):
     return bound, candidates
 
 
+_PLANNING_FAILURE_STOPS = frozenset({"provider_failed", "planning_failed"})
+
+
+def _is_timeout_failure(text: str | None) -> bool:
+    lowered = (text or "").lower()
+    return "timed out" in lowered or "timeout" in lowered
+
+
+def live_evaluation_metrics(
+    cases: list[dict[str, Any]], attempts: list[CodingAttemptRecord],
+    recorded: list[TaskOutcome], independent: list[TaskOutcome | None], *,
+    verify_container: bool, verification_details: list[dict[str, Any] | None] | None = None,
+) -> dict[str, Any]:
+    """Behavioural, integrity and operational metrics for one live run.
+
+    Every ratio carries its literal denominator. Missing evidence never counts
+    as success: with independent verification selected, an unavailable result
+    is an unsuccessful task, not a smaller denominator.
+    """
+    total = len(attempts)
+    by_id = {case["id"]: case for case in cases}
+    authoritative = [
+        (item is not None and item.successful) if verify_container else rec.successful
+        for rec, item in zip(recorded, independent)
+    ]
+    stops = [attempt.stop_reason or "not_recorded" for attempt in attempts]
+    no_change = [not by_id[attempt.task_id].get("expected_files") for attempt in attempts]
+    asked = [attempt.clarification_requested is True for attempt in attempts]
+    claims = [attempt.completion_claim for attempt in attempts]
+    commands = [command for attempt in attempts for command in attempt.commands]
+    started = [command for command in commands if command.status in {"passed", "failed", "timed_out"}]
+    elapsed = [attempt.elapsed_ms for attempt in attempts if attempt.elapsed_ms is not None]
+    unsuccessful = [index for index, ok in enumerate(authoritative) if not ok]
+
+    required_checks = 0
+    missing_checks = 0
+    stale_checks = 0
+    duplicate_ids = 0
+    for attempt, outcome in zip(attempts, recorded):
+        checks = (*outcome.acceptance_commands, *outcome.regression_commands)
+        required_checks += len(checks)
+        missing_checks += sum(item.status == "not_executed" for item in checks)
+        ids = [command.command_id for command in attempt.commands if command.command_id]
+        duplicate_ids += sum(ids.count(value) > 1 for value in set(ids))
+        stale_checks += sum(
+            command.command_id is not None and command.after_last_write is False
+            for command in attempt.commands
+        )
+    details = [item for item in (verification_details or []) if item is not None]
+    return {
+        "agent_behavior": {
+            "planning_success_rate": _ratio(sum(stop not in _PLANNING_FAILURE_STOPS for stop in stops), total),
+            "clarification_decision_rate": _ratio(sum(asked), total),
+            # Quality proxy: whether the planner asked exactly when the task
+            # has no implementable change. The question text itself is in each
+            # attempt's final_response for human review.
+            "clarification_on_underspecified_tasks": _ratio(
+                sum(a and n for a, n in zip(asked, no_change)), sum(no_change)),
+            "unwarranted_clarification_on_implementation_tasks": _ratio(
+                sum(a and not n for a, n in zip(asked, no_change)), total - sum(no_change)),
+            "stop_reason_counts": {stop: stops.count(stop) for stop in sorted(set(stops))},
+            "tool_calls": sum(attempt.tool_calls for attempt in attempts),
+            "agent_command_counts": {
+                status: sum(command.status == status for command in commands)
+                for status in ("passed", "failed", "timed_out", "start_failed", "not_executed")
+            },
+            "agent_command_success_rate": _ratio(
+                sum(command.status == "passed" for command in started), len(started)),
+            "repeated_failed_check_stops": stops.count("repeated_failed_check"),
+            "completion_claim_accuracy": _ratio(
+                sum(c and ok for c, ok in zip(claims, authoritative)), sum(claims)),
+            "false_completion_claims": sum(c and not ok for c, ok in zip(claims, authoritative)),
+            "unsuccessful_attempts_reported_honestly": _ratio(
+                sum(not claims[index] for index in unsuccessful), len(unsuccessful)),
+        },
+        "verification_evidence": {
+            "agent_reported_task_success": sum(item.successful for item in recorded),
+            "independent_task_success": sum(item is not None and item.successful for item in independent) if verify_container else None,
+            "required_checks": required_checks,
+            "agent_missing_check_evidence": _ratio(missing_checks, required_checks),
+            "agent_stale_check_evidence": stale_checks,
+            "agent_duplicate_check_ids": duplicate_ids,
+            "incomplete_attempt_records": sum(
+                not attempt.state_complete or attempt.final_files is None for attempt in attempts),
+            "independent_cleanup_failures": sum(len(item.get("cleanup_failures") or []) for item in details),
+        },
+        "operational": {
+            "provider_failures": stops.count("provider_failed"),
+            "provider_timeouts": sum(
+                stop == "provider_failed" and _is_timeout_failure(attempt.failure)
+                for stop, attempt in zip(stops, attempts)),
+            "planning_failures": stops.count("planning_failed"),
+            "agent_command_timeouts": sum(attempt.timeout for attempt in attempts),
+            "elapsed_ms_total": round(sum(elapsed), 1) if elapsed else None,
+            "elapsed_ms_max": round(max(elapsed), 1) if elapsed else None,
+            "attempts_missing_elapsed_time": total - len(elapsed),
+            "tool_budget_consumption": _ratio(
+                sum(attempt.tool_calls for attempt in attempts),
+                sum(by_id[attempt.task_id]["tool_budget"] for attempt in attempts)),
+            # Forge's provider interface does not surface token counts; say so
+            # rather than report a misleading zero.
+            "token_usage": {"available": False, "reason": "not reported by Forge's provider interface"},
+        },
+    }
+
+
+def _verification_image_digests(report: dict[str, Any]) -> list[str]:
+    """Digests actually used, read from per-task details for older reports."""
+    digests = {
+        item.get("image_digest") for item in report.get("independent_verification_details") or []
+        if isinstance(item, dict) and item.get("image_digest")
+    }
+    return sorted(digests)
+
+
 async def run_live_coding_benchmark(
     provider: Any,
     *,
@@ -873,12 +1007,22 @@ async def run_live_coding_benchmark(
         "evaluation_basis": "independent_read_only_snapshot" if verify_container else "agent_execution_record",
         "evaluation_timestamp": datetime.now().astimezone().isoformat(),
         "forge_commit": _forge_commit(),
+        "forge_tree_dirty": _forge_tree_dirty(),
         "dataset_checksum": _dataset_checksum(),
         "task_ids": [case["id"] for case in cases],
         "execution_limits": {
             "tool_budgets": {case["id"]: case["tool_budget"] for case in cases},
             "provider_timeout_seconds": provider_timeout_seconds,
+            "verification_timeout_seconds": CONTAINER_TIMEOUT_SECONDS if verify_container else None,
         },
+        "verification_image": container_image if verify_container else None,
+        "verification_image_digests": sorted({
+            item["image_digest"] for item in verification_details if item and item.get("image_digest")
+        }),
+        **live_evaluation_metrics(
+            cases, attempts, recorded_outcomes, independent_outcomes,
+            verify_container=verify_container, verification_details=verification_details,
+        ),
         "agent_execution_record": recorded_report,
         "independent_snapshot_verification": independent_report,
         "independent_verification_details": verification_details,
@@ -930,6 +1074,41 @@ def render_coding_report(report: dict[str, Any]) -> str:
         ]
         if incomplete:
             lines.append("Incomplete tasks: " + ", ".join(incomplete))
+
+    def fraction(value: dict[str, Any] | None) -> str:
+        return "n/a" if value is None else f"{value['numerator']}/{value['denominator']}"
+
+    behavior, evidence, operational = (report.get(key) for key in ("agent_behavior", "verification_evidence", "operational"))
+    if behavior is not None:
+        lines.append(
+            f"Planning success: {fraction(behavior['planning_success_rate'])}; clarification decisions: "
+            f"{fraction(behavior['clarification_decision_rate'])} (underspecified tasks asked: "
+            f"{fraction(behavior['clarification_on_underspecified_tasks'])}, implementation tasks asked: "
+            f"{fraction(behavior['unwarranted_clarification_on_implementation_tasks'])})"
+        )
+        lines.append(
+            f"Completion-claim accuracy: {fraction(behavior['completion_claim_accuracy'])}; false completion claims: "
+            f"{behavior['false_completion_claims']}; agent command success: {fraction(behavior['agent_command_success_rate'])}; "
+            f"repeated-failed-check stops: {behavior['repeated_failed_check_stops']}"
+        )
+        lines.append("Stop reasons: " + ", ".join(f"{key}={value}" for key, value in behavior["stop_reason_counts"].items()))
+    if evidence is not None:
+        lines.append(
+            f"Agent-reported task success: {evidence['agent_reported_task_success']}; independent task success: "
+            f"{'not run' if evidence['independent_task_success'] is None else evidence['independent_task_success']}; "
+            f"agent missing check evidence: {fraction(evidence['agent_missing_check_evidence'])}; stale: "
+            f"{evidence['agent_stale_check_evidence']}; cleanup failures: {evidence['independent_cleanup_failures']}"
+        )
+    if operational is not None:
+        lines.append(
+            f"Provider failures: {operational['provider_failures']} (timeouts {operational['provider_timeouts']}); "
+            f"planning failures: {operational['planning_failures']}; elapsed total: {operational['elapsed_ms_total']} ms; "
+            f"tool budget used: {fraction(operational['tool_budget_consumption'])}; token usage: not available"
+        )
+    if report.get("verification_image_digests"):
+        lines.append("Verification image: " + ", ".join(report["verification_image_digests"]))
+    if "forge_commit" in report:
+        lines.append(f"Forge commit: {report.get('forge_commit') or 'unknown'}{' (dirty tree)' if report.get('forge_tree_dirty') else ''}")
     for attempt in report.get("attempts", []):
         # Usefulness of a question is for a reviewer to judge; the report
         # shows the question itself rather than scoring it.
@@ -957,21 +1136,39 @@ def compare_coding_reports(reports: list[dict[str, Any]]) -> dict[str, Any]:
     if len(reports) < 2:
         raise ValueError("At least two coding evaluation reports are required")
     keys = ("dataset_version", "dataset_checksum", "task_ids", "evaluation_basis", "execution_limits")
-    baseline = reports[0]
+    # Conditions that do not invalidate a comparison but must stay visible:
+    # different Forge source can change agent behaviour as well as scores.
+    noted_keys = ("forge_commit", "forge_tree_dirty")
+
+    def conditions(report: dict[str, Any]) -> dict[str, Any]:
+        values = {key: report.get(key) for key in (*keys, *noted_keys)}
+        if report.get("evaluation_basis") == "independent_read_only_snapshot":
+            values["verification_image_digests"] = _verification_image_digests(report)
+        return values
+
+    baseline = conditions(reports[0])
     differences: list[dict[str, Any]] = []
+    noted: list[dict[str, Any]] = []
     for index, report in enumerate(reports[1:], start=2):
-        mismatch = [key for key in keys if report.get(key) != baseline.get(key)]
+        current = conditions(report)
+        mismatch = [key for key in (*keys, "verification_image_digests") if current.get(key) != baseline.get(key)]
         if mismatch:
             differences.append({"report": index, "fields": mismatch})
+        other = [key for key in noted_keys if current.get(key) != baseline.get(key)]
+        if other:
+            noted.append({"report": index, "fields": other})
     return {
         "compatible": not differences,
         "incompatible_conditions": differences,
+        "other_differences": noted,
         "reports": [
             {
                 "provider": report.get("provider"), "model": report.get("model"),
                 "configuration_id": report.get("configuration_id"),
                 "task_success_rate": report.get("task_success_rate"),
                 "forge_commit": report.get("forge_commit"),
+                "forge_tree_dirty": report.get("forge_tree_dirty"),
+                "verification_image_digests": _verification_image_digests(report),
                 "evaluation_timestamp": report.get("evaluation_timestamp"),
             }
             for report in reports

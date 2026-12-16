@@ -50,4 +50,14 @@ jobs:
           python-version: "3.12"
       - run: uv sync --locked --project backend --extra dev
       - run: docker build -f backend/Dockerfile -t forge-backend:latest .
-      - run: uv run --locked --project backend --extra dev env FORGE_M5_CONTAINER_TEST=1 pytest backend/tests/test_m5_coding_benchmark.py -k container_verification
+      - name: Docker verification integration suite
+        # FORGE_M5_CONTAINER_TEST=1 un-skips every real-Docker test; a skip
+        # here would mean missing coverage, so fail the job on any skip.
+        run: |
+          uv run --locked --project backend --extra dev env FORGE_M5_CONTAINER_TEST=1 \
+            pytest backend/tests/test_m5_container_verification.py -v -rs | tee docker-tests.log
+          if grep -q "SKIPPED" docker-tests.log; then echo "Docker tests were skipped"; exit 1; fi
+      - name: Verification resources were cleaned up
+        run: |
+          ! docker ps -a --format '{{.Names}}' | grep -E 'forge-m5-(stage|check)-'
+          ! docker images --format '{{.Repository}}' | grep 'forge-m5-snapshot-'
