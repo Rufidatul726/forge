@@ -7,11 +7,14 @@
 
 ## Current milestone
 
-**M5 --- End-to-End Coding Quality and Reliability (stage 1)**
+**M5 --- End-to-End Coding Quality and Reliability: evaluation gate met**
 
-M4.5's bounded planned implementation workflow has live acceptance evidence
-for Gemini and Ollama. M5 stage 1 adds an offline coding-task outcome benchmark;
-provider comparisons and quality improvements remain open.
+M5 has a deterministic coding benchmark, live provider-backed evaluation
+through the planned-agent workflow, and independent read-only Docker
+verification of final snapshots. Matched-budget evaluations of
+`qwen2.5-coder:7b` (best 4/9) and `granite4.1:3b-q4_0` (0–2/9) are recorded
+with full provenance in `docs/M5_EVALUATION.md`. Coding quality itself remains
+modest; improving it is future work.
 
 The remaining M4.2 incident notes below are retained as historical context;
 they are not the current milestone, commit, or CI status. See
@@ -115,7 +118,8 @@ not weaken SSRF protections or change providers without evidence.
   M4.2 --- Provider integration and   CI complete; Tavily live test
   research quality                    passed; one retrieval issue remains
 
-  M5 --- End-to-end coding quality     Stage 1 in progress
+  M5 --- End-to-end coding quality     Evaluation gate met; measured
+                                       quality modest (docs/M5_EVALUATION.md)
   and reliability
 
   M6 --- Execution isolation and      Not started

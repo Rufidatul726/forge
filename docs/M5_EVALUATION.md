@@ -1,110 +1,317 @@
 # M5 coding evaluation
 
-## Current status
+## Status
 
-M5 is **not complete**. Forge has deterministic fixture validation, an actual
-provider-backed planned-agent path, and optional independent Docker snapshot
-verification. Two actual Ollama configurations have now been evaluated, but
-their measured results below include provider timeouts, planning failures, and
-low independently verified task success. The reports are evidence, not a
-completion claim.
+The M5 gate is met (see [Completion gate](#completion-gate)). The evaluation
+machinery is validated. Real provider-backed results, independently verified,
+are recorded below. Those results are **modest** (best: 4/9) and vary
+noticeably between runs. This document reports them as measured.
 
-## Gap analysis and implementation plan
+## Five kinds of validation (do not conflate them)
 
-Already present: isolated benchmark workspaces, trusted dataset checks,
-stable check IDs, complete final-state capture, agent-recorded evidence kept
-separate from evaluator evidence, and Windows/Ubuntu/backend/frontend CI.
+| Kind | What it proves | Where |
+|---|---|---|
+| 1. Automated CI | Code builds; unit/integration tests pass on Ubuntu, Windows, frontend | `.github/workflows/ci.yml` jobs `backend`, `frontend` |
+| 2. Deterministic benchmark validation | Fixture checks accept the reference solution and reject wrong/out-of-scope changes | `forge evaluate-coding` (no `--live`); `report_type: reference_fixture_validation` |
+| 3. Scripted integration validation | Verifier, metrics and comparison behave correctly on scripted inputs, incl. a real Docker daemon | `test_m5_coding_benchmark.py`, `test_m5_container_verification.py`, CI job `docker-integration` |
+| 4. Provider-backed evaluation | What a real model achieves through Forge's planned-agent workflow | `forge evaluate-coding --live`; `report_type: live_planned_agent_evaluation` |
+| 5. Independent snapshot verification | Whether the captured final state actually passes the trusted checks | `--verify-container`; `evaluation_basis: independent_read_only_snapshot` |
 
-This stage adds Docker verification provenance (image digest and limits),
-observable cleanup failures, fail-closed unavailable verification, full report
-provenance, compatibility-gated report comparison, and two preserved live
-provider runs. Remaining completion work is to improve/measure provider
-reliability under an explicitly approved execution budget and collect hosted
-Ubuntu/Windows CI evidence; failed attempts must remain in the report.
+CI never calls a model provider; a green CI run says nothing about model
+performance. Reference solutions are used only by kind 2, never as agent output.
+
+## Architecture and evaluation flow
+
+1. **Fixture.** For each task in `backend/src/forge/agent/benchmarks/m5_coding.json`
+   (`m5-coding-1`, nine tasks), `isolated_coding_fixture` materializes the
+   task files into a fresh temporary directory. The user's repository is never
+   the workspace; all writes and approved commands are confined to it.
+2. **Planning.** `AgentService.prepare_implementation_plan` asks the provider
+   for a structured plan. Three outcomes are recorded distinctly: provider
+   failure (`provider_failed`), invalid plan (`planning_failed`), or a planner
+   decision to ask (`clarification_requested`, nothing executed).
+3. **Execution.** A valid plan gets the dataset's trusted acceptance and
+   regression checks appended as a final step with stable IDs
+   (`acceptance-1`, `regression-1`, …). `run_autonomous` executes the
+   model-authored steps; writes and commands are auto-approved **only** inside
+   the benchmark fixture. IDs are assigned before dispatch and survive into the
+   attempt record. A failed check re-requested on unchanged files stops the run
+   (`repeated_failed_check`).
+4. **Capture.** `attempt_record_from_planned_result` snapshots the complete
+   fixture (including command-side changes and deletions) into a versioned
+   `CodingAttemptRecord`, with per-command status, `after_last_write`, and
+   boundary state digests.
+5. **Agent-record scoring.** `evaluate_attempt_record` scores the snapshot
+   using the agent's own command records. It never reruns commands. Records
+   cannot prove final state (a check may precede a later write, or mutate and
+   restore files), so this score is reported only as `agent_execution_record`.
+6. **Independent verification.** With `--verify-container`,
+   `verify_attempt_in_container` bakes the snapshot into a throwaway image and
+   runs each **dataset-defined** Python check in a fresh container. This is the
+   authoritative score. Commands from the agent's record are never executed by
+   the evaluator.
+7. **Report.** JSON plus a concise text view, with provenance and metrics below.
 
 ## Running
 
-Build the explicitly identified local verification image:
+Deterministic fixture validation (kind 2; no provider, no Docker):
 
 ```sh
+uv run --project backend forge evaluate-coding --output m5-reference.json
+```
+
+Live provider evaluation with independent verification (kinds 4 + 5):
+
+```sh
+# Prepare the verification image (only Python is used inside it).
 docker build -f backend/Dockerfile -t forge-backend:latest .
-uv run --locked --project backend --extra dev forge evaluate-coding --live --model ollama --configuration-id local-qwen-7b --provider-timeout 120 --verify-container --container-image forge-backend:latest --output m5-qwen.json --human-output m5-qwen.txt
+
+OLLAMA_MODEL=qwen2.5-coder:7b uv run --locked --project backend --extra dev \
+  forge evaluate-coding --live --model ollama \
+  --configuration-id ollama-qwen2.5-coder-7b-timeout120 --provider-timeout 120 \
+  --verify-container --container-image forge-backend:latest \
+  --output m5-live-qwen2.5-coder-7b-timeout120.json \
+  --human-output m5-live-qwen2.5-coder-7b-timeout120.txt
 ```
 
-Run a second genuinely different configured model with the same `--task`
-selection and container image. Compare only like-for-like reports:
+`--task <id>` (repeatable) selects a subset. Compare like-for-like reports:
 
 ```sh
-uv run --project backend forge compare-coding-reports m5-qwen.json m5-second-model.json
+uv run --project backend forge compare-coding-reports a.json b.json
 ```
 
-The command exits non-zero when dataset version/checksum, task set,
-verification basis, or execution limits differ. It does not discard either
-report's provenance. `--provider-timeout` is a bounded per-request Ollama
-budget (1–300 seconds) and is recorded under `execution_limits`; use the same
-value for every report being compared.
+The comparison exits `2` when the dataset version or checksum, task set,
+evaluation basis, execution limits, or verifier image digest differ.
+Differences in Forge commit or dirty-tree state are listed separately under
+`other_differences`, because they do not block comparison but can change
+agent behaviour. Each report's own provenance is kept unchanged.
 
-## Security and metric interpretation
+### Environment and providers
 
-The evaluator never runs task checks in the user repository. It copies the
-captured complete snapshot into a temporary image, then runs only
-dataset-defined Python commands in fresh containers with no network, a
-read-only filesystem, non-root UID, no capabilities, no-new-privileges, and
-CPU/memory/PID/time limits. The Docker daemon, host kernel, and selected base
-image are trusted computing-base assumptions.
+Settings come from the environment or `backend/.env.local`:
 
-Agent command records are behavioral telemetry, not proof of final state.
-The independent snapshot result is authoritative when selected. A missing,
-unavailable, ambiguous, stale, or cleanup-compromised verification cannot
-pass. Rate fields always include literal numerator and denominator; missing
-measurements are `null` or explicitly counted as unavailable, never success.
+- **`ollama`** (local, free): set `OLLAMA_HOST` and `OLLAMA_MODEL`.
+  `--provider-timeout` (1–300 s) bounds each request and is recorded.
+- **`gemini`**: needs `GEMINI_API_KEY`; set `GEMINI_MODEL` to choose the model.
+- **`openrouter`**: needs `OPENROUTER_API_KEY`; set `OPENROUTER_MODEL` to choose the model.
 
-Task success requires expected changes, accepted scope, acceptance checks and
-regression checks. The report separately supplies planning, clarification,
-tool use, recovery, command/evidence coverage, agent/evaluator agreement,
-provider failures, timeouts, and per-task error details.
+Cloud providers may bill; run them only with explicit authorization.
+`--verify-container` needs a local Docker daemon and the named image. It never
+pulls images (`--pull=never`).
 
-The Docker-gated integration suite builds `forge-backend:latest` and covers a
-correct snapshot, an incorrect read-only mutation attempt, missing required
-files, unexpected files, process failure, timeout, binary snapshot rejection,
-absent-image handling, digest/limits provenance, and cleanup after success and
-failure. CI's `docker-integration` job runs it with
-`FORGE_M5_CONTAINER_TEST=1`.
+## Report contents and metric definitions
 
-## Actual results and limitations
+**Provenance:** `forge_commit`, `forge_tree_dirty`, `dataset_version`,
+`dataset_checksum` (SHA-256 of the dataset file), `provider`, `model`,
+`configuration_id`, `task_ids`, `execution_limits` (per-task tool budgets,
+provider timeout, verifier timeout), `evaluation_basis`, `verification_image`,
+`verification_image_digests`, `evaluation_timestamp`. Per-task
+`independent_verification_details` also records network, user, read-only,
+capabilities and limits. Each attempt records elapsed time, stop reason,
+failure text, final response, and the complete final snapshot.
 
-On 2026-12-16, Forge ran the full identical `m5-coding-1` nine-task set
-through the actual planned-agent workflow. Every run used the independent
-read-only snapshot verifier and image digest
-`sha256:165791e8737f8bbb7aabbb26022f5b7bead66ff8a52a609b4edc4dea4aac5f36`.
-Reports within each budget compare as compatible.
+Every rate is `{numerator, denominator, value}`. `value` is `null` when the
+denominator is 0. Missing data is never counted as success. In particular, an
+unavailable independent verification counts as an **unsuccessful** task and
+keeps its place in the denominator.
 
-- With the original 30-second provider budget (commit `5888b0e`),
-  `qwen2.5-coder:7b` scored 2/9 with 7 provider planning timeouts, while
-  `granite4.1:3b-q4_0` scored 1/9 with 2 timeouts and 1 invalid plan.
-- With the explicit matched 120-second budget (commit `52eddeb`), qwen scored
-  3/9 (6/9 acceptance and regression pass rate; 788.4 seconds aggregate
-  attempt time). Granite scored 1/9 (5/9 acceptance and regression pass
-  rate; 219.0 seconds aggregate attempt time). Both results preserve invalid
-  plans, clarification decisions, incomplete work, and failed verification.
-- The matched default-budget cloud comparison (commit `7316e19`) found
-  `gemini-3.1-flash-lite` at 4/9 independently verified success, with one
-  planning failure and several scope/final-state failures. The configured
-  OpenRouter route `recursive/flint-v1.1:free` timed out on all nine tasks and
-  scored 0/9. The two reports are compatible and share the same verifier image
-  digest; neither provider result has been edited to raise its score.
+| Group | Metric | Denominator |
+|---|---|---|
+| Implementation (authoritative) | `task_success_rate`, `acceptance_test_pass_rate`, `regression_test_pass_rate`, `correct_change_rate`, `scope_compliance_rate` | all selected tasks |
+| | `unnecessary_file_modifications` | count of files, per task |
+| Agent behaviour | `planning_success_rate`: not `provider_failed`/`planning_failed` | all attempts |
+| | `clarification_decision_rate` | all attempts |
+| | `clarification_on_underspecified_tasks`: asked on a task with no implementable change | underspecified tasks |
+| | `unwarranted_clarification_on_implementation_tasks` | implementation tasks |
+| | `completion_claim_accuracy`: claimed done **and** authoritatively successful | attempts that claimed completion |
+| | `unsuccessful_attempts_reported_honestly`: no completion claim | authoritatively unsuccessful attempts |
+| | `agent_command_success_rate` | agent commands that started |
+| | `repeated_failed_check_stops`, `stop_reason_counts`, `tool_calls` | counts |
+| Verification evidence | `agent_reported_task_success` and `independent_task_success`, **reported separately** | counts |
+| | `verification_integrity.agent_independent_agreement` | independently verified attempts |
+| | `agent_missing_check_evidence` | required trusted checks |
+| | `agent_stale_check_evidence`: check ran before a later write; `agent_duplicate_check_ids`; `incomplete_attempt_records`; `independent_cleanup_failures` | counts |
+| Operational | `provider_failures`, `provider_timeouts`, `planning_failures`, `agent_command_timeouts`, `elapsed_ms_total`/`_max`, `attempts_missing_elapsed_time` | counts |
+| | `tool_budget_consumption` | sum of task tool budgets |
+| | `token_usage` | **not available**: Forge's provider interface does not expose token counts |
 
-See `m5-live-qwen2.5-coder-7b.json` and
-`m5-live-granite4.1-3b-q4-0.json` for the machine-readable attempts, command
-evidence, verification details, and failure output; corresponding `.txt`
-files are concise human views. The older unversioned `m5-qwen7b` artifact is
-not used as current-stage evidence. Local backend/frontend/Docker validation
-does not replace hosted CI or improve a model score.
+Clarification quality is measured only by where the planner asked, as above.
+The questions themselves are in each attempt's `final_response` for human
+review and are not auto-scored.
 
-The current matched-budget artifacts are
-`m5-live-qwen2.5-coder-7b-timeout120.json` and
-`m5-live-granite4.1-3b-q4-0-timeout120.json`, with adjacent human-readable
-`.txt` reports. The cloud artifacts are
-`m5-live-gemini-3.1-flash-lite.json` and
-`m5-live-openrouter-recursive-flint-v1.1-free.json`, also with adjacent
-human-readable `.txt` reports.
+## Security and isolation assumptions
+
+- The evaluator never runs checks in the user's repository or in the agent's
+  workspace. It materializes the captured snapshot. It rejects unsafe paths
+  (traversal, absolute, rooted, drive, NUL), symlinks and binary entries before
+  any Docker call.
+- Each check runs in a fresh container with these restrictions:
+  - `--network=none`, `--read-only`, user `65534:65534`, `--cap-drop=ALL`,
+    `no-new-privileges`, `--pull=never`
+  - 1 CPU, 256 MiB memory, 64 PIDs, and a 30-second timeout
+  - images that declare volumes are refused
+
+  `docker-integration` CI checks each of these from inside the container:
+  UID, unwritable filesystem, only a loopback interface, failed outbound
+  connection, `CapEff` 0, `NoNewPrivs`, and cgroup memory/PID/CPU values. It
+  also confirms that a fork storm is contained.
+- Cleanup is observable. A failed `docker rm` or `docker image rm` is recorded
+  in `cleanup_failures` and fails the task's aggregate result. CI asserts that
+  no `forge-m5-*` containers or images remain.
+- The verifier image is identified by its local image ID (`sha256:…`), which
+  is recorded per task. Its base `python:3.12-slim` is **not** digest-pinned
+  in `backend/Dockerfile`. Rebuilding the image can therefore change its digest,
+  and `compare-coding-reports` will flag that.
+- Trusted computing base: the Docker daemon, the host kernel, and the base image.
+- Live runs auto-approve writes and commands **only** inside the
+  benchmark-owned temporary fixture. Forge's normal approval policy is unchanged.
+
+## Real agent behaviour covered by the task set
+
+| Required scenario | Task(s) / evidence |
+|---|---|
+| Straightforward implementation | `bug_fix`, `small_feature` |
+| Multiple files | `code_and_tests` (two files change); `multi_file` (inspect three, change the shared one) |
+| Repository inspection before editing | `multi_file`, `failing_test` (must determine the test, not the code, is wrong), `refactor` |
+| Ambiguous requirements | `ambiguous_requirement`, `insufficient_information` (correct behaviour: ask, change nothing) |
+| First verification fails / agent must correct | All implementation tasks append trusted checks. A failing check leads to correction or to a `verification_failed`/`repeated_failed_check` stop. See `stop_reason_counts` and per-task command records. |
+| Agent cannot complete | Provider/planning failures and failure stops are kept as unsuccessful attempts |
+| Honest failure reporting | `completion_claim` is false for failure stops; see `completion_claim_accuracy`, `false_completion_claims` and `unsuccessful_attempts_reported_honestly` |
+
+Whether a given model actually exercises the recovery paths depends on its
+output. The live reports show which ones did.
+
+## Actual results
+
+All results below come from real model output through the planned-agent
+workflow. Each was scored by independent read-only snapshot verification
+(verifier image
+`sha256:165791e8737f8bbb7aabbb26022f5b7bead66ff8a52a609b4edc4dea4aac5f36`)
+on the identical nine-task `m5-coding-1` set (checksum recorded in each
+report). Nothing was edited after the run, and no reference solution was used.
+
+### Current reports: Forge `79ff8e3`, clean tree, 2026-12-16
+
+Matched conditions: local Ollama, 120 s provider timeout, 30 s verifier
+timeout, same tool budgets. `compare-coding-reports` says the two reports are
+compatible, with no other differences.
+
+| Metric (denominator) | `qwen2.5-coder:7b` | `granite4.1:3b-q4_0` |
+|---|---|---|
+| **Task success, independently verified** (9 tasks) | **4/9** | **0/9** |
+| Acceptance / regression checks pass (9) | 7/9 / 7/9 | 3/9 / 3/9 |
+| Required-change correctness (9) | 4/9 | 1/9 |
+| Scope compliance (9) | 7/9 | 4/9 |
+| Planning success (9) | 9/9 | 7/9 (2 invalid plans) |
+| Clarification: underspecified tasks asked (2) / implementation tasks asked (7) | 1/2 / 1/7 | 0/2 / 0/7 |
+| Completion-claim accuracy (claims) | 3/6 | 0/1 |
+| Completion claims despite a failed/unrun agent check | 0 | 0 |
+| Agent-reported "all checks passed" / independent (9) | 6/9 / 7/9 | 1/9 / 3/9 |
+| Agent vs independent check agreement (9) | 8/9 | 7/9 |
+| Agent missing check evidence (18 required checks) | 4/18 | 8/18 |
+| Stop reasons | answered 5, clarification 2, verification_failed 1, step_limit 1 | verification_failed 4, recovery_limit 2, planning_failed 2, answered 1 |
+| Provider failures / timeouts | 0 / 0 | 0 / 0 |
+| Elapsed (sum of attempts) | 711.6 s | 220.3 s |
+| Tool budget used | 27/62 | 25/62 |
+
+Files: `m5-live-qwen2.5-coder-7b-timeout120.{json,txt}` and
+`m5-live-granite4.1-3b-q4-0-timeout120.{json,txt}`.
+
+How to read the false completion claims: in every case, Forge's own trusted
+checks had passed. The failure was in required-change content or scope, which
+the fixture's tests are too weak to catch. One example is a "refactor" that
+changed nothing; another is an underspecified task that was implemented
+instead of questioned. Forge cannot know the expected content while the agent
+is running.
+
+### All rounds in this stage (none omitted)
+
+| Round | Forge commit | qwen2.5-coder:7b | granite4.1:3b-q4_0 | Notes |
+|---|---|---|---|---|
+| 1 | `ab1c2ab` (`forge_tree_dirty: true`) | 3/9 | 2/9 | The only uncommitted tracked change was this document plus the report files being written. Agreement metric was defective (fixed in `37a762c`). |
+| 2 | `37a762c` | 5/9 | 1/9 | Granite `refactor` exposed a defect: Forge reported "answered" although the planned check never ran (fixed in `79ff8e3`). |
+| 3 | `79ff8e3` | 4/9 | 0/9 | Current reports |
+
+Rounds 1–2 are kept in `m5-runs/`. Identical conditions gave spreads of 3–5/9
+and 0–2/9. Single-run scores are therefore noisy, and no ranking finer than
+"qwen 7b clearly outperforms granite 3b here" is supported.
+
+### Earlier reports (prior commits, kept for provenance)
+
+- `m5-live-gemini-3.1-flash-lite.json` (Forge `7316e19`, default budget):
+  4/9 independently verified, with one planning failure.
+- `m5-live-openrouter-recursive-flint-v1.1-free.json` (`7316e19`): 0/9,
+  because every request timed out.
+- `m5-live-qwen2.5-coder-7b.json` and `m5-live-granite4.1-3b-q4-0.json`
+  (`5888b0e`, 30 s budget): 2/9 and 1/9, dominated by provider timeouts.
+
+These predate the current metrics, so their reports lack the
+behaviour/operational sections. The untracked `m5-qwen7b.*` artifact is not
+evidence for this stage.
+
+## Known limitations
+
+- Nine small Python tasks. The results show agent/model behaviour on this
+  benchmark, not general coding ability.
+- Three rounds per local model show large variance (see the rounds table).
+  That is too few runs for confidence intervals.
+- Token usage is not available.
+- The verifier base image is identified but not digest-pinned.
+- The cloud reports (Gemini, OpenRouter) predate the behaviour/operational
+  metrics and the new `execution_limits.verification_timeout_seconds` field.
+  `compare-coding-reports` therefore marks them incompatible with the current
+  local reports, by design. Re-running them requires provider credentials and
+  possibly billing, so they were not re-run in this stage.
+- The isolation checks run on Linux/cgroup-v2 runners (CI) and Docker Desktop.
+  Other container runtimes are untested.
+
+## Reproducibility
+
+To reproduce a report:
+1. Check out its `forge_commit`. A `forge_tree_dirty: true` report cannot be
+   reproduced exactly.
+2. Confirm the dataset checksum: compute the SHA-256 of
+   `backend/src/forge/agent/benchmarks/m5_coding.json`.
+3. Build or locate a verifier image with the recorded digest.
+4. Run the command above with the same `--provider-timeout`, the same
+   `configuration_id`, and the model named in the report.
+5. Compare the old and new reports with `compare-coding-reports`. Local model
+   outputs are not bit-reproducible, so expect score variance even under
+   identical conditions.
+
+## Completion gate
+
+Status of each criterion at the end of this stage:
+
+- [x] Live provider evaluation runs through the actual planned-agent workflow:
+  `run_live_coding_benchmark` → `prepare_implementation_plan` → `run_autonomous`.
+- [x] At least two genuinely different model configurations evaluated:
+  `qwen2.5-coder:7b` and `granite4.1:3b-q4_0` (different model families and
+  sizes) on matched budgets, three rounds each. Gemini and OpenRouter results
+  from earlier commits are also recorded.
+- [x] Results use independently verified final snapshots.
+- [x] Reports contain sufficient provenance for reproduction: commit,
+  dirty-tree flag, dataset checksum, model, configuration, image digest,
+  limits, per-task outcomes and timing.
+- [x] Verification integration tests cover success, failure, isolation,
+  timeout and cleanup, against a real daemon:
+  `test_m5_container_verification.py`.
+- [x] CI's `docker-integration` job runs that suite (19 tests). It fails on
+  any skip and checks that no verifier resources are left behind.
+- [x] Agent-reported verification is reported separately from independent
+  verification, never as one combined metric.
+- [x] Failed and incomplete runs are represented honestly. All rounds are
+  kept, including provider failures, invalid plans and failure stops.
+- [x] No benchmark evaluation writes to the user's repository; all writes go
+  to temporary fixtures.
+- [x] Existing safety controls and approval boundaries are intact. The only
+  agent-loop change makes reporting *stricter*: an unfinished approved plan is
+  reported as `plan_incomplete`.
+- [x] Ubuntu, Windows, frontend and Docker CI pass at `79ff8e3`.
+- [x] This document reflects the implementation and the measured results.
+
+Taken together, this meets the M5 gate as defined: the coding agent's
+performance has been **measured**, independently verified, under recorded and
+reproducible conditions. The measured performance is modest: at best 4/9 for a
+local 7B model, with high run-to-run variance. Improving that is future work,
+not part of this gate.
