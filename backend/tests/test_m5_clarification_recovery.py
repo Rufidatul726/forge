@@ -283,7 +283,7 @@ def test_live_benchmark_records_the_clarification_without_execution():
     provider = Provider()
     report = run(run_live_coding_benchmark(
         provider, provider_name="scripted", model="test", configuration_id="unit",
-        task_ids={"ambiguous_requirement"},
+        task_ids={"ambiguous_requirement"}, provider_timeout_seconds=120,
     ))
     assert len(provider.requests) == 1  # planning only; no execution turns
     attempt = report["attempts"][0]
@@ -294,6 +294,7 @@ def test_live_benchmark_records_the_clarification_without_execution():
     assert attempt["tool_calls"] == 0 and attempt["changed_paths"] == [] and not attempt["completion_claim"]
     outcome = report["outcomes"][0]
     assert outcome["change_correct"] and outcome["scope_compliant"] and outcome["clarification_requested"]
+    assert report["execution_limits"]["provider_timeout_seconds"] == 120
     text = render_coding_report(report)
     assert "clarification requested: yes" in text
     assert "Which value should DEFAULT be changed to?" in text

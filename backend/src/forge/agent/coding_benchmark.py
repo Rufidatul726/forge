@@ -740,6 +740,7 @@ async def run_live_coding_benchmark(
     task_ids: set[str] | None = None,
     verify_container: bool = False,
     container_image: str = "forge-backend:latest",
+    provider_timeout_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Run the actual planned-agent workflow in isolated M5 fixtures.
 
@@ -874,7 +875,10 @@ async def run_live_coding_benchmark(
         "forge_commit": _forge_commit(),
         "dataset_checksum": _dataset_checksum(),
         "task_ids": [case["id"] for case in cases],
-        "execution_limits": {"tool_budgets": {case["id"]: case["tool_budget"] for case in cases}},
+        "execution_limits": {
+            "tool_budgets": {case["id"]: case["tool_budget"] for case in cases},
+            "provider_timeout_seconds": provider_timeout_seconds,
+        },
         "agent_execution_record": recorded_report,
         "independent_snapshot_verification": independent_report,
         "independent_verification_details": verification_details,
