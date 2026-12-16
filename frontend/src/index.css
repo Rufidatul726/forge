@@ -1,7 +1,7 @@
 :root {
   font-family: var(--body);
-  color: #ece6da;
-  background: #14120f;
+  color: #1b1712;
+  background: #f4efe4;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -9,16 +9,8 @@
   font-optical-sizing: auto;
   font-weight: 400;
 
-  /* Workspace (dark, warm) */
-  --surface: #1c1915;
-  --surface-raised: #24201b;
-  --border: #2f2a23;
-  --muted: #9a9184;
-  --subtle: #7a7164;
-  --accent: #ff6a2b;
+  /* Paper, ink and ember: shared by the landing page and workspace. */
   --accent-ink: #1a0f06;
-
-  /* Landing (paper) */
   --paper: #f4efe4;
   --paper-2: #ebe3d2;
   --card: #fffaf0;
@@ -32,6 +24,7 @@
   --display: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
   --mono: 'Cascadia Code', 'SF Mono', Consolas, 'Liberation Mono', monospace;
   --heading: var(--body);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.1 0 0 0 0 0.08 0 0 0 0 0.05 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 * {
@@ -54,6 +47,6 @@ a {
 }
 
 ::selection {
-  color: var(--accent-ink);
-  background: var(--accent);
+  color: var(--paper);
+  background: var(--ink);
 }

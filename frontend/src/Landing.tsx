@@ -185,7 +185,8 @@ export function Landing({ apiKey, health, error, providers, defaultModel, onStar
           <p className="kicker"><span className="kicker-dot" /> A local-first coding agent</p>
           <h1>
             <span className="line"><span>Know the code</span></span>
-            <span className="line"><span>before you <em className="scribble">touch
+            <span className="line"><span>before you</span></span>
+            <span className="line"><span><em className="scribble">touch
               <svg viewBox="0 0 200 18" preserveAspectRatio="none" aria-hidden="true"><path pathLength={1} d="M4 13 C 46 5, 120 3, 196 10" /></svg>
             </em> it.</span></span>
           </h1>

@@ -449,7 +449,7 @@ function App() {
                     onClick={() => void selectSession(session.id)}
                   >
                     <strong>{session.title}</strong>
-                    <span>{session.turn_count} turns</span>
+                    <span>{session.turn_count} {session.turn_count === 1 ? 'turn' : 'turns'}</span>
                   </button>
                 ))}
                 {sessions.length === 0 && <p className="session-empty">Your conversations will appear here.</p>}
