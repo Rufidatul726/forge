@@ -1,7 +1,7 @@
 :root {
-  font-family: 'Segoe UI', Arial, sans-serif;
-  color: #eeeef2;
-  background: #101113;
+  font-family: var(--body);
+  color: #ece6da;
+  background: #14120f;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -9,14 +9,29 @@
   font-optical-sizing: auto;
   font-weight: 400;
 
-  --surface: #17181b;
-  --surface-raised: #1c1d21;
-  --border: #292a2f;
-  --muted: #8d8e96;
-  --subtle: #65666f;
-  --accent: #c5f467;
-  --mono: Consolas, 'Courier New', monospace;
-  --heading: 'Segoe UI', Arial, sans-serif;
+  /* Workspace (dark, warm) */
+  --surface: #1c1915;
+  --surface-raised: #24201b;
+  --border: #2f2a23;
+  --muted: #9a9184;
+  --subtle: #7a7164;
+  --accent: #ff6a2b;
+  --accent-ink: #1a0f06;
+
+  /* Landing (paper) */
+  --paper: #f4efe4;
+  --paper-2: #ebe3d2;
+  --card: #fffaf0;
+  --ink: #1b1712;
+  --ink-2: #4a4237;
+  --ink-3: #6b6255;
+  --ember: #ff5b1f;
+  --ember-deep: #b93a0b;
+
+  --body: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --display: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  --mono: 'Cascadia Code', 'SF Mono', Consolas, 'Liberation Mono', monospace;
+  --heading: var(--body);
 }
 
 * {
@@ -39,6 +54,6 @@ a {
 }
 
 ::selection {
-  color: #101113;
+  color: var(--accent-ink);
   background: var(--accent);
 }

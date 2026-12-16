@@ -2,14 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 
 import './App.css'
+import { Landing } from './Landing'
+import type { HealthStatus, Provider } from './types'
 
-type HealthStatus = 'checking' | 'online' | 'offline'
-
-type Provider = {
-  name: 'ollama' | 'gemini' | 'openrouter'
-  kind: 'local' | 'cloud'
-  configured: boolean
-}
 
 type ProvidersResponse = {
   default_model: string
@@ -39,12 +34,6 @@ const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000/a
 const configuredApiKey = import.meta.env.VITE_FORGE_API_KEY ?? ''
 
 type View = 'overview' | 'sessions' | 'settings'
-
-const providerLabels: Record<Provider['name'], string> = {
-  ollama: 'Ollama',
-  gemini: 'Google Gemini',
-  openrouter: 'OpenRouter',
-}
 
 const taskStarters = [
   'Explain how this codebase is organized',
@@ -391,7 +380,7 @@ function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${view === 'overview' ? 'public-shell' : ''}`}>
       <aside className="sidebar">
         <a className="brand" href="/" aria-label="Forge home">
           <span className="brand-mark">F</span>
@@ -415,8 +404,8 @@ function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <span className="footer-orbit" aria-hidden="true">✳</span>
-          <span>Build freely.<br />Code intelligently.</span>
+          <span className="footer-orbit" aria-hidden="true" />
+          <span>Early development</span>
           <span className="version">v0.1.0</span>
         </div>
       </aside>
@@ -434,89 +423,14 @@ function App() {
         </header>
 
         {view === 'overview' ? (
-        <div className="content">
-          <section className="welcome">
-            <div className="eyebrow"><span className="eyebrow-line" /> YOUR ENGINEERING SPACE</div>
-            <h1>Get from question<br /><span>to useful context.</span></h1>
-            <p className="welcome-copy">
-              Ask Forge to explain, explore, or review your codebase. Start with a simple
-              question, then add files or streaming only when you need them.
-            </p>
-            <div className="welcome-actions">
-              <button className="primary-button" type="button" onClick={openWorkspace}>
-                {apiKey ? 'Start a task' : 'Set up Forge'}
-              </button>
-              <span>{apiKey ? 'Ready to use your configured workspace.' : 'One API key is needed before your first task.'}</span>
-            </div>
-            <div className="runtime-note">
-              <span className="runtime-indicator" />
-              <span><strong>Agent runtime</strong> is ready for read-only tasks</span>
-            </div>
-          </section>
-
-          <section className="status-grid" aria-label="System status">
-            <article className="status-card api-card">
-              <div className="card-heading">
-                <span className="card-icon api-icon" aria-hidden="true">⌘</span>
-                <span className={`status-pill ${health}`}>
-                  <span className="status-dot" />
-                  {health === 'checking' ? 'Connecting' : health === 'online' ? 'Online' : 'Offline'}
-                </span>
-              </div>
-              <div className="card-label">BACKEND API</div>
-              <h2>{health === 'online' ? 'Connected' : health === 'checking' ? 'Checking connection' : 'Not connected'}</h2>
-              <p>{health === 'online' ? 'Forge services are responding.' : 'FastAPI service at the configured address.'}</p>
-              {error && <p className="error-message" role="status">{error}</p>}
-            </article>
-
-            <article className="status-card model-card">
-              <div className="card-heading">
-                <span className="card-icon model-icon" aria-hidden="true">✳</span>
-                <span className="neutral-pill">DEFAULT</span>
-              </div>
-              <div className="card-label">SELECTED MODEL</div>
-              <h2>{defaultModel}</h2>
-              <p>Set with <code>DEFAULT_MODEL</code>.</p>
-            </article>
-          </section>
-
-          <section className="providers-section">
-            <div className="section-heading">
-              <div>
-                <div className="card-label">YOUR TOOLKIT</div>
-                <h2>Model providers</h2>
-              </div>
-              <span className="provider-count">{providers.length || 3} providers</span>
-            </div>
-
-            <div className="provider-list">
-              {providers.length > 0 ? providers.map((provider) => (
-                <article className="provider-row" key={provider.name}>
-                  <span className={`provider-logo ${provider.name}`} aria-hidden="true">
-                    {provider.name === 'ollama' ? 'O' : provider.name === 'gemini' ? '✦' : '↗'}
-                  </span>
-                  <div className="provider-info">
-                    <h3>{providerLabels[provider.name]}</h3>
-                    <p>{provider.kind === 'local' ? 'Local inference' : 'Cloud inference'}</p>
-                  </div>
-                  <span className={`provider-status ${provider.configured ? 'configured' : ''}`}>
-                    <span className="status-dot" />
-                    {provider.configured ? 'Configured' : 'Not configured'}
-                  </span>
-                </article>
-              )) : (
-                <div className="provider-empty">
-                  {health === 'offline' ? 'Start the backend to load provider status.' : 'Loading provider status…'}
-                </div>
-              )}
-            </div>
-          </section>
-
-          <footer className="page-footer">
-            <span>Early development · Built for developers, by developers.</span>
-            <a href="http://127.0.0.1:8000/docs">API documentation <span aria-hidden="true">↗</span></a>
-          </footer>
-        </div>
+          <Landing
+            apiKey={apiKey}
+            health={health}
+            error={error}
+            providers={providers}
+            defaultModel={defaultModel}
+            onStart={openWorkspace}
+          />
         ) : view === 'sessions' ? (
           <div className="chat-layout">
             <aside className="session-list" aria-label="Chat sessions">
@@ -635,7 +549,7 @@ function App() {
         ) : (
           <div className="content settings-content">
             <section className="settings-panel">
-              <div className="eyebrow"><span className="eyebrow-line" /> LOCAL CONFIGURATION</div>
+              <p className="eyebrow">Local configuration</p>
               <h1>Settings</h1>
               <p>Connect this local workspace to your Forge API once, then start conversations from the workspace. Vite variables are exposed to the browser, so only use a key in a trusted local environment.</p>
               <label className="settings-field">
