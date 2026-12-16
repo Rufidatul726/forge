@@ -8,3 +8,4 @@
 **/__pycache__
 backend/.env*
 frontend/.env*
+deploy/searxng/.env

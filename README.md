@@ -196,6 +196,22 @@ For version-constrained queries, source results show source type and a version r
 
 The CLI also labels sources `content verified` when document text was retrieved, or `metadata only` when retrieval or extraction failed. Metadata-only results retain their search title, URL and relevance assessment, but cannot supply excerpts or citations and are ranked after retrieved documents. Their scores describe metadata relevance and should be compared within that tier. A report is `partial` when some documents succeed and others fail. Earlier stored reports remain readable; their original labels and scores are not recomputed.
 
+### Deploy SearXNG as a separate service
+
+The standalone service definition is in [deploy/searxng](deploy/searxng). It
+runs SearXNG in Docker separately from Forge. Copy its
+`.env.example` file to `.env`, replace `SEARXNG_SECRET`, configure the service
+base URL, and run `docker compose up -d` in that directory. For a separate
+HTTPS deployment, set the Forge backend service to:
+
+```text
+SEARCH_PROVIDER=searxng
+SEARXNG_URL=https://search.example.com
+```
+
+The service enables SearXNG's JSON response format, which Forge requires. Keep
+it behind a TLS reverse proxy and private to Forge when possible.
+
 ```powershell
 # Search technical topics across the web or specific documentation domains
 uv run --project backend forge research "FastAPI dependency injection best practices"

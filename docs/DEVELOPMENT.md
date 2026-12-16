@@ -40,7 +40,7 @@ Backend environment variables:
 | `RATE_LIMIT_WINDOW_SECONDS` | `60` | Positive length of the process-local rate-limit window in seconds |
 | `BRAVE_SEARCH_API_KEY` | empty | API key for the official Brave Search REST adapter (free tier 2,000 queries/month) |
 | `TAVILY_API_KEY` | empty | API key for the Tavily Search API adapter (free tier 1,000 queries/month) |
-| `SEARXNG_URL` | empty | Base URL of a self-hosted or public SearXNG instance (no API key required) |
+| `SEARXNG_URL` | empty | Base URL of a separately deployed, self-hosted SearXNG instance (no API key required) |
 | `SEARCH_PROVIDER` | `auto` | Search provider choice: `auto`, `brave`, `tavily`, `searxng`, or `mock` |
 | `RESEARCH_CACHE_TTL_DAYS` | `7` | Cache expiration time in days for retrieved documentation |
 | `RESEARCH_MAX_CACHE_DOCUMENTS` | `500` | Maximum number of documents retained in `.forge/research.sqlite3` |
@@ -152,6 +152,20 @@ Use `--fresh` to bypass cached documents and refetch each page; successfully ext
 With `SEARCH_PROVIDER=auto`, provider priority is Brave, Tavily, then SearXNG. Use an explicit provider selection to avoid automatic selection. Brave and SearXNG encode domain restrictions in the query syntax; Tavily sends a restrictive domain allowlist. The SearXNG adapter sends its documented `day`, `month`, and `year` recency values; JSON output and recency filtering can still be disabled by the individual instance.
 
 An empty search is reported separately from failed retrieval. If some documents fail, the report is partial; if all fail or yield no extractable text, it fails. Each failed source retains its stable `src_N` identifier, domain, safe category, and (for HTTP responses) original status. Categories are access forbidden (403), page not found (404), rate limited (429), remote server failure (5xx), timeout, connection failure, unsupported content type, size limit exceeded, and extraction failure. Documents are fetched sequentially through the secure fetcher. Search snippets are untrusted, incomplete discovery material—not document evidence—and are never used as a replacement when direct retrieval is blocked. Ranking is heuristic: an apparent documentation domain or a version mention does not prove authority or compatibility, and no semantic claim verification is performed.
+
+### Standalone SearXNG service
+
+The repository contains an isolated SearXNG deployment in
+`deploy/searxng`. It runs SearXNG in Docker outside the Forge API service,
+enables the JSON format Forge uses, and stores search cache data in a Docker
+volume. The bundled private configuration disables SearXNG's IP limiter. Copy
+`deploy/searxng/.env.example` to its ignored `.env`, set a
+unique `SEARXNG_SECRET`, and run `docker compose up -d` from that directory.
+For a separately hosted production service, terminate TLS at a reverse proxy,
+keep SearXNG private where possible, then set the backend service's
+`SEARXNG_URL` to the HTTPS origin and `SEARCH_PROVIDER=searxng`.
+
+An empty search is reported separately from failed retrieval. If some documents fail, the report is partial; if all fail or yield no extractable text, it fails. Documents are fetched sequentially through the secure fetcher. Search snippets are not document evidence. Ranking is heuristic: an apparent documentation domain or a version mention does not prove authority or compatibility, and no semantic claim verification is performed.
 
 Sources record the requested version, any single version detected in a `v`-prefixed URL path segment, title, or retrieved text, and the evidence used. The existing version status is `match`, `mismatch`, `unknown`, or `unversioned`; a separate unpinned flag records `latest`, `stable`, or `current` URL paths. The query and `sources` CLI tables also display `version_relevance`: `version_specific` for a matching explicit version, `version_mismatch` for a different version, `feature_relevant` for feature and framework overlap, `general_background` for feature overlap alone, or `unknown` when evidence is insufficient. This lexical assessment can misinterpret unrelated version mentions and does not verify claims or compatibility. Multiple detected versions are ambiguous, and a less-specific version cannot establish a more-specific requested release. Existing reports load with relevance `unknown` when the field was not recorded.
 
