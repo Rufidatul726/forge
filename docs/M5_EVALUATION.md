@@ -30,7 +30,7 @@ frontend, and `docker-integration`.
 | Category | What it shows | Current record |
 |---|---|---|
 | Hosted CI | Code builds and tests pass on GitHub-hosted Ubuntu, Windows, frontend, and Docker jobs | Run #73 at `30b8fb7` and run #76 at `6506bee` (all four jobs each) |
-| Local tests | The same suites on a developer machine; not hosted evidence | Windows backend at `54ad116`: 653 passed, 10 skipped |
+| Local tests | The same suites on a developer machine; not hosted evidence | Windows backend at `dd7b503`: 671 passed, 11 skipped; real-Docker verification suite (`FORGE_M5_CONTAINER_TEST=1`): 24 passed |
 | Real provider runs | What a real model did through Forge, including recovery | [M5.2.1 recovery drill](#m521-real-recovery-drill-2026-12-17-local-not-hosted-ci) (local Ollama) and the live results below |
 
 ## M5.2 working-tree live observations
@@ -194,13 +194,36 @@ stop the run with `provider_failed` or `budget_exhausted`; resume retains the
 earlier request evidence in task history before retrying. Cancellation records
 available request and snapshot evidence. Catchable SIGTERM and Ctrl+C mark the
 run interrupted; an uncatchable kill leaves the last durable state intact.
-When such a run is resumed, the abandoned active task is recorded in
-`interrupted_attempts` with state `abandoned`. Its in-flight provider requests
-are unrecoverable and are reported as `null`. Each `resume_history` entry
-records the previous status and active task. On Windows, a checkpoint replace
-that collides with another process reading the file is retried briefly instead
-of crashing the run. The POSIX SIGTERM test runs in the hosted Ubuntu job (run
-#73).
+Provider evidence is persisted as it happens. Before each provider request,
+the checkpoint's `in_progress` record stores the request in flight, and each
+completed or failed attempt is appended immediately. When a hard-killed run is
+resumed, the abandoned task is recorded in `interrupted_attempts` with state
+`abandoned`, its start time, its completed provider attempts, and the request
+that was in flight. Only the partial fixture snapshot of an abandoned task is
+lost; it was never authoritative. Each `resume_history` entry records the
+previous status, active task, and that task's state, so an interrupted
+verification (`verification_incomplete`) is distinguishable from an abandoned
+attempt.
+
+Every verifier container and snapshot image carries a `forge.m5.owner` label
+(a hash of the checkpoint path) and a `forge.m5.run` label (the run ID). At
+the start of every live run with `--verify-container`, Forge reclaims labelled
+leftovers. Its own run's leftovers are removed under its own lock and recorded
+in `resume_history[].reclaimed_verifier_resources`. Leftovers from other runs
+in the same evaluations directory are removed only if that run's lock can be
+taken, meaning the run is dead or finished. These are recorded in
+`reclaimed_orphan_verifier_resources`. A live run's verification and other
+workspaces' resources are never touched, so a run that is never resumed is
+cleaned up by the next verified run.
+
+A new checkpoint is published with a no-overwrite hard link, so the path only
+ever appears with complete, checksummed content. On a filesystem without hard
+links, Forge reserves the name and then replaces it. If a crash in between
+leaves an empty file, starting the same run ID again reclaims it under the
+lock; resuming it is refused as "never initialized". On Windows, a checkpoint
+replace that collides with another process reading the file is retried briefly
+instead of crashing the run. The POSIX SIGTERM test runs in the hosted Ubuntu
+job.
 
 Before M5.2, `run_live_coding_benchmark` retained `CodingAttemptRecord`,
 agent outcomes, Docker outcomes, and provider-request retry evidence only in
@@ -240,17 +263,53 @@ comparison provenance and is always rejected by `compare-coding-reports`.
 ### M5.2.1 real recovery drill (2026-12-17, local, not hosted CI)
 
 This is real provider evidence. It is not a benchmark-quality claim and not
-hosted CI evidence. All attempts used local Ollama `qwen2.5-coder:1.5b` (no paid
-credits), tasks `bug_fix`, `code_and_tests` and `multi_file`, a 120-second
+hosted CI evidence. No paid API credits were used.
+
+**Primary drill: `qwen2.5-coder:7b`, clean commit `0a7e4e4`, run
+`recovery-drill-7b-0a7e4e4-20261217`. Passed.** It used tasks `bug_fix`,
+`code_and_tests` and `multi_file`, a 120-second request timeout, a 600-second
+per-task provider budget, and independent verification at the image digest
+below. A poller read the checkpoint continuously, and the process tree was
+force-killed (`taskkill /T /F`) twice. No handler ran in either killed
+process.
+
+- **Kill 1:** after `bug_fix` and `code_and_tests` were `completed` and
+  independently verified, while `multi_file`'s first provider request was in
+  flight. The checkpoint held `in_progress.request_in_flight` (attempt 1, start
+  time). The final report's `interrupted_attempts` carries it into an
+  `abandoned` entry for `multi_file`.
+- **Kill 2:** during the first resume, after the new `multi_file` snapshot was
+  saved as `verification_incomplete` (attempt `ec0ffd6b…`, five provider
+  requests) and while a Docker check container was running. The kill left two
+  labelled containers and one labelled image.
+- **Final resume:** it reclaimed exactly those resources
+  (`reclaimed_verifier_resources: {containers: 2, images: 1, errors: []}`); none
+  remained afterwards. `multi_file` was verified from the saved snapshot with
+  the same attempt ID and still five provider requests, so no provider call was
+  repeated.
+- `bug_fix` (`96891f52…`, five requests) and `code_and_tests` (`f14872e1…`, nine
+  requests) are byte-identical in both kill checkpoints and the final report.
+  They were not sent to the provider again.
+- **Final report:** `run_status: completed`, `forge_tree_dirty: false`, 3/3
+  tasks independently verified with one image digest, and independent task
+  success **3/3**. `task_counts` shows `interrupted: 1`,
+  `interrupted_verifications: 1` and `resumes: 2`.
+  `plans_with_forge_corrections` is 0/3: no plan needed Forge's metadata
+  corrections. The `interrupted_verifications` count and its text-report line
+  were added in `42ea35f` after this drill showed the second kill was visible
+  only implicitly. The drill's preserved report predates that field but
+  contains the underlying `resume_history` evidence.
+
+**Earlier drills with `qwen2.5-coder:1.5b`.** These used tasks `bug_fix`, `code_and_tests` and `multi_file`, a 120-second
 request timeout, a 300-second per-task provider budget, and independent
-verification with `forge-backend:latest` at
+verification with `forge-backend:latest` (all drills) at
 `sha256:163aeed2a9278a02169f3d2382301836a7b677a8e1830ac30e0816e683f894aa`.
 This small model produced invalid plans, so no drill recorded an
 independently verified success (**0/3**, or 0/1 for the one-task
 verification drill). The failures were kept as failures and were not counted
 as successful recovery.
 
-**Final drill: clean commit `54ad116`, run `recovery-drill-54ad116-20261217`. Passed.**
+**1.5b drill: clean commit `54ad116`, run `recovery-drill-54ad116-20261217`. Passed.**
 A poller read the checkpoint continuously. When `bug_fix` and `code_and_tests`
 were durably `completed` with independent verification and `multi_file` was
 the active task, the whole process tree was force-killed (`taskkill /T /F`).
@@ -298,26 +357,24 @@ No handler ran in the killed process.
 
 Artifacts (original checkpoints, partial reports, final reports and execution
 logs) are preserved outside Git in the ignored `.forge/recovery-drill/`
-directory. The final drill is in `drill-54ad116/`, attempt 4 is in
+directory. The primary drill is in `drill-7b-0a7e4e4/` (`kill1-*`, `kill2-*`,
+`final-*`), the 1.5b drill is in `drill-54ad116/`, attempt 4 is in
 `crashed-b5576f1-winerror5/`, attempts 2 and 3 are in `actual-*` and
-`verification-*`, and attempt 1 is in `original-*`. The final drill's commands
-were:
+`verification-*`, and attempt 1 is in `original-*`. The primary drill's
+commands were:
 
 ```sh
-OLLAMA_MODEL=qwen2.5-coder:1.5b uv run --locked --project backend --extra dev \
+OLLAMA_MODEL=qwen2.5-coder:7b uv run --locked --project backend --extra dev \
   forge evaluate-coding --live --model ollama \
-  --configuration-id recovery-drill-qwen2.5-coder-1.5b \
-  --provider-timeout 120 --provider-total-budget 300 --verify-container \
-  --container-image forge-backend:latest --run-id recovery-drill-54ad116-20261217 \
+  --configuration-id recovery-drill-qwen2.5-coder-7b \
+  --provider-timeout 120 --provider-total-budget 600 --verify-container \
+  --container-image forge-backend:latest --run-id recovery-drill-7b-0a7e4e4-20261217 \
   --task bug_fix --task code_and_tests --task multi_file
-# ... process tree force-killed while multi_file was active ...
-OLLAMA_MODEL=qwen2.5-coder:1.5b uv run --locked --project backend --extra dev \
-  forge evaluate-coding --live --model ollama \
-  --configuration-id recovery-drill-qwen2.5-coder-1.5b \
-  --provider-timeout 120 --provider-total-budget 300 --verify-container \
-  --container-image forge-backend:latest --resume recovery-drill-54ad116-20261217 \
-  --task bug_fix --task code_and_tests --task multi_file \
-  --output final-report.json --human-output final-report.txt
+# ... kill 1: process tree force-killed with a multi_file request in flight ...
+# The same command with --resume recovery-drill-7b-0a7e4e4-20261217 in place of
+# --run-id, run twice:
+# ... kill 2: process tree force-killed during multi_file Docker verification ...
+# final resume, adding --output final-report.json --human-output final-report.txt
 ```
 
 ### Recovery edge-case audit (M5.2.1)
@@ -325,16 +382,17 @@ OLLAMA_MODEL=qwen2.5-coder:1.5b uv run --locked --project backend --extra dev \
 | Case | Result | Evidence |
 |---|---|---|
 | SIGTERM / Ctrl+C | Marked `interrupted`; request and snapshot evidence recorded; resumable | `test_sigterm_during_provider_request_records_interruption` (POSIX, hosted Ubuntu), KeyboardInterrupt tests |
-| Abrupt termination | **Defect fixed (`b5576f1`)**: abandoned attempt was not recorded on resume | Real drills 2 and final; `test_abrupt_termination_is_recorded_as_abandoned_attempt_on_resume` (uses `os._exit`) |
+| Abrupt termination | **Defects fixed**: the abandoned attempt was not recorded on resume (`b5576f1`), and its provider evidence was lost (`0a7e4e4`, now persisted as it happens) | 7b drill kill 1; 1.5b drills; `test_abrupt_termination_is_recorded_as_abandoned_attempt_on_resume` (uses `os._exit`), `test_completed_provider_attempts_are_persisted_before_the_task_finishes` |
 | Provider timeout / retry exhaustion | `provider_failed`, run stops, attempts kept in `task_history` on resume | `test_provider_failure_stops_run_and_resume_preserves_attempts` |
 | Total provider budget exhaustion | `budget_exhausted`, not a completed task | `test_provider_task_budget_exhaustion_is_not_a_completed_task` |
-| Docker verification interruption | Snapshot kept as `verification_incomplete`; re-verified without a provider call | Real drill 3; `test_resume_retries_verification_without_rerunning_provider` |
-| Corrupted checkpoint | Rejected by checksum; nothing merged | `test_live_checkpoint_corruption_and_incompatible_resume_are_rejected` |
+| Docker verification interruption | Snapshot kept as `verification_incomplete` and re-verified without a provider call. **Defects fixed**: resources left by a hard kill were never removed (`0a7e4e4`, owner-label reclaim on resume), and the interruption was not counted (`42ea35f`) | 7b drill kill 2 (2 containers and 1 image reclaimed); real drill 3; real-Docker `test_hard_kill_during_verification_is_reclaimed_by_another_run` (`docker-integration`; never-resumed run reclaimed by the next run, `dd7b503`), `test_orphan_reclaim_skips_live_runs_and_foreign_owners`, `test_interrupted_verification_is_counted_and_rendered_after_resume` |
+| Corrupted checkpoint | Rejected by checksum; nothing merged. **Defect fixed (`0a7e4e4`)**: a crash during creation could leave an empty checkpoint that blocked the run ID | `test_live_checkpoint_corruption_and_incompatible_resume_are_rejected`, `test_checkpoint_creation_never_exposes_an_empty_file`, `test_empty_checkpoint_left_by_a_crash_is_reclaimed_by_a_new_run` |
 | Incompatible configuration / verifier image | Rejected before any provider call; checkpoint unchanged | `test_resume_rejects_changed_configuration_fields`, `test_resume_rejects_changed_verifier_digest_before_provider_call` |
 | Concurrent resume | Rejected by OS lock; lock released when the owner dies | Real drill 1; lock tests |
 | Atomic checkpoint / partial-report writes | Previous state preserved on failure. **Defect fixed (`54ad116`)**: a concurrent reader crashed Windows runs | Real attempt 4; `test_checkpoint_save_survives_concurrent_reader_on_windows`, `test_checkpoint_replace_retries_sharing_violation_then_fails_safely` |
 | Exported task state | **Defect fixed (`b5576f1`)**: `task_results` labelled `provider_failed` tasks `completed` | `test_report_task_results_keep_checkpoint_state_for_provider_failures` |
 | Partial report without Docker | **Defect fixed (`b5576f1`)**: success always read as 0 | `test_partial_report_uses_agent_outcome_when_container_verification_is_off` |
+| Interruption counts | **Defect fixed (`0a7e4e4`)**: `task_counts.interrupted` was a literal 0 | 7b drill final report; abrupt-termination and verification tests |
 
 Deterministic fixture validation (kind 2; no provider, no Docker):
 
@@ -423,6 +481,7 @@ than the selected task set and is not a completed benchmark result.
 | Implementation (authoritative) | `task_success_rate`, `acceptance_test_pass_rate`, `regression_test_pass_rate`, `correct_change_rate`, `scope_compliance_rate` | attempted tasks; all selected tasks only for a completed run |
 | | `unnecessary_file_modifications` | count of files, per task |
 | Agent behaviour | `planning_success_rate`: not `provider_failed`/`planning_failed` | all attempts |
+| | `plans_with_forge_corrections`: valid plans that needed Forge's metadata corrections (see below) | attempts whose planning succeeded |
 | | `clarification_decision_rate` | all attempts |
 | | `clarification_on_underspecified_tasks`: asked on a task with no implementable change | underspecified tasks |
 | | `unwarranted_clarification_on_implementation_tasks` | implementation tasks |
@@ -437,6 +496,24 @@ than the selected task set and is not a completed benchmark result.
 | Operational | `provider_failures`, `provider_timeouts`, `planning_failures`, `agent_command_timeouts`, `elapsed_ms_total`/`_max`, `attempts_missing_elapsed_time` | counts |
 | | `tool_budget_consumption` | sum of task tool budgets |
 | | `token_usage` | **not available**: Forge's provider interface does not expose token counts |
+
+`task_counts` reports `selected`, `completed`, `pending`, `failed`,
+`verification_incomplete`, `interrupted` (provider attempts lost to
+interruptions over the run's life; see `interrupted_attempts`),
+`interrupted_verifications` (verifications retried from a saved snapshot), and
+`resumes`.
+
+**Planner metadata corrections.** Forge corrects two non-executable plan
+annotations before validation. It drops a step symbol that exists only in a
+different observed file than the step's paths, and it assigns unowned
+acceptance criteria to the only write step of a single-write plan. Neither
+correction can add a path, write or command. Every correction is returned as a
+note. Notes appear at plan review (`forge plan`, `forge --agent --planned`), in
+planned-run evidence (`preparation.normalizations`), and per benchmark attempt
+(`plan_normalizations`). They are counted in `plans_with_forge_corrections`, so
+a plan the model got right is distinguishable from one Forge corrected.
+Reports made before `0a7e4e4` did not apply these corrections, so their
+planning success is not directly comparable for small models.
 
 Clarification quality is measured only by where the planner asked, as above.
 The questions themselves are in each attempt's `final_response` for human
@@ -578,18 +655,14 @@ evidence for this stage.
   recorded as a provider timeout; see [M5.1 live provider evidence](#m51-live-provider-evidence).
 - The isolation checks run on Linux/cgroup-v2 runners (CI) and Docker Desktop.
   Other container runtimes are untested.
-- After an abrupt kill, the abandoned attempt's in-flight provider requests and
-  partial snapshot are unrecoverable. Only the fact that it was abandoned is
-  recorded.
-- A hard kill during Docker verification was not drilled. The real
-  verification-interruption drill is not evidence that verifier containers are
-  cleaned up after an uncatchable kill.
-- A crash between creating a new checkpoint file and its first write leaves an
-  empty file. Resume rejects it as corrupt, and a new run ID is needed.
-- `task_counts.interrupted` describes the current state. The interruption
-  history is in `interrupted_attempts`.
-- The recovery drill used a model too small to plan these tasks, so it
-  exercised recovery on failed tasks only.
+- After an abrupt kill, the abandoned task's partial fixture snapshot is
+  lost. Its provider evidence is persisted, but its file changes were never
+  authoritative.
+- Verifier leftovers from a killed run are reclaimed at the next verified
+  live run in the same evaluations directory. Until then they remain, labelled
+  `forge.m5.owner`/`forge.m5.run`.
+- The two-kill drill is one run of three tasks with one model. It shows that
+  recovery works, not how often recovery is needed.
 
 ## Reproducibility
 
