@@ -1,5 +1,7 @@
 import asyncio
+import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -21,6 +23,25 @@ def test_reference_coding_benchmark_is_deterministic_and_checks_real_repositorie
     assert result["false_completion_rate"]["value"] == 0
     assert result["recovery_success_rate"] == {"numerator": 2, "denominator": 2, "value": 1.0}
     assert {item["task_id"] for item in result["outcomes"]} >= {"bug_fix", "api_change", "ambiguous_requirement", "insufficient_information"}
+
+
+@pytest.mark.parametrize("returncode, result_text", [(0, "OK"), (1, "FAILED (failures=1)")])
+def test_reference_report_normalizes_only_unittest_summary_time(monkeypatch, returncode, result_text):
+    from types import SimpleNamespace
+    calls = 0
+    def run_with_varying_elapsed(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return SimpleNamespace(returncode=returncode, stdout=b"diagnostic 1.25s\n", stderr=f"Ran 1 test in {calls / 1000:.3f}s\n\n{result_text}\n".encode())
+    monkeypatch.setattr("forge.agent.coding_benchmark.subprocess.run", run_with_varying_elapsed)
+    first = run_reference_coding_benchmark()
+    second = run_reference_coding_benchmark()
+    assert first == second
+    command = first["outcomes"][0]["acceptance_commands"][0]
+    assert command["stderr"] == f"Ran 1 test in <elapsed>s\n\n{result_text}\n"
+    assert command["stdout"] == "diagnostic 1.25s\n"
+    assert command["status"] == ("passed" if returncode == 0 else "failed")
+    assert command["exit_code"] == returncode
 
 
 def test_benchmark_detects_wrong_change_scope_claim_and_false_completion():
@@ -174,6 +195,267 @@ def test_container_unavailability_is_reported_without_falling_back_to_agent_evid
     assert report["task_success_rate"] == {"numerator": 0, "denominator": 1, "value": 0.0}
     assert report["verification_integrity"]["missing_or_unavailable"] == 1
     assert report["independent_verification_details"][0]["status"] == "unavailable"
+
+
+def test_live_checkpoint_persists_completed_task_and_resume_does_not_rerun_it(tmp_path):
+    """A cancellation leaves prior terminal evidence usable, never a pass by omission."""
+    from forge.agent.coding_benchmark import LiveRunStore, run_live_coding_benchmark
+    from forge.providers.models import GenerationResult
+
+    clarification = ('{"task_summary":"Ask","missing_information":["target"],'
+                     '"decision":"clarify","clarification_question":"Which target should change?",'
+                     '"requirements":[],"acceptance_criteria":[],"repository_findings":[],"steps":[],"risks":[],"assumptions":[],"uncertainties":[]}')
+
+    class InterruptedProvider:
+        def __init__(self): self.calls = 0
+        async def generate(self, request):
+            self.calls += 1
+            if self.calls == 2: raise asyncio.CancelledError()
+            return GenerationResult(model=request.model, content=clarification)
+
+    path = tmp_path / "run.json"
+    provider = InterruptedProvider()
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(run_live_coding_benchmark(
+            provider, provider_name="test", model="test", configuration_id="test",
+            task_ids={"ambiguous_requirement", "small_feature"}, checkpoint_path=path,
+        ))
+    saved = LiveRunStore.load(path)
+    assert len(saved.state["tasks"]) == 1
+
+    class ResumedProvider:
+        def __init__(self): self.calls = 0
+        async def generate(self, request):
+            self.calls += 1
+            return GenerationResult(model=request.model, content=clarification)
+
+    resumed = ResumedProvider()
+    report = asyncio.run(run_live_coding_benchmark(
+        resumed, provider_name="test", model="test", configuration_id="test",
+        task_ids={"ambiguous_requirement", "small_feature"}, checkpoint_path=path, resume=True,
+    ))
+    assert resumed.calls == 1
+    assert report["run_status"] == "completed" and report["task_counts"]["completed"] == 2
+
+
+def test_live_checkpoint_corruption_and_incompatible_resume_are_rejected(tmp_path):
+    from forge.agent.coding_benchmark import LiveRunStore
+    path = tmp_path / "run.json"
+    store = LiveRunStore.create(path=path, configuration={"model": "one"}, run_id="run")
+    with pytest.raises(ValueError, match="Incompatible"):
+        store.validate_resume({"model": "two"})
+    path.write_text("not json", encoding="utf-8")
+    with pytest.raises(ValueError, match="Corrupt"):
+        LiveRunStore.load(path)
+
+
+def test_new_live_run_cannot_overwrite_existing_checkpoint(tmp_path):
+    from forge.agent.coding_benchmark import LiveRunStore
+    path = tmp_path / "run.json"
+    LiveRunStore.create(path=path, configuration={"model": "first"}, run_id="run")
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="already exists"):
+        LiveRunStore.create(path=path, configuration={"model": "second"}, run_id="run")
+    assert path.read_bytes() == before
+
+
+def test_live_run_lock_rejects_duplicate_and_is_released(tmp_path):
+    from forge.agent.coding_benchmark import _live_run_lock
+    path = tmp_path / "run.json"
+    with _live_run_lock(path):
+        with pytest.raises(ValueError, match="already in progress"):
+            with _live_run_lock(path):
+                pass
+    with _live_run_lock(path):
+        pass
+
+
+def test_live_run_lock_excludes_another_process(tmp_path):
+    from forge.agent.coding_benchmark import _live_run_lock
+    path = tmp_path / "run.json"
+    code = ("import sys; from pathlib import Path; "
+            "from forge.agent.coding_benchmark import _live_run_lock; "
+            "lock = _live_run_lock(Path(sys.argv[1])); lock.__enter__()")
+    with _live_run_lock(path):
+        child = subprocess.run([sys.executable, "-c", code, str(path)], capture_output=True, text=True, timeout=20)
+    assert child.returncode != 0 and "already in progress" in child.stderr
+    child = subprocess.run([sys.executable, "-c", code, str(path)], capture_output=True, text=True, timeout=20)
+    assert child.returncode == 0, child.stderr
+
+
+def test_live_run_lock_released_when_owner_process_terminates(tmp_path):
+    from forge.agent.coding_benchmark import _live_run_lock
+    path = tmp_path / "run.json"
+    code = ("import sys,time; from pathlib import Path; "
+            "from forge.agent.coding_benchmark import _live_run_lock; "
+            "lock = _live_run_lock(Path(sys.argv[1])); lock.__enter__(); "
+            "print('locked', flush=True); time.sleep(60)")
+    child = subprocess.Popen([sys.executable, "-c", code, str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        assert child.stdout.readline().strip() == "locked"
+        with pytest.raises(ValueError, match="already in progress"):
+            with _live_run_lock(path):
+                pass
+    finally:
+        child.terminate()
+        child.communicate(timeout=20)
+    with _live_run_lock(path):
+        pass
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows terminate does not deliver a catchable SIGTERM")
+def test_sigterm_during_provider_request_records_interruption(tmp_path):
+    import signal
+    from forge.agent.coding_benchmark import LiveRunStore
+    path = tmp_path / "run.json"
+    script = '''import asyncio,sys
+from pathlib import Path
+from forge.agent.coding_benchmark import run_live_coding_benchmark
+class Provider:
+    async def generate(self, request):
+        print("provider-started", flush=True)
+        await asyncio.sleep(60)
+asyncio.run(run_live_coding_benchmark(Provider(), provider_name="test", model="test", configuration_id="test", task_ids={"bug_fix"}, checkpoint_path=Path(sys.argv[1])))
+'''
+    child = subprocess.Popen([sys.executable, "-c", script, str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        assert child.stdout.readline().strip() == "provider-started"
+        child.send_signal(signal.SIGTERM)
+        child.communicate(timeout=20)
+        state = LiveRunStore.load(path).state
+        assert state["status"] == "interrupted"
+        assert state["interrupted_attempts"][0]["task_id"] == "bug_fix"
+        partial = json.loads(path.with_name("run.partial-report.json").read_text(encoding="utf-8"))
+        assert partial["missing_task_ids"] == ["bug_fix"]
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            child.communicate(timeout=20)
+
+
+@pytest.mark.parametrize("error_name", ["ProviderTimeoutError", "ProviderRateLimitError"])
+def test_provider_failure_stops_run_and_resume_preserves_attempts(tmp_path, error_name):
+    from forge.agent.coding_benchmark import LiveRunStore, run_live_coding_benchmark
+    from forge.providers import errors
+    from forge.providers.models import GenerationResult
+    error = getattr(errors, error_name)
+    class FailingProvider:
+        name = "test"
+        async def generate(self, request):
+            raise error(provider_name="test")
+    class WorkingProvider:
+        async def generate(self, request):
+            return GenerationResult(model=request.model, content='{"task_summary":"Ask","missing_information":["target"],"decision":"clarify","clarification_question":"Which target should change?","requirements":[],"acceptance_criteria":[],"repository_findings":[],"steps":[],"risks":[],"assumptions":[],"uncertainties":[]}')
+    path = tmp_path / "run.json"
+    options = dict(provider_name="test", model="test", configuration_id="test", task_ids={"ambiguous_requirement"}, checkpoint_path=path)
+    report = asyncio.run(run_live_coding_benchmark(FailingProvider(), **options))
+    assert report["run_status"] == "provider_failed"
+    assert report["task_counts"]["completed"] == 0
+    original = LiveRunStore.load(path).state["tasks"]["ambiguous_requirement"]["attempt"]
+    assert len(original["provider_attempts"]) == 3
+    resumed = asyncio.run(run_live_coding_benchmark(WorkingProvider(), resume=True, **options))
+    assert resumed["run_status"] == "completed"
+    assert LiveRunStore.load(path).state["task_history"]["ambiguous_requirement"][0]["attempt"] == original
+
+
+def test_provider_task_budget_exhaustion_is_not_a_completed_task(tmp_path):
+    from forge.agent.coding_benchmark import LiveRunStore, run_live_coding_benchmark
+    class SlowProvider:
+        name = "test"
+        async def generate(self, request):
+            await asyncio.sleep(1)
+    path = tmp_path / "run.json"
+    report = asyncio.run(run_live_coding_benchmark(SlowProvider(), provider_name="test", model="test", configuration_id="test", task_ids={"bug_fix"}, provider_total_budget_seconds=0.02, checkpoint_path=path))
+    assert report["run_status"] == "budget_exhausted"
+    assert report["task_counts"]["completed"] == 0
+    assert LiveRunStore.load(path).state["tasks"]["bug_fix"]["attempt"]["provider_attempts"][0]["category"] == "request_timeout"
+
+
+def test_incompatible_resume_does_not_modify_checkpoint(tmp_path):
+    from forge.agent.coding_benchmark import LiveRunStore, run_live_coding_benchmark
+    path = tmp_path / "run.json"
+    LiveRunStore.create(path=path, configuration={"model": "first"})
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="Incompatible"):
+        asyncio.run(run_live_coding_benchmark(object(), provider_name="test", model="other", configuration_id="test", task_ids={"bug_fix"}, checkpoint_path=path, resume=True))
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("field", ["dataset_checksum", "dataset_version", "task_ids", "provider", "model", "configuration_id", "tool_budgets", "provider_timeout_seconds"])
+def test_resume_rejects_changed_configuration_fields(tmp_path, field):
+    from forge.agent.coding_benchmark import LiveRunStore
+    path = tmp_path / "run.json"
+    configuration = {field: "original"}
+    store = LiveRunStore.create(path=path, configuration=configuration)
+    with pytest.raises(ValueError, match=field):
+        store.validate_resume({field: "changed"})
+    assert LiveRunStore.load(path).state["configuration"] == configuration
+
+
+def test_resume_rejects_changed_verifier_digest_before_provider_call(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from forge.agent.coding_benchmark import LiveRunStore, run_live_coding_benchmark
+    path = tmp_path / "run.json"
+    store = LiveRunStore.create(path=path, configuration={})
+    store.state["verifier_image_digest"] = "sha256:" + "1" * 64
+    store.save()
+    monkeypatch.setattr("forge.agent.coding_benchmark.subprocess.run", lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout="sha256:" + "2" * 64))
+    with pytest.raises(ValueError, match="verifier image digest"):
+        asyncio.run(run_live_coding_benchmark(object(), provider_name="test", model="test", configuration_id="test", task_ids={"bug_fix"}, checkpoint_path=path, verify_container=True, resume=True))
+    assert LiveRunStore.load(path).state["status"] == "running"
+
+
+def test_checkpoint_atomic_replace_failure_preserves_prior_state(tmp_path, monkeypatch):
+    from forge.agent.coding_benchmark import LiveRunStore
+    path = tmp_path / "run.json"
+    store = LiveRunStore.create(path=path, configuration={"task_ids": []})
+    before = path.read_bytes()
+    monkeypatch.setattr("forge.agent.coding_benchmark.os.replace", lambda *args: (_ for _ in ()).throw(OSError("disk failure")))
+    with pytest.raises(OSError, match="disk failure"):
+        store.mark("interrupted")
+    assert path.read_bytes() == before
+    assert LiveRunStore.load(path).state["status"] == "running"
+
+
+def test_interrupted_verification_preserves_agent_snapshot(tmp_path, monkeypatch):
+    from forge.agent.coding_benchmark import LiveRunStore, run_live_coding_benchmark
+    from forge.providers.models import GenerationResult
+    class Provider:
+        async def generate(self, request):
+            return GenerationResult(model=request.model, content='{"task_summary":"Ask","missing_information":["target"],"decision":"clarify","clarification_question":"Which target should change?","requirements":[],"acceptance_criteria":[],"repository_findings":[],"steps":[],"risks":[],"assumptions":[],"uncertainties":[]}')
+    monkeypatch.setattr("forge.agent.coding_benchmark.verify_attempt_in_container", lambda *args, **kwargs: (_ for _ in ()).throw(KeyboardInterrupt()))
+    path = tmp_path / "run.json"
+    with pytest.raises(KeyboardInterrupt):
+        asyncio.run(run_live_coding_benchmark(Provider(), provider_name="test", model="test", configuration_id="test", task_ids={"ambiguous_requirement"}, verify_container=True, checkpoint_path=path))
+    state = LiveRunStore.load(path).state
+    assert state["status"] == "interrupted"
+    assert state["tasks"]["ambiguous_requirement"]["state"] == "verification_incomplete"
+    partial = json.loads(path.with_name("run.partial-report.json").read_text(encoding="utf-8"))
+    assert partial["task_success_rate"]["numerator"] == 0
+    assert partial["missing_task_ids"] == ["ambiguous_requirement"]
+
+
+def test_resume_retries_verification_without_rerunning_provider(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from forge.agent.coding_benchmark import run_live_coding_benchmark
+    from forge.providers.models import GenerationResult
+    class Provider:
+        calls = 0
+        async def generate(self, request):
+            self.calls += 1
+            return GenerationResult(model=request.model, content='{"task_summary":"Ask","missing_information":["target"],"decision":"clarify","clarification_question":"Which target should change?","requirements":[],"acceptance_criteria":[],"repository_findings":[],"steps":[],"risks":[],"assumptions":[],"uncertainties":[]}')
+    provider = Provider()
+    path = tmp_path / "run.json"
+    monkeypatch.setattr("forge.agent.coding_benchmark.verify_attempt_in_container", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("daemon unavailable")))
+    options = dict(provider_name="test", model="test", configuration_id="test", task_ids={"ambiguous_requirement"}, verify_container=True, checkpoint_path=path)
+    first = asyncio.run(run_live_coding_benchmark(provider, **options))
+    assert first["run_status"] == "verification_incomplete"
+    assert first["task_success_rate"]["numerator"] == 0
+    case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "ambiguous_requirement")
+    monkeypatch.setattr("forge.agent.coding_benchmark.verify_attempt_in_container", lambda record, **kwargs: (replace(evaluate_attempt_record(case, record), acceptance_commands=(), regression_commands=()), {"cleanup_failures": []}))
+    second = asyncio.run(run_live_coding_benchmark(provider, resume=True, **options))
+    assert provider.calls == 1
+    assert second["run_status"] == "completed"
 
 
 def test_capture_includes_command_side_changes_and_deletions(tmp_path):
@@ -458,7 +740,8 @@ def test_provider_retry_does_not_swallow_cancellation(tmp_path):
         asyncio.run(service._generate_with_retry(
             GenerationRequest(model="test", messages=[ChatMessage(role="user", content="hello")])
         ))
-    assert service.provider_attempts == []
+    assert len(service.provider_attempts) == 1
+    assert service.provider_attempts[0]["category"] == "cancelled"
 
 
 def test_provider_request_timeout_and_task_budget_bound_slow_provider(tmp_path):

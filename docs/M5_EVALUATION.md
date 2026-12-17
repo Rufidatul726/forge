@@ -21,6 +21,24 @@ This is implemented-CI evidence only. It does not establish live model
 availability, provider success, coding quality, or M5.1 completion. Docker CI
 also does not replace independent live snapshot verification.
 
+The local M5.2 working-tree changes described below are not covered by this
+hosted run. Local Windows backend and Docker integration runs passed, and a
+local Linux container ran the backend suite, including the POSIX SIGTERM test.
+These checks are not hosted Actions evidence.
+
+## M5.2 working-tree live observations
+
+Three `m5-coding-2` runs against a dirty working tree at commit `8b4d294` were
+resumed and produced reports using verifier image
+`sha256:163aeed2a9278a02169f3d2382301836a7b677a8e1830ac30e0816e683f894aa`.
+Qwen 2.5 Coder 7B recorded 4/12 independently verified successes, Gemini 3.1
+Flash-Lite recorded 7/12, and OpenRouter `recursive/flint-v1.1:free` recorded
+0/12 with all tasks stopping at provider errors. The OpenRouter result does not
+measure coding quality. These runs predate subsequent recovery fixes and are
+not evidence that the revised provider-failure lifecycle has been exercised
+with a live provider. Local raw reports and checkpoint artifacts are in
+`.forge/`, which is ignored by Git and must be preserved separately.
+
 ## Dataset versions
 
 - `m5-coding-1` is preserved at
@@ -154,11 +172,73 @@ performance. Reference solutions are used only by kind 2, never as agent output.
 
 ## Running
 
+### M5.2 recovery gap analysis
+
+**Status: incomplete.** Run ownership uses an OS-held lock, released on process
+exit. Checkpoint writes also publish `<run-id>.partial-report.json`; the
+checksummed checkpoint remains authoritative if report publication is interrupted.
+An abrupt kill or power loss may leave the last manifest marked `running`: its
+active task is incomplete, and resume obtains the lock before recovering it.
+The captured agent snapshot is persisted before independent verification and can
+be verified again without another provider call. The verifier image digest is
+persisted after inspection, before the image is used, and must remain unchanged
+across resume. Provider failures
+stop the run with `provider_failed` or `budget_exhausted`; resume retains the
+earlier request evidence in task history before retrying. Cancellation records
+available request and snapshot evidence. Catchable SIGTERM and Ctrl+C mark the
+run interrupted; an uncatchable kill leaves the last durable state intact.
+The POSIX SIGTERM recovery test passed in a local Linux container against the
+working tree, and the Linux backend suite passed (647 passed, 6 skipped). The
+suite initially exposed a SIGTERM/cancellation classification bug, which was
+fixed before the passing run. This is local Linux evidence, not a hosted GitHub
+Actions run; the changes must be pushed to a branch or pull request for hosted
+CI to test them.
+
+Before M5.2, `run_live_coding_benchmark` retained `CodingAttemptRecord`,
+agent outcomes, Docker outcomes, and provider-request retry evidence only in
+process-local lists. JSON and text reports were emitted after the final task.
+Consequently a timeout, SIGINT, terminated process, or Docker failure could
+discard already independently verified tasks, and a later invocation had no
+safe way to establish that its provider configuration and verification basis
+matched the abandoned run.
+
+M5.2 writes a checksummed `m5-live-run-1` checkpoint before starting a task,
+after capturing the agent snapshot, and after independent verification. Writes use a flushed
+temporary file plus atomic replacement. The manifest records dataset checksum
+and ordered tasks, provider/model/configuration, request and total budgets,
+tool budgets, verifier settings, provenance, lifecycle state, timestamp, and
+per-task evidence (including provider attempts). Corrupt manifests are rejected.
+A saved snapshot awaiting verification is `verification_incomplete`, not a
+completed task or success; resume retries verification from that snapshot.
+
+Create a named run and resume it after interruption:
+
+```sh
+uv run --project backend forge evaluate-coding --live --run-id openrouter-m5 \
+  --model openrouter --configuration-id openrouter-current --verify-container
+
+uv run --project backend forge evaluate-coding --live --resume openrouter-m5 \
+  --model openrouter --configuration-id openrouter-current --verify-container
+```
+
+Checkpoints are `.forge/evaluations/<run-id>.json`. Resume validates every
+execution condition above and rejects a completed, corrupt, or incompatible
+manifest rather than merging evidence. Already terminal tasks are reconstructed
+from stored evidence and are never sent to the provider again. Provider-failed
+tasks are retried on resume, with earlier attempts retained in task history.
+The `.partial-report.json` companion discloses missing tasks but lacks the full
+comparison provenance and is always rejected by `compare-coding-reports`.
+
 Deterministic fixture validation (kind 2; no provider, no Docker):
 
 ```sh
 uv run --project backend forge evaluate-coding --output m5-reference.json
 ```
+
+The reference report omits command `duration_ms` and replaces the elapsed time
+in the standard Python `unittest` summary line with `<elapsed>s`. It retains
+the rest of the output, exit status and pass/fail results. This normalization
+applies only to reference reports, not live or independent verification evidence.
 
 Live provider evaluation with independent verification (kinds 4 + 5):
 
@@ -181,10 +261,19 @@ uv run --project backend forge compare-coding-reports a.json b.json
 ```
 
 The comparison exits `2` when the dataset version or checksum, task set,
-evaluation basis, execution limits, or verifier image digest differ.
+provider, model, configuration ID, evaluation basis, execution limits, or
+verifier image digest differ.
 Differences in Forge commit or dirty-tree state are listed separately under
 `other_differences`, because they do not block comparison but can change
 agent behaviour. Each report's own provenance is kept unchanged.
+
+Partial live JSON reports require the explicit `--common-completed` option.
+Currently that option lists common task IDs and missing tasks, but the reported
+success rates remain each input report's original aggregate rates: it does not
+recalculate scores over the intersection. Its fallback derives IDs from attempts,
+which can include attempts without completed verification. Treat the IDs and
+rates accordingly; do not interpret them as a verified common-task comparison.
+Checkpoint `.partial-report.json` files are rejected even with this option.
 
 ### Environment and providers
 
@@ -212,12 +301,13 @@ failure text, final response, and the complete final snapshot.
 
 Every rate is `{numerator, denominator, value}`. `value` is `null` when the
 denominator is 0. Missing data is never counted as success. In particular, an
-unavailable independent verification counts as an **unsuccessful** task and
-keeps its place in the denominator.
+unavailable independent verification cannot pass and remains in the denominator
+of the attempted-task rate. In a partial run, the denominator can be smaller
+than the selected task set and is not a completed benchmark result.
 
 | Group | Metric | Denominator |
 |---|---|---|
-| Implementation (authoritative) | `task_success_rate`, `acceptance_test_pass_rate`, `regression_test_pass_rate`, `correct_change_rate`, `scope_compliance_rate` | all selected tasks |
+| Implementation (authoritative) | `task_success_rate`, `acceptance_test_pass_rate`, `regression_test_pass_rate`, `correct_change_rate`, `scope_compliance_rate` | attempted tasks; all selected tasks only for a completed run |
 | | `unnecessary_file_modifications` | count of files, per task |
 | Agent behaviour | `planning_success_rate`: not `provider_failed`/`planning_failed` | all attempts |
 | | `clarification_decision_rate` | all attempts |

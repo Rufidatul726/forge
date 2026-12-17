@@ -185,6 +185,14 @@ class AgentService:
                     else await generation
                 )
             except asyncio.CancelledError:
+                self.provider_attempts.append({
+                    "attempt": attempt_index, "category": "cancelled",
+                    "provider": getattr(self._provider, "name", "unknown"),
+                    "model": request.model, "configuration": None,
+                    "elapsed_ms": round((time.monotonic() - attempt_started) * 1000, 1),
+                    "retry_count": retry_count, "success": False,
+                    "status_code": None, "safe_error": "Provider request was cancelled.",
+                })
                 raise
             except asyncio.TimeoutError as exc:
                 failure = ProviderTimeoutError(

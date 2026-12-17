@@ -14,12 +14,14 @@ import json
 import hashlib
 import os
 import re
+import signal
 from pathlib import Path, PurePath, PureWindowsPath
 import subprocess
 import sys
 import tempfile
 import time
 import threading
+import functools
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -30,8 +32,10 @@ DATASET_V1_PATH = Path(__file__).parent / "benchmarks" / "m5_coding_v1.json"
 RECORD_VERSION = "m5-attempt-1"
 DEFAULT_COMMAND_TIMEOUT_SECONDS = 15.0
 CONTAINER_TIMEOUT_SECONDS = 30.0
+LIVE_RUN_SCHEMA = "m5-live-run-1"
 MAX_COMMAND_OUTPUT_BYTES = 64 * 1024
 _ACTIVE_FIXTURES: dict[int, "_IsolatedFixture"] = {}
+_TERMINATION_REQUESTED = threading.Event()
 RECOVERY_REFERENCE_CASES = frozenset({"small_feature", "failed_verification_recovery"})
 CommandStatus = Literal["passed", "failed", "timed_out", "not_executed", "start_failed"]
 
@@ -65,6 +69,203 @@ def _forge_tree_dirty() -> bool | None:
     except (OSError, subprocess.TimeoutExpired):
         return None
     return bool(result.stdout.strip()) if result.returncode == 0 else None
+
+
+def _canonical_digest(value: dict[str, Any]) -> str:
+    """Checksum a checkpoint payload without depending on pretty printing."""
+    payload = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+    return "sha256:" + hashlib.sha256(payload).hexdigest()
+
+
+@contextmanager
+def _live_run_lock(path: Path):
+    """An OS-held exclusive lock, released automatically even after a crash."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_name(path.name + ".lock")
+    with lock_path.open("a+b") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                handle.seek(0)
+                if not handle.read(1):
+                    handle.write(b"\0"); handle.flush()
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (OSError, BlockingIOError) as exc:
+            raise ValueError(f"Live evaluation already in progress: {path}") from exc
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _live_run_guard(function):
+    @functools.wraps(function)
+    async def guarded(provider, **kwargs):
+        path = kwargs.get("checkpoint_path")
+        if path is None:
+            path = LiveRunStore.default_path(uuid4().hex)
+            kwargs["checkpoint_path"] = path
+        with _live_run_lock(path):
+            if not kwargs.get("resume") and path.exists():
+                raise ValueError(f"Checkpoint already exists: {path}; use --resume or a new run ID")
+            previous_update = None
+            if path.exists():
+                previous_update = LiveRunStore.load(path).state.get("updated_at")
+            previous_sigterm = None
+            if threading.current_thread() is threading.main_thread():
+                _TERMINATION_REQUESTED.clear()
+                previous_sigterm = signal.getsignal(signal.SIGTERM)
+                def interrupt_on_sigterm(signum, frame):
+                    _TERMINATION_REQUESTED.set()
+                    raise KeyboardInterrupt("Evaluation interrupted by SIGTERM")
+                signal.signal(signal.SIGTERM, interrupt_on_sigterm)
+            try:
+                return await function(provider, **kwargs)
+            except BaseException as exc:
+                if path.exists():
+                    try:
+                        store = LiveRunStore.load(path)
+                        if store.state.get("status") == "running" and (previous_update is None or store.state.get("updated_at") != previous_update):
+                            store.mark("cancelled" if isinstance(exc, asyncio.CancelledError) and not _TERMINATION_REQUESTED.is_set() else "interrupted")
+                    except (OSError, ValueError):
+                        pass
+                raise
+            finally:
+                if previous_sigterm is not None:
+                    signal.signal(signal.SIGTERM, previous_sigterm)
+                    _TERMINATION_REQUESTED.clear()
+    return guarded
+
+
+class LiveRunStore:
+    """Crash-safe, append-only-in-spirit state for a live coding evaluation.
+
+    A task becomes terminal only when both its agent evidence and independent
+    verification result (or explicit unavailable evidence) have been stored.
+    ``os.replace`` means readers see either the prior valid checkpoint or the
+    complete new one; the digest detects copied/truncated/corrupt files.
+    """
+    def __init__(self, path: Path, state: dict[str, Any]):
+        self.path, self.state = path, state
+
+    @staticmethod
+    def default_path(run_id: str) -> Path:
+        return Path(".forge") / "evaluations" / f"{run_id}.json"
+
+    @classmethod
+    def create(cls, *, path: Path, configuration: dict[str, Any], run_id: str | None = None) -> "LiveRunStore":
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError as exc:
+            raise ValueError(f"Checkpoint already exists: {path}; use --resume or a new run ID") from exc
+        os.close(descriptor)
+        now = datetime.now().astimezone().isoformat()
+        state = {"schema_version": LIVE_RUN_SCHEMA, "run_id": run_id or uuid4().hex,
+                 "status": "running", "created_at": now, "updated_at": now,
+                 "forge_commit": _forge_commit(), "forge_tree_dirty": _forge_tree_dirty(),
+                 "resume_history": [], "configuration": configuration, "tasks": {}}
+        store = cls(path, state)
+        store.save()
+        return store
+
+    @classmethod
+    def load(cls, path: Path) -> "LiveRunStore":
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Corrupt live evaluation checkpoint: {path}") from exc
+        saved = state.pop("integrity_sha256", None)
+        if state.get("schema_version") != LIVE_RUN_SCHEMA or not isinstance(saved, str) or saved != _canonical_digest(state):
+            raise ValueError(f"Corrupt live evaluation checkpoint: {path}")
+        state["integrity_sha256"] = saved
+        return cls(path, state)
+
+    def save(self) -> None:
+        self.state["updated_at"] = datetime.now().astimezone().isoformat()
+        payload = dict(self.state)
+        payload.pop("integrity_sha256", None)
+        payload["integrity_sha256"] = _canonical_digest(payload)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_name(self.path.name + ".tmp-" + uuid4().hex)
+        try:
+            with temporary.open("w", encoding="utf-8", newline="\n") as handle:
+                json.dump(payload, handle, sort_keys=True, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, self.path)
+        finally:
+            if temporary.exists():
+                temporary.unlink(missing_ok=True)
+        self.write_partial_report()
+
+    def write_partial_report(self) -> None:
+        """Publish a recoverable view; the checksummed checkpoint is authoritative."""
+        tasks = self.state.get("tasks", {})
+        selected = self.state.get("configuration", {}).get("task_ids", [])
+        complete = {key: value for key, value in tasks.items() if value.get("state") == "completed"}
+        verified = [value.get("independent_outcome") for value in complete.values()]
+        successes = sum(bool(item and item.get("acceptance_passed") and item.get("regression_passed") and item.get("change_correct") and item.get("scope_compliant")) for item in verified)
+        report = {"report_type": "live_partial_checkpoint", "run_id": self.state["run_id"],
+                  "run_status": self.state["status"], "complete_benchmark": False,
+                  "selected_task_ids": selected, "completed_task_ids": [key for key in selected if key in complete],
+                  "missing_task_ids": [key for key in selected if key not in complete],
+                  "task_success_rate": _ratio(successes, len(complete)),
+                  "verification_incomplete": [key for key, value in tasks.items() if value.get("state") == "verification_incomplete"],
+                  "active_task": self.state.get("active_task"),
+                  "resume_history": self.state.get("resume_history", []), "tasks": tasks}
+        target = self.path.with_name(self.path.stem + ".partial-report.json")
+        temporary = target.with_name(target.name + ".tmp-" + uuid4().hex)
+        try:
+            with temporary.open("w", encoding="utf-8", newline="\n") as handle:
+                json.dump(report, handle, indent=2)
+                handle.flush(); os.fsync(handle.fileno())
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def validate_resume(self, configuration: dict[str, Any]) -> None:
+        old = self.state.get("configuration")
+        if old != configuration:
+            changed = sorted(key for key in set(old or {}) | set(configuration) if (old or {}).get(key) != configuration.get(key))
+            raise ValueError("Incompatible live evaluation checkpoint; changed: " + ", ".join(changed))
+        if self.state.get("status") == "completed":
+            raise ValueError("Live evaluation checkpoint is already completed")
+        self.state["resume_history"].append({"resumed_at": datetime.now().astimezone().isoformat()})
+        self.state["status"] = "running"
+        self.save()
+
+    def persist_task(self, task_id: str, record: CodingAttemptRecord, recorded: TaskOutcome,
+                     independent: TaskOutcome | None, details: dict[str, Any] | None) -> None:
+        if task_id in self.state["tasks"]:
+            raise ValueError(f"Checkpoint already contains terminal task {task_id}")
+        self.state["tasks"][task_id] = {
+            "state": "verification_incomplete" if self.state["configuration"].get("verify_container") and independent is None else "completed", "completed_at": datetime.now().astimezone().isoformat(),
+            "attempt": record.model_dump(mode="json"), "agent_outcome": asdict(recorded),
+            "independent_outcome": None if independent is None else asdict(independent),
+            "verification_details": details,
+        }
+        self.save()
+
+    def mark(self, status: str) -> None:
+        self.state["status"] = status
+        self.save()
+
+
+def _task_outcome_from_checkpoint(value: dict[str, Any]) -> TaskOutcome:
+    """Rehydrate nested command dataclasses after JSON checkpoint decoding."""
+    restored = dict(value)
+    for key in ("acceptance_commands", "regression_commands"):
+        restored[key] = tuple(CommandOutcome(**item) if isinstance(item, dict) else item for item in restored.get(key, ()))
+    return TaskOutcome(**restored)
 
 
 class BenchmarkSafetyError(ValueError):
@@ -401,6 +602,15 @@ def run_reference_coding_benchmark() -> dict[str, Any]:
     for outcome in report["outcomes"]:
         for command in (*outcome["acceptance_commands"], *outcome["regression_commands"]):
             command["duration_ms"] = None
+            # unittest emits its own wall-clock timing in captured output.
+            # Normalize only its standard summary line; keep diagnostics,
+            # exit status and all other output intact.
+            if tuple(command["argv"][1:3]) == ("-m", "unittest"):
+                for stream in ("stdout", "stderr"):
+                    command[stream] = re.sub(
+                        r"(?m)^(Ran \d+ tests? in )\d+\.\d+s(?=\r?$)",
+                        r"\g<1><elapsed>s", command[stream],
+                    )
     return {"report_type": "reference_fixture_validation", "dataset_version": dataset["version"], "runner": "reference-fixtures", **report}
 
 
@@ -607,6 +817,7 @@ def _bounded_process(argv: list[str], *, timeout: float, cwd: Path | None = None
 def verify_attempt_in_container(
     record: CodingAttemptRecord, *, base_image: str = "forge-backend:latest",
     timeout_seconds: float = CONTAINER_TIMEOUT_SECONDS, return_metadata: bool = False,
+    on_image_inspected: Any = None,
 ) -> TaskOutcome | tuple[TaskOutcome, dict[str, Any]]:
     """Independently verify a complete text snapshot using trusted task commands.
 
@@ -640,6 +851,8 @@ def verify_attempt_in_container(
     image_id = inspected.stdout.strip()
     if inspected.returncode != 0 or not image_id.startswith("sha256:") or len(image_id) != 71 or any(c not in "0123456789abcdef" for c in image_id[7:]):
         raise RuntimeError("A locally available container image is required")
+    if on_image_inspected is not None:
+        on_image_inspected(image_id)
     try:
         config = subprocess.run(
             ["docker", "image", "inspect", "--format", "{{json .Config}}", image_id],
@@ -946,6 +1159,7 @@ def _verification_image_digests(report: dict[str, Any]) -> list[str]:
     return sorted(digests)
 
 
+@_live_run_guard
 async def run_live_coding_benchmark(
     provider: Any,
     *,
@@ -957,6 +1171,8 @@ async def run_live_coding_benchmark(
     container_image: str = "forge-backend:latest",
     provider_timeout_seconds: float | None = None,
     provider_total_budget_seconds: float | None = None,
+    checkpoint_path: Path | None = None,
+    resume: bool = False,
 ) -> dict[str, Any]:
     """Run the actual planned-agent workflow in isolated M5 fixtures.
 
@@ -971,21 +1187,90 @@ async def run_live_coding_benchmark(
 
     dataset = load_coding_dataset()
     cases = [case for case in dataset["cases"] if task_ids is None or case["id"] in task_ids]
+    unknown = (task_ids or set()) - {case["id"] for case in dataset["cases"]}
+    if unknown:
+        raise ValueError("Unknown benchmark task IDs: " + ", ".join(sorted(unknown)))
     if not cases:
         raise ValueError("No benchmark tasks selected")
+    configuration = {
+        "dataset_version": dataset["version"], "dataset_checksum": _dataset_checksum(),
+        "task_ids": [case["id"] for case in cases], "provider": provider_name,
+        "model": model, "configuration_id": configuration_id,
+        "provider_timeout_seconds": provider_timeout_seconds,
+        "provider_total_budget_seconds": provider_total_budget_seconds,
+        "tool_budgets": {case["id"]: case["tool_budget"] for case in cases},
+        "verify_container": verify_container, "container_image": container_image,
+        "verification_timeout_seconds": CONTAINER_TIMEOUT_SECONDS if verify_container else None,
+    }
+    if resume:
+        if checkpoint_path is None:
+            raise ValueError("A checkpoint path is required to resume a live evaluation")
+        store = LiveRunStore.load(checkpoint_path)
+        if verify_container:
+            digests = {entry.get("verification_details", {}).get("image_digest") for entry in store.state.get("tasks", {}).values() if isinstance(entry.get("verification_details"), dict)} - {None}
+            if store.state.get("verifier_image_digest"):
+                digests.add(store.state["verifier_image_digest"])
+            if digests:
+                try:
+                    inspected = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", container_image], capture_output=True, text=True, timeout=15, check=False)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    raise ValueError("Cannot inspect verifier image for resume") from exc
+                if inspected.returncode != 0 or digests != {inspected.stdout.strip()}:
+                    raise ValueError("Incompatible verifier image digest; restore the original image or start a new run")
+        store.validate_resume(configuration)
+    else:
+        generated_run_id = uuid4().hex
+        store = LiveRunStore.create(path=checkpoint_path or LiveRunStore.default_path(generated_run_id), configuration=configuration,
+                                    run_id=checkpoint_path.stem if checkpoint_path is not None else generated_run_id)
     attempts: list[CodingAttemptRecord] = []
     recorded_outcomes: list[TaskOutcome] = []
     independent_outcomes: list[TaskOutcome | None] = []
     verification_details: list[dict[str, Any] | None] = []
+
+    # Reconstruct only fully persisted terminal tasks. A half-written task is
+    # rejected by the checkpoint checksum and is never allowed into a score.
+    for case in cases:
+        saved = store.state["tasks"].get(case["id"])
+        if saved is None:
+            continue
+        if saved.get("state") != "completed":
+            continue
+        try:
+            attempts.append(CodingAttemptRecord.model_validate(saved["attempt"]))
+            recorded_outcomes.append(_task_outcome_from_checkpoint(saved["agent_outcome"]))
+            raw_independent = saved.get("independent_outcome")
+            independent_outcomes.append(None if raw_independent is None else _task_outcome_from_checkpoint(raw_independent))
+            verification_details.append(saved.get("verification_details"))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"Corrupt completed task in checkpoint: {case['id']}") from exc
 
     def independently_verify(record: CodingAttemptRecord) -> TaskOutcome | None:
         if not verify_container:
             verification_details.append(None)
             return None
         try:
+            def pin_image(digest: str) -> None:
+                prior = store.state.get("verifier_image_digest")
+                if prior and digest != prior:
+                    raise ValueError("Verifier image digest changed during evaluation")
+                if not prior:
+                    store.state["verifier_image_digest"] = digest
+                    store.save()
             outcome, details = verify_attempt_in_container(
-                record, base_image=container_image, return_metadata=True,
+                record, base_image=container_image, return_metadata=True, on_image_inspected=pin_image,
             )
+            digest = details.get("image_digest")
+            prior = store.state.get("verifier_image_digest")
+            if prior and digest != prior:
+                raise ValueError("Verifier image digest changed during evaluation")
+            if digest and not prior:
+                store.state["verifier_image_digest"] = digest
+                store.save()
+            checks = (*outcome.acceptance_commands, *outcome.regression_commands)
+            if details.get("cleanup_failures") or any(item.status in {"timed_out", "start_failed", "not_executed"} for item in checks):
+                details["status"] = "incomplete"
+                verification_details.append(details)
+                return None
             verification_details.append(details)
             return outcome
         except (BenchmarkSafetyError, OSError, RuntimeError, subprocess.TimeoutExpired, ValueError) as exc:
@@ -1005,7 +1290,49 @@ async def run_live_coding_benchmark(
             for item in service.provider_attempts
         ]
 
+    def finish_record(case: dict[str, Any], record: CodingAttemptRecord) -> None:
+        recorded = evaluate_attempt_record(case, record)
+        if record.stop_reason == "provider_failed":
+            store.persist_task(case["id"], record, recorded, None, {"status": "not_run_provider_failure"})
+            store.state["tasks"][case["id"]]["state"] = "provider_failed"
+            store.save()
+            attempts.append(record); recorded_outcomes.append(recorded)
+            independent_outcomes.append(None); verification_details.append({"status": "not_run_provider_failure"})
+            return
+        # Store the final agent snapshot before invoking Docker so an interrupted
+        # verification can be retried without calling the provider again.
+        store.persist_task(case["id"], record, recorded, None, None)
+        independent = independently_verify(record)
+        saved = store.state["tasks"][case["id"]]
+        saved["independent_outcome"] = asdict(independent) if independent is not None else None
+        saved["verification_details"] = verification_details[-1]
+        saved["state"] = "completed" if not verify_container or independent is not None else "verification_incomplete"
+        store.save()
+        attempts.append(record); recorded_outcomes.append(recorded); independent_outcomes.append(independent)
+
+    provider_stop = None
     for case in cases:
+        saved = store.state["tasks"].get(case["id"])
+        if saved and saved.get("state") == "provider_failed":
+            store.state.setdefault("task_history", {}).setdefault(case["id"], []).append(saved)
+            del store.state["tasks"][case["id"]]
+            store.save()
+            saved = None
+        if saved and saved.get("state") == "verification_incomplete":
+            record = CodingAttemptRecord.model_validate(saved["attempt"])
+            recorded = _task_outcome_from_checkpoint(saved["agent_outcome"])
+            independent = independently_verify(record)
+            saved.setdefault("verification_history", []).append(saved.get("verification_details"))
+            saved["verification_details"] = verification_details[-1]
+            saved["independent_outcome"] = asdict(independent) if independent is not None else None
+            saved["state"] = "completed" if independent is not None else "verification_incomplete"
+            store.save()
+            attempts.append(record); recorded_outcomes.append(recorded); independent_outcomes.append(independent)
+            continue
+        if saved:
+            continue
+        store.state["active_task"] = case["id"]
+        store.save()
         with isolated_coding_fixture(case["id"]) as fixture:
             service = AgentService(
                 fixture.root,
@@ -1015,8 +1342,20 @@ async def run_live_coding_benchmark(
             )
             request = AgentTaskRequest(model=model, messages=[ChatMessage(role="user", content=case["request"])])
             started = time.monotonic()
+            def record_interruption(exc: BaseException) -> None:
+                status = "cancelled" if isinstance(exc, asyncio.CancelledError) and not _TERMINATION_REQUESTED.is_set() else "interrupted"
+                store.state.setdefault("interrupted_attempts", []).append({
+                    "task_id": case["id"], "interrupted_at": datetime.now().astimezone().isoformat(),
+                    "state": status,
+                    "provider_attempts": [item.model_dump(mode="json") for item in provider_attempt_records(service)],
+                    "snapshot": _benchmark_state(fixture.root),
+                })
+                store.mark(status)
             try:
                 preparation = await service.prepare_implementation_plan(request)
+            except (asyncio.CancelledError, KeyboardInterrupt) as exc:
+                record_interruption(exc)
+                raise
             except ProviderError as exc:
                 record = CodingAttemptRecord(
                     task_id=case["id"], benchmark_version=dataset["version"], provider=provider_name,
@@ -1028,10 +1367,9 @@ async def run_live_coding_benchmark(
                     clarification_requested=False, stop_reason="provider_failed",
                     elapsed_ms=(time.monotonic() - started) * 1000,
                 )
-                attempts.append(record)
-                recorded_outcomes.append(evaluate_attempt_record(case, record))
-                independent_outcomes.append(independently_verify(record))
-                continue
+                finish_record(case, record)
+                provider_stop = "budget_exhausted" if service._provider_deadline is not None and time.monotonic() >= service._provider_deadline else "provider_failed"
+                break
             if preparation.plan is None:
                 # A planning failure is still a measurable live result.  Build
                 # a minimal completed result-like object is needlessly broad;
@@ -1081,7 +1419,8 @@ async def run_live_coding_benchmark(
                         "provider_attempts": provider_attempt_records(service),
                         "failure_category": "agent_execution_failure" if result.stop_reason in _STOP_FAILURES else None,
                     })
-                except asyncio.CancelledError:
+                except (asyncio.CancelledError, KeyboardInterrupt) as exc:
+                    record_interruption(exc)
                     raise
                 except ProviderError as exc:
                     record = CodingAttemptRecord(
@@ -1094,9 +1433,10 @@ async def run_live_coding_benchmark(
                         clarification_requested=False, stop_reason="provider_failed",
                         elapsed_ms=(time.monotonic() - started) * 1000,
                     )
-            attempts.append(record)
-            recorded_outcomes.append(evaluate_attempt_record(case, record))
-            independent_outcomes.append(independently_verify(record))
+            finish_record(case, record)
+            if record.stop_reason == "provider_failed":
+                provider_stop = "budget_exhausted" if service._provider_deadline is not None and time.monotonic() >= service._provider_deadline else "provider_failed"
+                break
     # A command the agent says it ran cannot prove the final state: it may
     # precede a later write or mutate and restore files.  When selected, the
     # read-only container result is therefore the authoritative live score;
@@ -1105,6 +1445,7 @@ async def run_live_coding_benchmark(
     recorded_report = summarize_coding_outcomes(recorded_outcomes)
     verified = [outcome for outcome in independent_outcomes if outcome is not None]
     independent_report = summarize_coding_outcomes(verified) if verified else None
+    completed_cases = [case for case in cases if store.state["tasks"].get(case["id"], {}).get("state") == "completed"]
     if verify_container:
         # Missing independent evidence is an authoritative failure, never an
         # implicit pass from the agent record or a smaller denominator.
@@ -1115,21 +1456,27 @@ async def run_live_coding_benchmark(
             "correct_change_rate", "scope_compliance_rate",
         ):
             numerator = independent_report[metric]["numerator"]
-            independent_report[metric] = _ratio(int(numerator), len(cases))
+            independent_report[metric] = _ratio(int(numerator), len(attempts))
     # Make a distinct outer report.  Reusing ``independent_report`` here would
     # make the nested ``independent_snapshot_verification`` field reference
     # its parent and break JSON serialization with a circular reference.
     report = dict(independent_report) if independent_report is not None else dict(recorded_report)
+    store.state["active_task"] = None
     report.update({
         "report_type": "live_planned_agent_evaluation",
+        "run_id": store.state["run_id"],
+        "run_status": provider_stop or ("completed" if len(completed_cases) == len(cases) else "verification_incomplete"),
+        "checkpoint_path": str(store.path),
+        "resume_history": store.state["resume_history"],
+        "task_counts": {"selected": len(cases), "completed": len(completed_cases), "pending": len(cases) - len(completed_cases), "interrupted": 0, "failed": sum(item is None or not item.successful for item in (independent_outcomes if verify_container else recorded_outcomes))},
         "dataset_version": dataset["version"],
         "provider": provider_name,
         "model": model,
         "configuration_id": configuration_id,
         "evaluation_basis": "independent_read_only_snapshot" if verify_container else "agent_execution_record",
         "evaluation_timestamp": datetime.now().astimezone().isoformat(),
-        "forge_commit": _forge_commit(),
-        "forge_tree_dirty": _forge_tree_dirty(),
+        "forge_commit": store.state.get("forge_commit"),
+        "forge_tree_dirty": store.state.get("forge_tree_dirty"),
         "dataset_checksum": _dataset_checksum(),
         "task_ids": [case["id"] for case in cases],
         "execution_limits": {
@@ -1150,9 +1497,9 @@ async def run_live_coding_benchmark(
         "independent_snapshot_verification": independent_report,
         "independent_verification_details": verification_details,
         "verification_integrity": {
-            "requested": len(cases) if verify_container else 0,
+            "requested": len(attempts) if verify_container else 0,
             "completed": len(verified),
-            "missing_or_unavailable": len(cases) - len(verified) if verify_container else 0,
+            "missing_or_unavailable": len(attempts) - len(verified) if verify_container else 0,
             # Does the agent's own check record agree with the independent
             # check result? (Task success needs more than checks and an agent
             # record can never prove final state, so comparing task success
@@ -1164,7 +1511,10 @@ async def run_live_coding_benchmark(
             ) if verify_container else None,
         },
         "attempts": [record.model_dump(mode="json") for record in attempts],
+        "task_history": store.state.get("task_history", {}),
+        "interrupted_attempts": store.state.get("interrupted_attempts", []),
     })
+    store.mark(report["run_status"])
     return report
 
 
@@ -1181,6 +1531,11 @@ def render_coding_report(report: dict[str, Any]) -> str:
         f"Acceptance pass: {report['acceptance_test_pass_rate']['value']}; regression pass: {report['regression_test_pass_rate']['value']}",
         f"Required-change correctness: {report['correct_change_rate']['value']}; scope compliance: {report['scope_compliance_rate']['value']}",
     ]
+    if report.get("run_status"):
+        counts = report.get("task_counts", {})
+        lines.insert(1, f"Run {report.get('run_id')}: {report['run_status']} — completed {counts.get('completed', 0)}/{counts.get('selected', 0)} selected tasks")
+        if report["run_status"] != "completed":
+            lines.insert(2, "PARTIAL EVALUATION: the reported denominator does not represent a completed benchmark.")
     recorded = report.get("agent_execution_record")
     if recorded is not None:
         coverage = recorded["verification_coverage"]
@@ -1261,11 +1616,13 @@ def render_coding_report(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def compare_coding_reports(reports: list[dict[str, Any]]) -> dict[str, Any]:
+def compare_coding_reports(reports: list[dict[str, Any]], *, common_completed: bool = False) -> dict[str, Any]:
     """Compare provenance-preserving reports without hiding incompatible runs."""
     if len(reports) < 2:
         raise ValueError("At least two coding evaluation reports are required")
-    keys = ("dataset_version", "dataset_checksum", "task_ids", "evaluation_basis", "execution_limits")
+    if any(report.get("report_type") == "live_partial_checkpoint" for report in reports):
+        raise ValueError("Checkpoint partial reports lack full comparison provenance; resume or export a full report before comparison")
+    keys = ("dataset_version", "dataset_checksum", "task_ids", "evaluation_basis", "execution_limits", "provider", "model", "configuration_id")
     # Conditions that do not invalidate a comparison but must stay visible:
     # different Forge source can change agent behaviour as well as scores.
     noted_keys = ("forge_commit", "forge_tree_dirty")
@@ -1281,16 +1638,28 @@ def compare_coding_reports(reports: list[dict[str, Any]]) -> dict[str, Any]:
     noted: list[dict[str, Any]] = []
     for index, report in enumerate(reports[1:], start=2):
         current = conditions(report)
-        mismatch = [key for key in (*keys, "verification_image_digests") if current.get(key) != baseline.get(key)]
+        comparison_keys = (*keys, "verification_image_digests")
+        if common_completed:
+            comparison_keys = tuple(key for key in comparison_keys if key != "task_ids")
+        mismatch = [key for key in comparison_keys if current.get(key) != baseline.get(key)]
         if mismatch:
             differences.append({"report": index, "fields": mismatch})
         other = [key for key in noted_keys if current.get(key) != baseline.get(key)]
         if other:
             noted.append({"report": index, "fields": other})
+    incomplete = [index for index, report in enumerate(reports, start=1) if report.get("run_status") not in (None, "completed") or report.get("complete_benchmark") is False]
+    if incomplete and not common_completed:
+        differences.append({"report": incomplete[0], "fields": ["partial_evaluation_requires_common_completed"]})
+    completed_sets = [set(item.get("attempt", {}).get("task_id") for item in report.get("task_results", []) if item.get("state") == "completed")
+                      if report.get("task_results") else set(item.get("task_id") for item in report.get("attempts", [])) for report in reports]
+    common = sorted(set.intersection(*completed_sets)) if completed_sets else []
     return {
         "compatible": not differences,
         "incompatible_conditions": differences,
         "other_differences": noted,
+        "comparison_scope": "common_completed_tasks" if common_completed else "full_selected_task_set",
+        "common_completed_task_ids": common if common_completed else None,
+        "missing_tasks": [{"report": index, "task_ids": sorted(set(reports[0].get("task_ids", [])) - values)} for index, values in enumerate(completed_sets, start=1)],
         "reports": [
             {
                 "provider": report.get("provider"), "model": report.get("model"),

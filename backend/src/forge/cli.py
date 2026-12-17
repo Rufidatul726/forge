@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1129,11 +1130,19 @@ def evaluate_coding_command(
     container_image: str = typer.Option("forge-backend:latest", "--container-image", help="Local image used for snapshot verification."),
     provider_timeout: float | None = typer.Option(None, "--provider-timeout", min=1.0, max=300.0, help="Bound each provider request (Ollama, Gemini or OpenRouter); the applied budget is recorded in the report."),
     provider_total_budget: float | None = typer.Option(None, "--provider-total-budget", min=1.0, max=3600.0, help="Bound the total provider time spent on one coding task, including bounded retries."),
+    run_id: str | None = typer.Option(None, "--run-id", help="Stable ID for a new durable live evaluation run."),
+    resume: str | None = typer.Option(None, "--resume", help="Resume the named live evaluation run from .forge/evaluations."),
 ) -> None:
     """Run reference fixtures or an opt-in live planned-agent M5 evaluation."""
     from forge.agent.coding_benchmark import (render_coding_report, run_live_coding_benchmark,
         run_reference_coding_benchmark, write_coding_report)
 
+    if resume is not None and not live:
+        raise typer.BadParameter("--resume requires --live", param_hint="--resume")
+    if run_id is not None and resume is not None:
+        raise typer.BadParameter("Choose --run-id for a new run or --resume, not both", param_hint="--run-id")
+    if (run_id or resume) and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", run_id or resume or ""):
+        raise typer.BadParameter("Run ID must contain only letters, digits, underscores or hyphens", param_hint="--run-id/--resume")
     if live:
         settings = ForgeSettings()
         if model:
@@ -1152,6 +1161,8 @@ def evaluate_coding_command(
                 # Record the timeout actually applied, for every provider.
                 provider_timeout_seconds=provider_timeout_seconds(settings.default_model, settings, provider_timeout),
                 provider_total_budget_seconds=provider_total_budget,
+                checkpoint_path=(Path(".forge") / "evaluations" / f"{resume or run_id}.json") if (resume or run_id) else None,
+                resume=resume is not None,
             ))
         except (ProviderError, ValueError, RuntimeError) as error:
             console.print(f"[red]Could not run live coding evaluation:[/] {getattr(error, 'public_message', str(error))}")
@@ -1165,11 +1176,14 @@ def evaluate_coding_command(
         human_output.write_text(human_report + "\n", encoding="utf-8")
     console.print(human_report)
     console.print_json(json.dumps(report))
+    if live and report.get("run_status") != "completed":
+        raise typer.Exit(code=2)
 
 
 @app.command("compare-coding-reports")
 def compare_coding_reports_command(
     report: list[Path] = typer.Argument(..., help="Two or more JSON reports produced by evaluate-coding."),
+    common_completed: bool = typer.Option(False, "--common-completed", help="Explicitly compare only tasks completed in every partial run."),
 ) -> None:
     """Compare M5 reports while rejecting mismatched benchmark conditions."""
     from forge.agent.coding_benchmark import compare_coding_reports
@@ -1177,7 +1191,7 @@ def compare_coding_reports_command(
     try:
         comparison = compare_coding_reports([
             json.loads(path.read_text(encoding="utf-8")) for path in report
-        ])
+        ], common_completed=common_completed)
     except (OSError, ValueError, json.JSONDecodeError) as error:
         console.print(f"[red]Could not compare coding reports:[/] {error}")
         raise typer.Exit(code=1) from error

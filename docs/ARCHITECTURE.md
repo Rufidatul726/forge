@@ -92,6 +92,23 @@ In `plan` mode, file modifications and commands are unconditionally blocked befo
 - **Post-change verification**: Post-change hashes are recorded from the actual resulting file on disk upon successful write.
 - **Conflict detection and safe rollback**: During rollback (`forge rollback` or `mgr.rollback(task_id)`), current file content is compared against the recorded post-change hash. If external changes occurred after the task, or if an existed file was deleted, rollback flags a conflict and skips the file to ensure unrelated user edits are never overwritten. Tampered snapshot data (such as checksum mismatches or corrupted payloads) is flagged as a conflict. Unmodified task changes are safely reverted (deleting files created in the task and restoring modified files atomically).
 
+### Live coding evaluation recovery
+
+The M5 live evaluator in `forge.agent.coding_benchmark` uses a separate run
+checkpoint under `.forge/evaluations/`; it is not a workspace rollback
+checkpoint. An OS-held lock excludes concurrent owners of a run. The evaluator
+writes a checksummed JSON manifest by atomic replacement, captures the agent's
+final snapshot before independent verification, and records verification
+outcomes separately. A saved snapshot with incomplete verification is retried
+without another provider call. Provider failures stop the run and their attempt
+records are retained when the task is retried. The Docker verifier pins its
+inspected image digest before using it and runs trusted fixture checks in
+restricted containers. An uncatchable process kill can leave the manifest marked
+`running` and can leave Docker resources for inspection; the lock is released by
+the OS. Checkpoint-derived partial reports are informational and cannot be fed
+to the comparison command. See [M5 evaluation](M5_EVALUATION.md) for the current
+compatibility and validation limits.
+
 ### Repository intelligence and context engineering (Forge M3)
 
 The repository intelligence system (`backend/src/forge/intelligence/`) provides bounded, incremental, persistent repository understanding and task-specific context retrieval:
