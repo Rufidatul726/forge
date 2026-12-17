@@ -539,9 +539,16 @@ review and are not auto-scored.
   in `cleanup_failures` and fails the task's aggregate result. CI asserts that
   no `forge-m5-*` containers or images remain.
 - The verifier image is identified by its local image ID (`sha256:…`), which
-  is recorded per task. Its base `python:3.12-slim` is **not** digest-pinned
-  in `backend/Dockerfile`. Rebuilding the image can therefore change its digest,
-  and `compare-coding-reports` will flag that.
+  is recorded per task. Since the pinning commit, `backend/Dockerfile` pins its
+  base `python:3.12-slim` by multi-arch index digest (`sha256:5b5fe805…`) and
+  pins `uv==0.13.9`. A test fails if either pin is removed. The verifier runs
+  only the base image's Python standard library, so pinned base layers mean
+  identical check behaviour. The image ID itself still changes on an uncached
+  rebuild, because the `apt-get` layer is rebuilt. `compare-coding-reports`
+  will still flag such a rebuild, which is conservative. Reports made with
+  earlier unpinned images (`sha256:163aee…`, `sha256:a1b7fe…`,
+  `sha256:165791…`) are not comparable with images built from the pinned
+  Dockerfile.
 - Trusted computing base: the Docker daemon, the host kernel, and the base image.
 - Live runs auto-approve writes and commands **only** inside the
   benchmark-owned temporary fixture. Forge's normal approval policy is unchanged.
@@ -647,7 +654,9 @@ evidence for this stage.
   `m5-coding-2` live results currently have one run per model, too few for
   confidence intervals.
 - Token usage is not available.
-- The verifier base image is identified but not digest-pinned.
+- The verifier base image is digest-pinned, but the verifier image ID is not
+  reproducible across uncached rebuilds (the `apt-get` layer differs).
+  Comparison treats a rebuilt image as a different verifier.
 - The two current full runs use one shared local verifier image digest, but
   their results are a single sample each.
 - The earlier OpenRouter `recursive/flint-v1.1:free` report predates current

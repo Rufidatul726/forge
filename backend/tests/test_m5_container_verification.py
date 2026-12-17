@@ -404,3 +404,13 @@ verify_attempt_in_container(record, timeout_seconds=150, owner_label="{owner}", 
         if child.poll() is None:
             child.kill()
         reclaim_verifier_resources(owner)
+
+
+def test_verifier_base_image_and_tooling_are_pinned():
+    """The verifier image must not drift silently between builds."""
+    import re
+    from pathlib import Path
+    dockerfile = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text(encoding="utf-8")
+    base = [line for line in dockerfile.splitlines() if line.startswith("FROM ")]
+    assert base and all(re.fullmatch(r"FROM \S+@sha256:[0-9a-f]{64}( AS \S+)?", line) for line in base), base
+    assert re.search(r"pip install [^\n]*\buv==\d+\.\d+\.\d+", dockerfile)
