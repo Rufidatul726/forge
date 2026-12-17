@@ -19,7 +19,7 @@ from forge.agent.registry import (
     ToolRegistry,
     create_default_registry,
 )
-from forge.context import CheckpointManager, Workspace
+from forge.context import CheckpointManager, Workspace, WorkspaceError
 from forge.context.workspace import WriteProposal
 from forge.config import get_settings
 from forge.execution import CommandProposal, CommandRunner
@@ -32,7 +32,7 @@ from forge.intelligence.retrieval import (
 from forge.intelligence.parsers import get_parser_for_language
 from forge.intelligence.scanner import detect_language, is_test_file
 from forge.agent.research import ResearchDiagnostics, prepare_research_context, _extract_package_version, task_requires_research
-from forge.agent.planning import ImplementationPlan, PlanExecution, PlanPreparationResult, PlanStep, PlanStepState, PlanVerification, PlanValidationError, parse_implementation_plan
+from forge.agent.planning import CompletionAssessment, ImplementationPlan, PlanExecution, PlanPreparationResult, PlanStep, PlanStepState, PlanVerification, PlanValidationError, assess_plan_completion, parse_implementation_plan
 from forge.agent.verification import VerificationCandidate, suggest_verification
 from forge.research import ResearchService
 from forge.providers import ModelProvider
@@ -59,6 +59,11 @@ PLAN_INCOMPLETE_NOTICE = (
     "verification did not finish, so this task is not verified as done "
     "regardless of the summary above."
 )
+
+
+def _comparable_text(value: str | None) -> str | None:
+    """File text with line endings normalized, for "did this write change anything"."""
+    return None if value is None else value.replace("\r\n", "\n")
 
 
 class AgentTaskRequest(BaseModel):
@@ -104,6 +109,9 @@ class AgentToolOutcome(BaseModel):
     command_cwd: str | None = None
     command_timeout_seconds: float | None = None
     write_changed: bool | None = None
+    # False when a successful write left the file as it was when the task
+    # started (line endings ignored): bytes may differ, but no work was done.
+    write_substantive: bool | None = None
     command_state_before: str | None = None
     command_state_after: str | None = None
 
@@ -125,6 +133,8 @@ class AgentTaskResult(BaseModel):
     # repeated_failed_check, recovery_limit, repeated_tools,
     # inspection_complete, or step_limit.
     stop_reason: str | None = Field(default=None, exclude=True)
+    # Forge's evidence-based outcome for a planned run (None without a plan).
+    completion: CompletionAssessment | None = Field(default=None, exclude=True)
 
 
 class AgentService:
@@ -312,6 +322,14 @@ class AgentService:
             "List each detail you would have to guess in missing_information. If that list is not empty, set decision to 'clarify', write one focused "
             "clarification_question that would let you proceed, and return no steps. Otherwise leave missing_information empty, set decision to 'proceed', "
             "leave clarification_question empty, and record minor reasonable defaults in assumptions. "
+            "Do not ask about anything the request already states or the repository already determines: when the request says which of the code or "
+            "its tests is correct, or the existing code, tests or configuration fix the expected result, the change is specified. "
+            "Never settle an unspecified choice by editing an existing test's expected value to match a value you picked; if the request does not "
+            "determine the new value, clarify instead. "
+            "Scope: a write step's paths are only files whose content must change to satisfy the request. Files you only need to read, or that must "
+            "keep working unchanged (including existing tests), belong in repository_findings, not in write steps. Do not modify an existing test "
+            "unless the request asks for a test change or the test asserts behavior the request explicitly changes; to confirm behavior, run the "
+            "test with a check step that names its candidate. Every step must either write files or run a candidate; do not add review-only steps. "
             "If external evidence is unavailable or version-specific compatibility cannot be established, state that uncertainty. "
             "For each acceptance criterion, bind its criterion-N ID to the steps that actually address that criterion. "
             "Check that every criterion is owned by an appropriate step, rather than repeating criterion-1 for unrelated steps. "
@@ -442,7 +460,9 @@ class AgentService:
                         f"Observed symbols are exactly: {json.dumps(observed_symbols)}. "
                         f"Repository-derived verification candidates are exactly: {json.dumps(candidate_refs)}. "
                         f"Exact source-line suggestions (copy only if relevant): {json.dumps(excerpt_hints)}. "
-                        "Do not invent a command, excerpt, symbol, acceptance criterion, path, or candidate. Empty lists are valid."
+                        "Do not invent a command, excerpt, symbol, acceptance criterion, path, or candidate. Empty lists are valid. "
+                        "This rejection is about the plan's structure or repository references, not information the user must supply: "
+                        "correct the plan, and do not turn this rejection into a question for the user."
                     )),
                 ])
         return PlanPreparationResult(
@@ -573,6 +593,14 @@ class AgentService:
         # not re-run while its last failure is from the current epoch.
         change_epoch = 0
         failed_commands: dict[str, int] = {}
+        # A command that passed on the current files would pass again: a
+        # re-run adds no evidence and used to exhaust the identical-command
+        # limit before other owed checks ran (observed: qwen2.5-coder:7b,
+        # failed_verification_recovery, stopped by recovery_limit).
+        passed_commands: dict[str, int] = {}
+        # Content of each written path when the task started, to tell a write
+        # that changed the work from one that rewrote it unchanged.
+        initial_contents: dict[str, str | None] = {}
         blocked_repeats = 0
         failure_stop: str | None = None
         failure_detail: str | None = None
@@ -643,9 +671,17 @@ class AgentService:
                 # present that as completion.
                 if plan_execution is not None and self._remaining_plan_work(plan_execution):
                     stop_reason = "plan_incomplete"
+                completion = None
+                if plan_execution is not None:
+                    # State the evidence-based outcome deterministically; the
+                    # model's prose may claim more than the tool results show.
+                    completion = assess_plan_completion(plan_execution, outcomes, stop_reason=stop_reason)
+                    suffix = "\n\n" + completion.notice()[:2_000]
+                    if stop_reason == "plan_incomplete":
+                        suffix += "\n\n" + PLAN_INCOMPLETE_NOTICE
                     response = GenerationResult(
                         model=response.model,
-                        content=(response.content or "").rstrip()[: 64_000 - len(PLAN_INCOMPLETE_NOTICE) - 2] + "\n\n" + PLAN_INCOMPLETE_NOTICE,
+                        content=(response.content or "").rstrip()[: 64_000 - len(suffix)] + suffix,
                         done=response.done,
                     )
                 return AgentTaskResult(
@@ -658,6 +694,7 @@ class AgentService:
                     research_diagnostics=research_diagnostics.__dict__,
                     plan_execution=plan_execution,
                     stop_reason=stop_reason,
+                    completion=completion,
                 )
 
             # Record assistant turn with tool calls
@@ -679,6 +716,8 @@ class AgentService:
                 planned_step: PlanStep | None = None
                 planned_verification: PlanVerification | None = None
                 command_id: str | None = None
+                command_bindings: list[tuple[PlanStep, PlanVerification]] = []
+                write_substantive: bool | None = None
                 plan_error: str | None = None
                 if plan_execution is not None and call.name == "write_file":
                     path = call.arguments.get("path")
@@ -687,7 +726,9 @@ class AgentService:
                     argv = call.arguments.get("argv")
                     cwd = call.arguments.get("cwd", ".")
                     if isinstance(argv, list) and all(isinstance(item, str) for item in argv) and isinstance(cwd, str):
-                        planned_step, planned_verification = plan_execution.step_for_command(argv, cwd)
+                        command_bindings = plan_execution.bindings_for_command(argv, cwd)
+                        if command_bindings:
+                            planned_step, planned_verification = command_bindings[0]
                         if command_id_resolver is not None:
                             try:
                                 command_id = command_id_resolver(argv, cwd)
@@ -702,8 +743,13 @@ class AgentService:
                 if call.name == "run_command":
                     command_key = json.dumps([call.arguments.get("argv"), call.arguments.get("cwd", ".")], sort_keys=True, separators=(",", ":"), default=str)
                     repeat_on_unchanged = failed_commands.get(command_key) == change_epoch
-                    if not repeat_on_unchanged and (command_attempt_count >= MAX_COMMAND_ATTEMPTS or command_attempts.get(command_key, 0) >= MAX_IDENTICAL_COMMAND_ATTEMPTS):
+                    # Only a bound planned check: its result depends on the
+                    # workspace files, unlike an arbitrary command.
+                    already_passed = bool(command_bindings) and not repeat_on_unchanged and passed_commands.get(command_key) == change_epoch
+                    if not repeat_on_unchanged and not already_passed and (command_attempt_count >= MAX_COMMAND_ATTEMPTS or command_attempts.get(command_key, 0) >= MAX_IDENTICAL_COMMAND_ATTEMPTS):
                         recovery_limit_reached = True
+                else:
+                    already_passed = False
                 skipped_after_stop = failure_stop is not None
                 if skipped_after_stop:
                     all_repeated = False
@@ -732,6 +778,20 @@ class AgentService:
                 elif recovery_limit_reached:
                     all_repeated = False
                     tool_result = ToolResult(name=call.name, ok=False, content="Command attempt limit reached; no further tools were executed. Verification may be unresolved.", command_status="recovery_limit" if call.name == "run_command" else None)
+                elif already_passed:
+                    # Not counted against any limit and not new evidence; the
+                    # earlier pass on these same files still stands. The turn
+                    # continues so the reminder can lead to the owed work.
+                    all_repeated = False
+                    command_id = None
+                    remaining = self._remaining_plan_work(plan_execution) if plan_execution is not None else None
+                    tool_result = ToolResult(
+                        name=call.name, ok=True, command_status="already_passed",
+                        content=(
+                            "Not run again: this exact command already passed and no file has changed since, so its "
+                            "earlier result still applies. " + (remaining or "Continue with any remaining work or give your final answer.")
+                        ),
+                    )
                 elif call.name == "revise_plan":
                     all_repeated = False
                     try:
@@ -789,7 +849,19 @@ class AgentService:
                             command_state_before = command_state_observer()
                         except Exception:
                             command_state_before = None
+                    write_key = None
+                    if call.name == "write_file" and plan_execution is not None and isinstance(call.arguments.get("path"), str):
+                        write_key = self._normalize_path(call.arguments["path"])
+                        if write_key not in initial_contents:
+                            initial_contents[write_key] = self._read_optional(write_key)
                     tool_result = await dispatcher.dispatch(call)
+                    if write_key is not None and tool_result.ok:
+                        write_substantive = _comparable_text(self._read_optional(write_key)) != _comparable_text(initial_contents[write_key])
+                        if not write_substantive:
+                            tool_result = tool_result.model_copy(update={"content": (
+                                f"No change made: {write_key} now has the same content it had when the task started "
+                                "(line endings ignored), so this write did not implement anything. Write the change the plan step requires."
+                            )})
                     if call.name == "run_command" and command_state_observer is not None:
                         try:
                             command_state_after = command_state_observer()
@@ -809,7 +881,9 @@ class AgentService:
                             change_epoch += 1
                         if tool_result.command_status == "passed":
                             failed_commands.pop(command_key, None)
+                            passed_commands[command_key] = change_epoch
                         else:
+                            passed_commands.pop(command_key, None)
                             failed_commands[command_key] = change_epoch
                 step_state = None
                 if tool_result.write_denied and planned_step is not None:
@@ -818,11 +892,14 @@ class AgentService:
                     # proposal, which needs its own approval.
                     tool_result = tool_result.model_copy(update={"content": tool_result.content + f". Plan step {planned_step.id} remains pending; propose a corrected write_file for it."})
                 elif not recovery_limit_reached and not skipped_after_stop and plan_execution is not None and planned_step is not None and call.name == "write_file":
-                    step_state = plan_execution.record_write(planned_step, str(call.arguments["path"]), ok=tool_result.ok, result=tool_result.content)
+                    step_state = plan_execution.record_write(planned_step, str(call.arguments["path"]), ok=tool_result.ok, result=tool_result.content, substantive=write_substantive is not False)
+                    if write_substantive is False and step_state == PlanStepState.PENDING:
+                        tool_result = tool_result.model_copy(update={"content": tool_result.content + f" Plan step {planned_step.id} remains pending."})
                 # A call stopped by the attempt limit never ran; it must not
                 # replace the last observed result of that check.
-                if plan_execution is not None and planned_step is not None and planned_verification is not None and call.name == "run_command" and tool_result.command_status not in {"recovery_limit", "repeat_blocked", "not_executed"}:
-                    plan_execution.record_verification(planned_step, planned_verification, status=tool_result.command_status)
+                if plan_execution is not None and planned_step is not None and planned_verification is not None and call.name == "run_command" and tool_result.command_status not in {"recovery_limit", "repeat_blocked", "not_executed", "already_passed"}:
+                    for bound_step, bound_check in command_bindings:
+                        plan_execution.record_verification(bound_step, bound_check, status=tool_result.command_status)
                     if tool_result.command_status in {"nonzero_exit", "timed_out"} and not self._plan_recovery_available(
                         plan_execution, revision_available=any(tool.name == "revise_plan" for tool in tools) and not revision_attempted
                     ):
@@ -855,6 +932,7 @@ class AgentService:
                         command_cwd=call.arguments.get("cwd", ".") if call.name == "run_command" and isinstance(call.arguments.get("cwd", "."), str) else None,
                         command_timeout_seconds=float(call.arguments.get("timeout_seconds", 30.0)) if call.name == "run_command" and isinstance(call.arguments.get("timeout_seconds", 30.0), (int, float)) and not isinstance(call.arguments.get("timeout_seconds", 30.0), bool) else None,
                         write_changed=tool_result.write_changed,
+                        write_substantive=write_substantive,
                         command_state_before=command_state_before,
                         command_state_after=command_state_after,
                     )
@@ -920,6 +998,11 @@ class AgentService:
             final_response = final_response.model_copy(update={"content": (final_response.content or "")[:62_800] + f"\n\nVerification failed; the task is not complete. {failure_detail}"[:1_200]})
         elif recovery_limit_reached:
             final_response = final_response.model_copy(update={"content": (final_response.content or "")[:63_800] + "\n\nCommand attempt limit reached; verification may be unresolved."})
+        completion = None
+        if plan_execution is not None:
+            completion = assess_plan_completion(plan_execution, outcomes, stop_reason=stop_reason)
+            notice = completion.notice()[:2_000]
+            final_response = final_response.model_copy(update={"content": (final_response.content or "")[: 64_000 - len(notice) - 2] + "\n\n" + notice})
         included_paths = [
             item.path
             for item in built_context.manifest.included_items
@@ -936,6 +1019,7 @@ class AgentService:
             plan_execution=plan_execution,
             recovery_limit_reached=recovery_limit_reached,
             stop_reason=stop_reason,
+            completion=completion,
         )
 
     async def run_loop(
@@ -1172,6 +1256,12 @@ class AgentService:
             if lines:
                 excerpts[path] = lines[:200]
         return excerpts
+
+    def _read_optional(self, path: str) -> str | None:
+        try:
+            return self._workspace.read_text(path)
+        except WorkspaceError:
+            return None
 
     @staticmethod
     def _remaining_plan_work(plan_execution: PlanExecution) -> str | None:

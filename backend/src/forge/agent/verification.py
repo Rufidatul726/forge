@@ -118,6 +118,7 @@ def suggest_verification(workspace: Workspace, observed_paths: list[str]) -> lis
             if checked[manifest]:
                 candidates.append(VerificationCandidate(argv=["pytest", "--", path], cwd=".", evidence=[path, manifest]))
                 break
+    candidates.extend(_unittest_candidates(workspace, observed, {item.argv[-1] for item in candidates}))
     for path in observed:
         if not path.endswith("package.json"):
             continue
@@ -134,3 +135,38 @@ def suggest_verification(workspace: Workspace, observed_paths: list[str]) -> lis
         except (WorkspaceError, ValueError, AttributeError):
             continue
     return candidates[:10]
+
+
+_UNITTEST_IMPORT = re.compile(r"(?m)^\s*(?:import\s+unittest\b|from\s+unittest\b)")
+
+
+def _unittest_candidates(workspace: Workspace, observed: list[str], covered: set[str]) -> list[VerificationCandidate]:
+    """Suggest standard-library ``unittest`` runs for observed root-level test modules.
+
+    Without these, a repository that uses only ``unittest`` offered the planner
+    no way to plan "run the existing test", so plans expressed it as a write to
+    the test file or as a step that could never execute. A module qualifies
+    only when it is observed, readable, at the repository root (so its module
+    name is its file stem), and itself imports ``unittest``. A file already
+    covered by a pytest candidate is not suggested twice.
+    """
+    modules: list[str] = []
+    for path in observed:
+        posix = PurePosixPath(path)
+        if path in covered or posix.parent != PurePosixPath(".") or posix.suffix != ".py" or not is_test_file(path):
+            continue
+        if not posix.stem.isidentifier():
+            continue
+        try:
+            text = workspace.read_text(path)
+        except WorkspaceError:
+            continue
+        if _UNITTEST_IMPORT.search(text):
+            modules.append(path)
+    candidates = [
+        VerificationCandidate(argv=["python", "-m", "unittest", "-q", PurePosixPath(path).stem], cwd=".", evidence=[path])
+        for path in modules
+    ]
+    if modules:
+        candidates.append(VerificationCandidate(argv=["python", "-m", "unittest", "-q"], cwd=".", evidence=modules[:4]))
+    return candidates

@@ -1203,6 +1203,26 @@ def compare_coding_reports_command(
         raise typer.Exit(code=2)
 
 
+@app.command("analyze-coding-failures")
+def analyze_coding_failures_command(
+    report: list[Path] = typer.Argument(..., help="One or more live JSON reports produced by evaluate-coding."),
+    output: Path | None = typer.Option(None, "--output", help="Write the full JSON analysis to this path."),
+) -> None:
+    """Classify every unsuccessful task by failure category and pipeline stage."""
+    from forge.agent.failure_analysis import compare_failure_analyses, render_failure_comparison
+
+    try:
+        comparison = compare_failure_analyses([
+            json.loads(path.read_text(encoding="utf-8")) for path in report
+        ])
+    except (OSError, KeyError, ValueError, json.JSONDecodeError) as error:
+        console.print(f"[red]Could not analyze coding reports:[/] {error}")
+        raise typer.Exit(code=1) from error
+    if output is not None:
+        output.write_text(json.dumps(comparison, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    console.print(render_failure_comparison(comparison), markup=False, highlight=False)
+
+
 @app.command("plan")
 def plan_command(
     task_text: str = typer.Argument(..., help="Repository task to plan without executing."),

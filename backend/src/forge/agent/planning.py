@@ -13,6 +13,7 @@ from forge.agent.verification import VerificationCandidate
 
 
 MAX_PLAN_STEPS = 12
+_PLAN_INTERNAL_ID = re.compile(r"\b(?:step|criterion|candidate)-[1-9][0-9]*\b", re.IGNORECASE)
 
 
 class PlanValidationError(ValueError):
@@ -319,6 +320,19 @@ class ImplementationPlan(BaseModel):
                 raise ValueError(
                     "a clarify decision must not include steps; nothing is planned until the user answers"
                 )
+            # The user never sees plan steps, criteria or candidates. A question
+            # that cites them restates a Forge validation message, not missing
+            # user information (observed: qwen2.5-coder:7b, task multi_file).
+            internal = sorted({
+                match.group(0)
+                for text in (self.clarification_question, *self.missing_information)
+                for match in _PLAN_INTERNAL_ID.finditer(text)
+            })
+            if internal:
+                raise ValueError(
+                    "a clarify decision must ask the user about the task, not about plan internals "
+                    f"({', '.join(internal)}); fix the plan instead, or ask about information only the user has"
+                )
             return self
         if self.clarification_question.strip():
             raise ValueError("a proceed decision must leave clarification_question empty")
@@ -496,6 +510,7 @@ class ImplementationPlan(BaseModel):
         a corrected plan is distinguishable from one the model got right.
         """
         notes: list[str] = []
+        notes.extend(self._drop_non_executable_steps())
         for step in self.steps:
             if not step.paths or not step.symbols:
                 continue
@@ -521,6 +536,42 @@ class ImplementationPlan(BaseModel):
             owner.criterion_ids.extend(added)
             notes.append(f"{owner.id}: assigned unowned acceptance criteria to the only write step: {', '.join(added)}")
         return notes
+
+    def _drop_non_executable_steps(self) -> list[str]:
+        """Remove steps that neither write a file nor run a check.
+
+        Such a step ("review the change", "run the tests" with no candidate)
+        has no tool result that could ever complete it, so it stayed pending
+        forever and kept every dependent step pending too (observed with
+        Gemini, whose requests carry no decoding schema). Dropping it removes
+        no write, path or command; steps are renumbered and dependencies on it
+        are removed. Criteria it owned become unowned and go through the normal
+        ownership correction or validation. A plan with no executable step is
+        rejected.
+        """
+        if self.needs_clarification or not self.steps:
+            return []
+        dropped = [step for step in self.steps if not step.paths and not step.verification_commands]
+        if not dropped:
+            return []
+        if len(dropped) == len(self.steps):
+            raise PlanValidationError(
+                "Plan has no executable step: each step must write files (paths) or run a "
+                "repository-derived verification candidate (verification_commands)."
+            )
+        dropped_ids = {step.id for step in dropped}
+        kept = [step for step in self.steps if step.id not in dropped_ids]
+        renumber = {step.id: f"step-{index}" for index, step in enumerate(kept, 1)}
+        for step in kept:
+            step.id = renumber[step.id]
+            step.depends_on = [renumber[item] for item in step.depends_on if item in renumber]
+        self.steps = kept
+        note = "removed step(s) with no file write and no verification command: " + "; ".join(
+            f"{step.id} ({step.summary[:80]})" for step in dropped
+        )
+        if any(old != new for old, new in renumber.items()):
+            note += "; remaining steps renumbered " + ", ".join(f"{old}->{new}" for old, new in renumber.items() if old != new)
+        return [note]
 
     def validate_repository_facts(
         self,
@@ -659,11 +710,20 @@ class PlanExecution(BaseModel):
             return step, None
         return None, "The write targets a path whose approved plan steps are already complete."
 
-    def record_write(self, step: PlanStep, path: str, *, ok: bool, result: str) -> PlanStepState:
+    def record_write(self, step: PlanStep, path: str, *, ok: bool, result: str, substantive: bool = True) -> PlanStepState:
+        """Record a write; only a write that changed the file can complete a path.
+
+        ``substantive`` is false when the file's content afterwards equals its
+        content when the task started (line endings ignored). Such a write did
+        no work, so the step stays pending (observed: a "refactor" that
+        rewrote the unchanged function and was then reported as done).
+        """
         state = self._state(step.id)
         state.result = result
         if not ok:
             state.state = PlanStepState.FAILED
+            return state.state
+        if not substantive:
             return state.state
         path = _normalize_path(path)
         if path not in state.completed_paths:
@@ -682,6 +742,24 @@ class PlanExecution(BaseModel):
         ]
         return matches[0] if len(matches) == 1 else (None, None)
 
+    def bindings_for_command(self, argv: list[str], cwd: str) -> list[tuple[PlanStep, PlanVerification]]:
+        """Every approved verification binding for an exact command.
+
+        One execution is the same evidence for every step that binds the same
+        argv and cwd. With only a unique binding, a planner check identical to
+        an appended trusted check was never recorded for either step.
+        """
+        return [
+            (step, check)
+            for step in self.plan.steps
+            for check in step.verification_commands
+            if check.argv == argv and check.cwd == cwd
+        ]
+
+    def descriptive_step_ids(self) -> set[str]:
+        """Steps with nothing executable; no tool result can complete them."""
+        return {step.id for step in self.plan.steps if not step.paths and not step.verification_commands}
+
     def record_verification(self, step: PlanStep, check: PlanVerification, *, status: str | None) -> None:
         # A non-zero/denied/timed-out command never becomes a pass.  The latest
         # observed attempt is retained so recovery and re-verification are visible.
@@ -698,6 +776,108 @@ class PlanExecution(BaseModel):
             state.state = PlanStepState.COMPLETED
         elif state.state == PlanStepState.COMPLETED:
             state.state = PlanStepState.PENDING
+
+
+CompletionStatus = Literal["completed", "partially_completed", "blocked", "failed"]
+_RAN_STATUSES = frozenset({"passed", "nonzero_exit", "timed_out"})
+
+
+class CompletionAssessment(BaseModel):
+    """Forge's own evidence-based outcome for a planned run.
+
+    Model prose never decides this. ``completed`` requires every executable
+    step to be completed by tool results and every planned check's latest
+    run to have passed after the last file change.
+    """
+
+    status: CompletionStatus
+    reasons: list[str] = Field(default_factory=list)
+    steps_completed: int = 0
+    steps_required: int = 0
+    checks_passed_after_last_change: int = 0
+    checks_required: int = 0
+    substantive_change: bool = False
+
+    def notice(self) -> str:
+        label = self.status.replace("_", " ")
+        summary = (
+            f"Forge outcome: {label}. Steps completed: {self.steps_completed}/{self.steps_required}; "
+            f"planned checks passing after the last change: {self.checks_passed_after_last_change}/{self.checks_required}."
+        )
+        if self.status == "completed":
+            return summary
+        return summary + " " + " ".join(self.reasons[:6]) + " The task is not complete."
+
+
+_FAILED_CHECK_STOPS = frozenset({"verification_failed", "repeated_failed_check"})
+
+
+def assess_plan_completion(plan_execution: PlanExecution, outcomes: Iterable[object], *, stop_reason: str | None = None) -> CompletionAssessment:
+    """Classify a planned run as completed, partially completed, blocked or failed.
+
+    ``outcomes`` are the run's tool outcomes in order (``AgentToolOutcome``).
+    A check counts only if its latest executed run passed after the last write
+    that changed a file; an earlier pass is a baseline, not verification.
+    """
+    outcomes = list(outcomes)
+    last_change = max(
+        (index for index, item in enumerate(outcomes)
+         if getattr(item, "name", None) == "write_file" and getattr(item, "ok", False) and getattr(item, "write_changed", None) is True),
+        default=-1,
+    )
+    substantive = any(
+        getattr(item, "name", None) == "write_file" and getattr(item, "ok", False)
+        and getattr(item, "write_changed", None) is True and getattr(item, "write_substantive", True) is not False
+        for item in outcomes
+    )
+    states = {state.step_id: state for state in plan_execution.steps}
+    descriptive = plan_execution.descriptive_step_ids()
+    executable = [step for step in plan_execution.plan.steps if step.id not in descriptive]
+    reasons: list[str] = []
+    pending = [step for step in executable if states[step.id].state != PlanStepState.COMPLETED]
+    for step in pending:
+        if step.paths:
+            missing = [path for path in step.paths if path not in states[step.id].completed_paths]
+            reasons.append(f"{step.id} ({states[step.id].state.value}) has no completed change to: {', '.join(missing) or ', '.join(step.paths)}.")
+    checks = list(dict.fromkeys((tuple(check.argv), check.cwd) for step in executable for check in step.verification_commands))
+    passed_after = 0
+    failed: list[str] = []
+    owed: list[str] = []
+    for argv, cwd in checks:
+        runs = [
+            (index, item) for index, item in enumerate(outcomes)
+            if getattr(item, "name", None) == "run_command" and getattr(item, "command_status", None) in _RAN_STATUSES
+            and list(getattr(item, "command_argv", None) or []) == list(argv) and (getattr(item, "command_cwd", None) or ".") == cwd
+        ]
+        rendered = " ".join(argv)
+        if not runs or runs[-1][0] < last_change:
+            owed.append(rendered)
+        elif runs[-1][1].command_status == "passed":
+            passed_after += 1
+        else:
+            failed.append(rendered)
+    if failed:
+        reasons.append("Planned check(s) failed after the last change: " + "; ".join(failed) + ".")
+    if owed:
+        reasons.append("Planned check(s) not run after the last change: " + "; ".join(owed) + ".")
+    # A step or attempt limit is judged by the evidence it left behind; a
+    # failed-check stop is a failure whatever else happened.
+    if stop_reason in _FAILED_CHECK_STOPS or failed:
+        status: CompletionStatus = "failed"
+    elif pending or owed:
+        status = "partially_completed" if substantive else "blocked"
+    else:
+        status = "completed"
+    if status != "completed" and stop_reason and stop_reason != "answered":
+        reasons.insert(0, f"Run stopped: {stop_reason}.")
+    if status == "blocked":
+        reasons.append("No file was changed.")
+    return CompletionAssessment(
+        status=status, reasons=reasons,
+        steps_completed=len(executable) - len(pending), steps_required=len(executable),
+        checks_passed_after_last_change=passed_after, checks_required=len(checks),
+        substantive_change=substantive,
+    )
 
 
 def parse_implementation_plan(

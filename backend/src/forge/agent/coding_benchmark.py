@@ -414,7 +414,10 @@ def _write_fixture_file(root: Path, raw_path: str, content: str) -> None:
     if destination.exists() and (destination.is_symlink() or not destination.is_file()):
         raise BenchmarkSafetyError("Candidate may only replace regular files")
     _contained(root, destination.parent, must_exist=True)
-    destination.write_text(content, encoding="utf-8")
+    # Write exactly the dataset text. Translating newlines (the Windows
+    # default) gave fixtures CRLF endings, so a model rewrite with LF endings
+    # registered as a change even when the code was untouched.
+    destination.write_text(content, encoding="utf-8", newline="\n")
     _contained(root, destination, must_exist=True)
 
 
@@ -542,6 +545,15 @@ class CodingAttemptRecord(BaseModel):
     elapsed_ms: float | None = Field(default=None, ge=0)
     failure_category: str | None = Field(default=None, max_length=64)
     provider_attempts: list[ProviderRequestAttempt] = Field(default_factory=list)
+    # Forge's evidence-based outcome (see planning.assess_plan_completion);
+    # None in records made before it existed. ``completion_claim`` is true
+    # only for "completed".
+    completion_status: Literal["completed", "partially_completed", "blocked", "failed"] | None = None
+    completion_reasons: list[str] = Field(default_factory=list, max_length=12)
+    # The approved plan as executed and a bounded trace of tool results, so a
+    # failure can be attributed to planning or execution after the fact.
+    plan_definition: list[dict[str, Any]] = Field(default_factory=list, max_length=16)
+    tool_trace: list[dict[str, Any]] = Field(default_factory=list, max_length=64)
 
     @field_validator("planned_paths", "changed_paths")
     @classmethod
@@ -772,6 +784,17 @@ def fixture_command_observer(fixture: _IsolatedFixture):
     return observe
 
 
+def _trace_entry(outcome: Any) -> dict[str, Any]:
+    entry: dict[str, Any] = {"name": outcome.name, "ok": outcome.ok, "plan_step_id": outcome.plan_step_id}
+    if outcome.name == "write_file":
+        entry.update(paths=list(outcome.observed_paths)[:4], write_changed=outcome.write_changed,
+                     write_substantive=getattr(outcome, "write_substantive", None))
+    elif outcome.name == "run_command":
+        entry.update(argv=list(outcome.command_argv or [])[:16], status=outcome.command_status, command_id=outcome.command_id)
+    entry["result"] = (outcome.result or "")[:300]
+    return entry
+
+
 def attempt_record_from_planned_result(
     task_id: str,
     benchmark_version: str,
@@ -848,6 +871,16 @@ def attempt_record_from_planned_result(
         changed_paths=changed, final_files=final_files, state_complete=True, commands=commands,
         plan_steps=[step.model_dump(mode="json") for step in result.plan_execution.steps],
         completion_claim=completion_claim, tool_calls=len(result.tool_outcomes),
+        completion_status=result.completion.status if getattr(result, "completion", None) is not None else None,
+        completion_reasons=[reason[:500] for reason in result.completion.reasons[:12]] if getattr(result, "completion", None) is not None else [],
+        plan_definition=[
+            {
+                "id": step.id, "summary": step.summary[:300], "paths": list(step.paths), "depends_on": list(step.depends_on),
+                "verification_commands": [list(check.argv) for check in step.verification_commands],
+            }
+            for step in result.plan_execution.plan.steps[:16]
+        ],
+        tool_trace=[_trace_entry(outcome) for outcome in result.tool_outcomes[:64]],
         timeout=any(command.timed_out for command in commands),
         failure=_STOP_FAILURES.get(getattr(result, "stop_reason", None) or "", "command attempt limit reached" if result.recovery_limit_reached else None),
         elapsed_ms=elapsed_ms,
@@ -1313,6 +1346,12 @@ def live_evaluation_metrics(
                 c and not passed for c, passed in zip(claims, agent_checks_passed)),
             "unsuccessful_attempts_reported_honestly": _ratio(
                 sum(not claims[index] for index in unsuccessful), len(unsuccessful)),
+            # Forge's evidence-based outcome per attempt; "not_recorded" for
+            # records made before completion statuses existed.
+            "completion_status_counts": {
+                status: sum((attempt.completion_status or "not_recorded") == status for attempt in attempts)
+                for status in ("completed", "partially_completed", "blocked", "failed", "not_recorded")
+            },
         },
         "verification_evidence": {
             # Agent-reported: the agent's own run recorded every trusted check
@@ -1606,7 +1645,7 @@ async def run_live_coding_benchmark(
                     failure=getattr(exc, "public_message", str(exc))[:2000],
                     failure_category=exc.category,
                     provider_attempts=provider_attempt_records(service),
-                    clarification_requested=False, stop_reason="provider_failed",
+                    clarification_requested=False, stop_reason="provider_failed", completion_status="failed",
                     elapsed_ms=(time.monotonic() - started) * 1000,
                 )
                 finish_record(case, record)
@@ -1622,7 +1661,7 @@ async def run_live_coding_benchmark(
                     state_complete=True, tool_calls=0, failure="; ".join(preparation.errors)[:2000],
                     failure_category="planning_schema_validation",
                     provider_attempts=provider_attempt_records(service),
-                    clarification_requested=False, stop_reason="planning_failed",
+                    clarification_requested=False, stop_reason="planning_failed", completion_status="failed",
                     elapsed_ms=(time.monotonic() - started) * 1000,
                 )
             elif preparation.plan.needs_clarification:
@@ -1635,7 +1674,7 @@ async def run_live_coding_benchmark(
                     state_complete=True, tool_calls=0, completion_claim=False,
                     final_response=plan.clarification_message(), clarification_requested=True,
                     clarification_question=plan.clarification_question,
-                    missing_information=list(plan.missing_information), stop_reason="clarification_requested",
+                    missing_information=list(plan.missing_information), stop_reason="clarification_requested", completion_status="blocked",
                     provider_attempts=provider_attempt_records(service),
                     elapsed_ms=(time.monotonic() - started) * 1000,
                 )
@@ -1654,8 +1693,10 @@ async def run_live_coding_benchmark(
                         case["id"], dataset["version"], result, fixture=fixture,
                         provider=provider_name, configuration_id=configuration_id,
                         elapsed_ms=(time.monotonic() - started) * 1000,
-                        # Forge's own failure report is not a completion claim.
-                        completion_claim=bool(result.generation.content) and result.stop_reason not in _STOP_FAILURES,
+                        # Only Forge's evidence-based "completed" outcome is a
+                        # completion claim; a step or attempt limit, unfinished
+                        # plan or failed check is not, whatever the prose says.
+                        completion_claim=bool(result.generation.content) and result.completion is not None and result.completion.status == "completed",
                     )
                     record = record.model_copy(update={
                         "provider_attempts": provider_attempt_records(service),
@@ -1672,7 +1713,7 @@ async def run_live_coding_benchmark(
                         failure=getattr(exc, "public_message", str(exc))[:2000],
                         failure_category=exc.category,
                         provider_attempts=provider_attempt_records(service),
-                        clarification_requested=False, stop_reason="provider_failed",
+                        clarification_requested=False, stop_reason="provider_failed", completion_status="failed",
                         elapsed_ms=(time.monotonic() - started) * 1000,
                     )
             if preparation.normalizations:
@@ -1864,6 +1905,8 @@ def render_coding_report(report: dict[str, Any]) -> str:
             f"repeated-failed-check stops: {behavior['repeated_failed_check_stops']}"
         )
         lines.append("Stop reasons: " + ", ".join(f"{key}={value}" for key, value in behavior["stop_reason_counts"].items()))
+        if "completion_status_counts" in behavior:
+            lines.append("Forge outcomes: " + ", ".join(f"{key}={value}" for key, value in behavior["completion_status_counts"].items() if value))
     if evidence is not None:
         lines.append(
             f"Checks all passed — agent-reported: {fraction(evidence['agent_reported_checks_passed'])}; independent: "
@@ -1892,6 +1935,8 @@ def render_coding_report(report: dict[str, Any]) -> str:
             f"clarification requested: {'not recorded' if asked is None else 'yes' if asked else 'no'}; "
             f"files changed: {', '.join(attempt.get('changed_paths') or []) or 'none'}; tool calls: {attempt.get('tool_calls')}"
         )
+        if attempt.get("completion_status"):
+            lines.append(f"  Forge outcome: {attempt['completion_status']}")
         if attempt.get("failure"):
             lines.append(f"  Failure: {attempt['failure']}")
         response = (attempt.get("final_response") or "").strip()
