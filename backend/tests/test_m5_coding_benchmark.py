@@ -417,6 +417,56 @@ def test_checkpoint_atomic_replace_failure_preserves_prior_state(tmp_path, monke
     assert LiveRunStore.load(path).state["status"] == "running"
 
 
+@pytest.mark.skipif(os.name != "nt", reason="POSIX replace does not conflict with open readers")
+def test_checkpoint_save_survives_concurrent_reader_on_windows(tmp_path):
+    """Regression (M5.2.1 drill): a process reading the checkpoint made
+    ``os.replace`` fail with WinError 5 and crashed the live run."""
+    import threading
+    from forge.agent.coding_benchmark import LiveRunStore
+    path = tmp_path / "run.json"
+    store = LiveRunStore.create(path=path, configuration={"task_ids": []})
+    opened, release = threading.Event(), threading.Event()
+    def reader():
+        with path.open("rb"):
+            opened.set()
+            release.wait(5)
+    thread = threading.Thread(target=reader)
+    thread.start()
+    opened.wait(5)
+    threading.Timer(0.3, release.set).start()
+    try:
+        store.mark("interrupted")
+    finally:
+        release.set(); thread.join(5)
+    assert LiveRunStore.load(path).state["status"] == "interrupted"
+
+
+def test_checkpoint_replace_retries_sharing_violation_then_fails_safely(tmp_path, monkeypatch):
+    from forge.agent import coding_benchmark
+    from forge.agent.coding_benchmark import LiveRunStore
+    path = tmp_path / "run.json"
+    store = LiveRunStore.create(path=path, configuration={"task_ids": []})
+    real_replace = os.replace
+    failures = {"left": 3}
+    def flaky(source, target):
+        if failures["left"]:
+            failures["left"] -= 1
+            raise PermissionError(5, "Access is denied")
+        real_replace(source, target)
+    monkeypatch.setattr(coding_benchmark, "_RETRY_SHARING_VIOLATIONS", True)
+    monkeypatch.setattr(coding_benchmark, "_REPLACE_RETRY_DELAYS", (0, 0, 0, 0))
+    monkeypatch.setattr("forge.agent.coding_benchmark.os.replace", flaky)
+    store.mark("interrupted")
+    assert failures["left"] == 0 and LiveRunStore.load(path).state["status"] == "interrupted"
+
+    before = path.read_bytes()
+    monkeypatch.setattr("forge.agent.coding_benchmark.os.replace", lambda *args: (_ for _ in ()).throw(PermissionError(5, "Access is denied")))
+    with pytest.raises(PermissionError):
+        store.mark("cancelled")
+    assert path.read_bytes() == before
+    assert not list(tmp_path.glob("*.tmp-*"))
+
+
 def test_interrupted_verification_preserves_agent_snapshot(tmp_path, monkeypatch):
     from forge.agent.coding_benchmark import LiveRunStore, run_live_coding_benchmark
     from forge.providers.models import GenerationResult

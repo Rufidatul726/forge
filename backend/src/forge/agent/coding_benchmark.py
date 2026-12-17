@@ -77,6 +77,29 @@ def _canonical_digest(value: dict[str, Any]) -> str:
     return "sha256:" + hashlib.sha256(payload).hexdigest()
 
 
+_REPLACE_RETRY_DELAYS = (0.01, 0.02, 0.05, 0.1, 0.1, 0.2, 0.2, 0.5, 0.5, 1.0)
+_RETRY_SHARING_VIOLATIONS = os.name == "nt"
+
+
+def _atomic_replace(source: Path, target: Path) -> None:
+    """``os.replace`` that tolerates a transient reader on Windows.
+
+    Windows refuses to replace a file another process holds open (a progress
+    monitor, antivirus, or search indexer reading the checkpoint), raising
+    ``PermissionError``. Found in the M5.2.1 recovery drill, where a checkpoint
+    reader crashed the live run. Retry briefly; a persistent failure is still
+    raised, and the previous checkpoint stays intact either way.
+    """
+    for delay in (*_REPLACE_RETRY_DELAYS, None):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if delay is None or not _RETRY_SHARING_VIOLATIONS:
+                raise
+            time.sleep(delay)
+
+
 @contextmanager
 def _live_run_lock(path: Path):
     """An OS-held exclusive lock, released automatically even after a crash."""
@@ -201,7 +224,7 @@ class LiveRunStore:
                 json.dump(payload, handle, sort_keys=True, indent=2)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temporary, self.path)
+            _atomic_replace(temporary, self.path)
         finally:
             if temporary.exists():
                 temporary.unlink(missing_ok=True)
@@ -231,7 +254,7 @@ class LiveRunStore:
             with temporary.open("w", encoding="utf-8", newline="\n") as handle:
                 json.dump(report, handle, indent=2)
                 handle.flush(); os.fsync(handle.fileno())
-            os.replace(temporary, target)
+            _atomic_replace(temporary, target)
         finally:
             temporary.unlink(missing_ok=True)
 
