@@ -29,7 +29,7 @@ frontend, and `docker-integration`.
 
 | Category | What it shows | Current record |
 |---|---|---|
-| Hosted CI | Code builds and tests pass on GitHub-hosted Ubuntu, Windows, frontend, and Docker jobs | Run #73 at `30b8fb7` and run #76 at `6506bee` (all four jobs each) |
+| Hosted CI | Code builds and tests pass on GitHub-hosted Ubuntu, Windows, frontend, and Docker jobs | Runs #73 (`30b8fb7`), #76 (`6506bee`), and [#78](https://github.com/Rufidatul726/forge/actions/runs/50001718317) (`33fc377`, all recovery fixes; `docker-integration` ran the real hard-kill reclaim test); all four jobs passed each time |
 | Local tests | The same suites on a developer machine; not hosted evidence | Windows backend at `dd7b503`: 671 passed, 11 skipped; real-Docker verification suite (`FORGE_M5_CONTAINER_TEST=1`): 24 passed |
 | Real provider runs | What a real model did through Forge, including recovery | [M5.2.1 recovery drill](#m521-real-recovery-drill-2026-12-17-local-not-hosted-ci) (local Ollama) and the live results below |
 
