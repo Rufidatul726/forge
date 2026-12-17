@@ -509,6 +509,33 @@ def test_resume_retries_verification_without_rerunning_provider(tmp_path, monkey
     assert second["run_status"] == "completed"
 
 
+def test_interrupted_verification_is_counted_and_rendered_after_resume(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from forge.agent.coding_benchmark import LiveRunStore, render_coding_report, run_live_coding_benchmark
+    from forge.providers.models import GenerationResult
+    class Provider:
+        calls = 0
+        async def generate(self, request):
+            self.calls += 1
+            return GenerationResult(model=request.model, content=_CLARIFY)
+    provider = Provider()
+    path = tmp_path / "run.json"
+    options = dict(provider_name="test", model="test", configuration_id="test", task_ids={"ambiguous_requirement"}, verify_container=True, checkpoint_path=path)
+    monkeypatch.setattr("forge.agent.coding_benchmark.reclaim_verifier_resources", lambda label: {"containers": 0, "images": 0, "errors": []})
+    monkeypatch.setattr("forge.agent.coding_benchmark.verify_attempt_in_container", lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        asyncio.run(run_live_coding_benchmark(provider, **options))
+    case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "ambiguous_requirement")
+    monkeypatch.setattr("forge.agent.coding_benchmark.verify_attempt_in_container",
+                        lambda record, **kwargs: (replace(evaluate_attempt_record(case, record), acceptance_commands=(), regression_commands=()), {"cleanup_failures": []}))
+    report = asyncio.run(run_live_coding_benchmark(provider, resume=True, **options))
+    assert provider.calls == 1
+    assert report["resume_history"][-1]["previous_active_task_state"] == "verification_incomplete"
+    assert report["task_counts"]["interrupted_verifications"] == 1
+    assert report["task_counts"]["interrupted"] == 0  # no provider attempt was lost
+    assert "interrupted verifications retried from saved snapshots: ambiguous_requirement" in render_coding_report(report)
+
+
 _CLARIFY = ('{"task_summary":"Ask","missing_information":["target"],"decision":"clarify",'
             '"clarification_question":"Which target should change?","requirements":[],"acceptance_criteria":[],'
             '"repository_findings":[],"steps":[],"risks":[],"assumptions":[],"uncertainties":[]}')

@@ -302,6 +302,9 @@ class LiveRunStore:
         previous_status, active = self.state.get("status"), self.state.get("active_task")
         self.state["resume_history"].append({
             "resumed_at": now, "previous_status": previous_status, "previous_active_task": active,
+            # None: no record yet (attempt abandoned or interrupted mid-task);
+            # "verification_incomplete": stopped during Docker verification.
+            "previous_active_task_state": self.state.get("tasks", {}).get(active, {}).get("state") if active else None,
         })
         # A process killed without running its handlers (SIGKILL, power loss,
         # a terminated process tree) leaves "running" with the task it was on.
@@ -1642,6 +1645,11 @@ async def run_live_coding_benchmark(
                         # Attempts lost to interruptions over the run's life (each
                         # was rerun or is still pending); details in interrupted_attempts.
                         "interrupted": len(store.state.get("interrupted_attempts", [])),
+                        "interrupted_verifications": sum(
+                            entry.get("previous_active_task_state") == "verification_incomplete"
+                            and entry.get("previous_status") in {"running", "interrupted", "cancelled"}
+                            for entry in store.state["resume_history"]
+                        ),
                         "verification_incomplete": sum(entry.get("state") == "verification_incomplete" for entry in store.state["tasks"].values()),
                         "resumes": len(store.state["resume_history"]),
                         "failed": sum(item is None or not item.successful for item in (independent_outcomes if verify_container else recorded_outcomes))},
@@ -1732,9 +1740,15 @@ def render_coding_report(report: dict[str, Any]) -> str:
             lines.insert(2, "PARTIAL EVALUATION: the reported denominator does not represent a completed benchmark.")
         if report.get("resume_history"):
             interrupted = report.get("interrupted_attempts") or []
+            verifications = [
+                entry.get("previous_active_task") for entry in report["resume_history"]
+                if entry.get("previous_active_task_state") == "verification_incomplete"
+                and entry.get("previous_status") in {"running", "interrupted", "cancelled"}
+            ]
             lines.append(
                 f"Resumed {len(report['resume_history'])} time(s); interrupted attempts rerun: "
                 + (", ".join(f"{item.get('task_id')} ({item.get('state')})" for item in interrupted) or "none recorded")
+                + (f"; interrupted verifications retried from saved snapshots: {', '.join(verifications)}" if verifications else "")
             )
     recorded = report.get("agent_execution_record")
     if recorded is not None:
