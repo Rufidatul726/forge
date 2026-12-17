@@ -2,29 +2,33 @@
 
 ## Status
 
-The M5 baseline is implemented and has live, independently verified provider
-evidence. Provider taxonomy, bounded retry preservation, and the 12-task
-`m5-coding-2` benchmark are implemented. M5.1 is not complete until the
-remaining provider coverage and post-change CI/comparison evidence are fully
-recorded. The measured live baseline is modest and varies noticeably between
-models and runs.
+The M5 baseline, live evaluation, durable checkpointing, and resume workflow
+are implemented. Provider taxonomy, bounded retry preservation, and the
+12-task `m5-coding-2` benchmark are implemented. The measured live baseline
+is modest and varies noticeably between models and runs. Hosted CI validates
+code and tests; it is not provider-evaluation evidence.
 
 ## Hosted CI evidence
 
-GitHub Actions run **#63**
-([49827505912](https://github.com/Rufidatul726/forge/actions/runs/49827505912))
-passed on 2026-12-16 at commit `233a4c7a49aa0429d56d6dc04db6cc75d13811b9`.
-All four jobs passed: Ubuntu backend, Windows backend, frontend, and
-`docker-integration`.
+GitHub Actions run **#73**
+([49990265152](https://github.com/Rufidatul726/forge/actions/runs/49990265152))
+passed at commit `30b8fb7`. All four jobs passed: Ubuntu backend, Windows
+backend, frontend, and `docker-integration`.
 
-This is implemented-CI evidence only. It does not establish live model
-availability, provider success, coding quality, or M5.1 completion. Docker CI
-also does not replace independent live snapshot verification.
+This is hosted-CI evidence only. It does not establish live model availability,
+provider success, coding quality, or a real interruption-and-resume drill.
+Docker CI also does not replace independent live snapshot verification.
 
-The local M5.2 working-tree changes described below are not covered by this
-hosted run. Local Windows backend and Docker integration runs passed, and a
-local Linux container ran the backend suite, including the POSIX SIGTERM test.
-These checks are not hosted Actions evidence.
+Run #73 predates the M5.2.1 recovery fixes (`b5576f1`, `54ad116`); those
+commits have hosted evidence only once their own Actions run passes.
+
+## Evidence categories
+
+| Category | What it shows | Current record |
+|---|---|---|
+| Hosted CI | Code builds and tests pass on GitHub-hosted Ubuntu, Windows, frontend, and Docker jobs | Run #73 at `30b8fb7` (all four jobs) |
+| Local tests | The same suites on a developer machine; not hosted evidence | Windows backend at `54ad116`: 653 passed, 10 skipped |
+| Real provider runs | What a real model did through Forge, including recovery | [M5.2.1 recovery drill](#m521-real-recovery-drill-2026-12-17-local-not-hosted-ci) (local Ollama) and the live results below |
 
 ## M5.2 working-tree live observations
 
@@ -172,9 +176,9 @@ performance. Reference solutions are used only by kind 2, never as agent output.
 
 ## Running
 
-### M5.2 recovery gap analysis
+### M5.2 recovery behavior and evidence boundary
 
-**Status: incomplete.** Run ownership uses an OS-held lock, released on process
+Run ownership uses an OS-held lock, released on process
 exit. Checkpoint writes also publish `<run-id>.partial-report.json`; the
 checksummed checkpoint remains authoritative if report publication is interrupted.
 An abrupt kill or power loss may leave the last manifest marked `running`: its
@@ -187,12 +191,13 @@ stop the run with `provider_failed` or `budget_exhausted`; resume retains the
 earlier request evidence in task history before retrying. Cancellation records
 available request and snapshot evidence. Catchable SIGTERM and Ctrl+C mark the
 run interrupted; an uncatchable kill leaves the last durable state intact.
-The POSIX SIGTERM recovery test passed in a local Linux container against the
-working tree, and the Linux backend suite passed (647 passed, 6 skipped). The
-suite initially exposed a SIGTERM/cancellation classification bug, which was
-fixed before the passing run. This is local Linux evidence, not a hosted GitHub
-Actions run; the changes must be pushed to a branch or pull request for hosted
-CI to test them.
+When such a run is resumed, the abandoned active task is recorded in
+`interrupted_attempts` with state `abandoned`. Its in-flight provider requests
+are unrecoverable and are reported as `null`. Each `resume_history` entry
+records the previous status and active task. On Windows, a checkpoint replace
+that collides with another process reading the file is retried briefly instead
+of crashing the run. The POSIX SIGTERM test runs in the hosted Ubuntu job (run
+#73).
 
 Before M5.2, `run_live_coding_benchmark` retained `CodingAttemptRecord`,
 agent outcomes, Docker outcomes, and provider-request retry evidence only in
@@ -228,6 +233,105 @@ from stored evidence and are never sent to the provider again. Provider-failed
 tasks are retried on resume, with earlier attempts retained in task history.
 The `.partial-report.json` companion discloses missing tasks but lacks the full
 comparison provenance and is always rejected by `compare-coding-reports`.
+
+### M5.2.1 real recovery drill (2026-12-17, local, not hosted CI)
+
+This is real provider evidence. It is not a benchmark-quality claim and not
+hosted CI evidence. All attempts used local Ollama `qwen2.5-coder:1.5b` (no paid
+credits), tasks `bug_fix`, `code_and_tests` and `multi_file`, a 120-second
+request timeout, a 300-second per-task provider budget, and independent
+verification with `forge-backend:latest` at
+`sha256:163aeed2a9278a02169f3d2382301836a7b677a8e1830ac30e0816e683f894aa`.
+This small model produced invalid plans, so no drill recorded an
+independently verified success (**0/3**, or 0/1 for the one-task
+verification drill). The failures were kept as failures and were not counted
+as successful recovery.
+
+**Final drill: clean commit `54ad116`, run `recovery-drill-54ad116-20261217`. Passed.**
+A poller read the checkpoint continuously. When `bug_fix` and `code_and_tests`
+were durably `completed` with independent verification and `multi_file` was
+the active task, the whole process tree was force-killed (`taskkill /T /F`).
+No handler ran in the killed process.
+
+- Checkpoint after the kill: `status: running`, `active_task: multi_file`, two
+  completed tasks, no `multi_file` record. The partial report listed
+  `missing_task_ids: [multi_file]` and a success denominator of 2, not 3.
+- Resume used the same run ID and identical options. It completed 3/3 selected
+  tasks with `run_status: completed` and `forge_tree_dirty: false`.
+- The two completed attempts are byte-identical before and after resume (same
+  attempt IDs `342f48bf…` and `24b7f810…`, two provider requests each). Their
+  `completed_at` times precede the kill, so they were not sent to the provider
+  again.
+- `multi_file` ran once, after resume, as a new attempt (`77f4662b…`, two
+  provider requests). The final report records the abandoned attempt
+  (`interrupted_attempts: [{task_id: multi_file, state: abandoned}]`) and
+  `resume_history: [{previous_status: running, previous_active_task:
+  multi_file}]`. The text report prints `interrupted attempts rerun:
+  multi_file (abandoned)`.
+- Independent verification ran for 3/3 tasks (0 missing or unavailable), with
+  one image digest. No `forge-m5-*` containers or images were left behind.
+
+**Earlier attempts, kept because each produced evidence:**
+
+1. `recovery-drill-interrupted-20261217` (dirty `30b8fb7`). The kill reached only
+   the `uv` wrapper. The Python process kept running and completed the run. A
+   resume started during that window was **rejected** with `Live evaluation
+   already in progress`. This is real evidence for concurrent-resume
+   exclusion, but it is not an interruption drill.
+2. `recovery-drill-actual-20261217` (dirty `30b8fb7`). The process tree was
+   killed during `multi_file`. Resume reran only `multi_file`; the completed
+   attempts were identical. However, the final report showed
+   `interrupted_attempts: []` for a task that had in fact been abandoned and
+   rerun. That provenance gap was fixed in `b5576f1`.
+3. `recovery-verification-20261217` (dirty `30b8fb7`). The run was interrupted
+   after the `multi_file` snapshot was saved as `verification_incomplete` (two
+   provider requests). Resume completed Docker verification with the same
+   attempt ID and still two provider requests, so no provider call was repeated
+   for verification.
+4. `recovery-drill-fixed-20261217` (clean `b5576f1`). The checkpoint poller
+   crashed the run: on Windows, `os.replace` fails with WinError 5 while another
+   process has the target open. The checkpoint kept its previous valid state.
+   This was fixed in `54ad116`.
+
+Artifacts (original checkpoints, partial reports, final reports and execution
+logs) are preserved outside Git in the ignored `.forge/recovery-drill/`
+directory. The final drill is in `drill-54ad116/`, attempt 4 is in
+`crashed-b5576f1-winerror5/`, attempts 2 and 3 are in `actual-*` and
+`verification-*`, and attempt 1 is in `original-*`. The final drill's commands
+were:
+
+```sh
+OLLAMA_MODEL=qwen2.5-coder:1.5b uv run --locked --project backend --extra dev \
+  forge evaluate-coding --live --model ollama \
+  --configuration-id recovery-drill-qwen2.5-coder-1.5b \
+  --provider-timeout 120 --provider-total-budget 300 --verify-container \
+  --container-image forge-backend:latest --run-id recovery-drill-54ad116-20261217 \
+  --task bug_fix --task code_and_tests --task multi_file
+# ... process tree force-killed while multi_file was active ...
+OLLAMA_MODEL=qwen2.5-coder:1.5b uv run --locked --project backend --extra dev \
+  forge evaluate-coding --live --model ollama \
+  --configuration-id recovery-drill-qwen2.5-coder-1.5b \
+  --provider-timeout 120 --provider-total-budget 300 --verify-container \
+  --container-image forge-backend:latest --resume recovery-drill-54ad116-20261217 \
+  --task bug_fix --task code_and_tests --task multi_file \
+  --output final-report.json --human-output final-report.txt
+```
+
+### Recovery edge-case audit (M5.2.1)
+
+| Case | Result | Evidence |
+|---|---|---|
+| SIGTERM / Ctrl+C | Marked `interrupted`; request and snapshot evidence recorded; resumable | `test_sigterm_during_provider_request_records_interruption` (POSIX, hosted Ubuntu), KeyboardInterrupt tests |
+| Abrupt termination | **Defect fixed (`b5576f1`)**: abandoned attempt was not recorded on resume | Real drills 2 and final; `test_abrupt_termination_is_recorded_as_abandoned_attempt_on_resume` (uses `os._exit`) |
+| Provider timeout / retry exhaustion | `provider_failed`, run stops, attempts kept in `task_history` on resume | `test_provider_failure_stops_run_and_resume_preserves_attempts` |
+| Total provider budget exhaustion | `budget_exhausted`, not a completed task | `test_provider_task_budget_exhaustion_is_not_a_completed_task` |
+| Docker verification interruption | Snapshot kept as `verification_incomplete`; re-verified without a provider call | Real drill 3; `test_resume_retries_verification_without_rerunning_provider` |
+| Corrupted checkpoint | Rejected by checksum; nothing merged | `test_live_checkpoint_corruption_and_incompatible_resume_are_rejected` |
+| Incompatible configuration / verifier image | Rejected before any provider call; checkpoint unchanged | `test_resume_rejects_changed_configuration_fields`, `test_resume_rejects_changed_verifier_digest_before_provider_call` |
+| Concurrent resume | Rejected by OS lock; lock released when the owner dies | Real drill 1; lock tests |
+| Atomic checkpoint / partial-report writes | Previous state preserved on failure. **Defect fixed (`54ad116`)**: a concurrent reader crashed Windows runs | Real attempt 4; `test_checkpoint_save_survives_concurrent_reader_on_windows`, `test_checkpoint_replace_retries_sharing_violation_then_fails_safely` |
+| Exported task state | **Defect fixed (`b5576f1`)**: `task_results` labelled `provider_failed` tasks `completed` | `test_report_task_results_keep_checkpoint_state_for_provider_failures` |
+| Partial report without Docker | **Defect fixed (`b5576f1`)**: success always read as 0 | `test_partial_report_uses_agent_outcome_when_container_verification_is_off` |
 
 Deterministic fixture validation (kind 2; no provider, no Docker):
 
@@ -268,12 +372,18 @@ Differences in Forge commit or dirty-tree state are listed separately under
 agent behaviour. Each report's own provenance is kept unchanged.
 
 Partial live JSON reports require the explicit `--common-completed` option.
-Currently that option lists common task IDs and missing tasks, but the reported
-success rates remain each input report's original aggregate rates: it does not
-recalculate scores over the intersection. Its fallback derives IDs from attempts,
-which can include attempts without completed verification. Treat the IDs and
-rates accordingly; do not interpret them as a verified common-task comparison.
-Checkpoint `.partial-report.json` files are rejected even with this option.
+It recalculates each report's metrics over the exact intersection of tasks that
+are completed in every report and, for independent runs, have an independent
+verification outcome. The output includes the common task IDs and every ratio's
+denominator. Tasks whose exported state is `provider_failed` or
+`verification_incomplete` are excluded, and an empty intersection yields
+denominators of 0 (value `null`), not a score. `missing_tasks` is relative to
+each report's own selection. `task_success_rate` in each report entry remains
+that report's whole-run aggregate. The common-task score is only
+`common_completed_task_success_rate` / `common_completed_metrics`. Legacy
+reports without per-task outcomes, including those made before `b5576f1`, are
+rejected rather than presented as a common-task comparison. Checkpoint
+`.partial-report.json` files are rejected even with this option.
 
 ### Environment and providers
 
@@ -437,9 +547,8 @@ and 0–2/9. Single-run scores are therefore noisy, and no ranking finer than
   records `provider_timeout_seconds: null`; the timeout actually applied was
   the fixed 30 s. That recording gap is fixed in `65a3bd8`. Because this report
   has a different timeout from the 120 s Ollama reports,
-  `compare-coding-reports` correctly marks them incompatible. The earlier
-  `7316e19` Gemini report (also 4/9, with one planning failure) is kept in
-- an earlier `7316e19` Gemini run: 4/9, with one planning failure.
+  `compare-coding-reports` correctly marks them incompatible.
+- An earlier `7316e19` Gemini run: 4/9, with one planning failure.
 - OpenRouter `recursive/flint-v1.1:free` (`7316e19`): 0/9,
   because every request timed out.
 - qwen2.5-coder:7b and granite4.1:3b-q4_0 (`5888b0e`, 30 s budget): 2/9 and
@@ -466,6 +575,18 @@ evidence for this stage.
   recorded as a provider timeout; see [M5.1 live provider evidence](#m51-live-provider-evidence).
 - The isolation checks run on Linux/cgroup-v2 runners (CI) and Docker Desktop.
   Other container runtimes are untested.
+- After an abrupt kill, the abandoned attempt's in-flight provider requests and
+  partial snapshot are unrecoverable. Only the fact that it was abandoned is
+  recorded.
+- A hard kill during Docker verification was not drilled. The real
+  verification-interruption drill is not evidence that verifier containers are
+  cleaned up after an uncatchable kill.
+- A crash between creating a new checkpoint file and its first write leaves an
+  empty file. Resume rejects it as corrupt, and a new run ID is needed.
+- `task_counts.interrupted` describes the current state. The interruption
+  history is in `interrupted_attempts`.
+- The recovery drill used a model too small to plan these tasks, so it
+  exercised recovery on failed tasks only.
 
 ## Reproducibility
 
@@ -526,7 +647,7 @@ performance and high run-to-run variance. M5.1 remains incomplete:
   comparable budgets, with failed and incomplete attempts preserved.
 - [ ] OpenRouter or another genuinely available second provider completes the
   same 12-task set under comparable conditions.
-- [ ] Full post-change Ubuntu, Windows, frontend, Docker, and hosted CI evidence
-  is recorded.
+- [x] Full post-change Ubuntu, Windows, frontend, and Docker hosted CI evidence
+  is recorded: run #73 at `30b8fb7`.
 - [ ] Remaining provider/model quality and recovery limitations are addressed
   or explicitly accepted by the M5.1 completion gate.
