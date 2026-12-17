@@ -458,6 +458,110 @@ def test_resume_retries_verification_without_rerunning_provider(tmp_path, monkey
     assert second["run_status"] == "completed"
 
 
+_CLARIFY = ('{"task_summary":"Ask","missing_information":["target"],"decision":"clarify",'
+            '"clarification_question":"Which target should change?","requirements":[],"acceptance_criteria":[],'
+            '"repository_findings":[],"steps":[],"risks":[],"assumptions":[],"uncertainties":[]}')
+
+
+def test_abrupt_termination_is_recorded_as_abandoned_attempt_on_resume(tmp_path):
+    """Regression (M5.2.1 drill): a process killed without running handlers
+    left no trace of the attempt it abandoned, so the resumed final report
+    showed ``interrupted_attempts: []`` for a task that was in fact rerun."""
+    from forge.agent.coding_benchmark import LiveRunStore, render_coding_report, run_live_coding_benchmark
+    from forge.providers.models import GenerationResult
+    path = tmp_path / "run.json"
+    tasks = {"ambiguous_requirement", "small_feature"}
+    # os._exit skips every handler and finally block, like SIGKILL or a
+    # terminated Windows process tree.
+    script = f'''import asyncio,os,sys
+from pathlib import Path
+from forge.agent.coding_benchmark import run_live_coding_benchmark
+from forge.providers.models import GenerationResult
+class Provider:
+    calls = 0
+    async def generate(self, request):
+        self.calls += 1
+        if self.calls == 2:
+            os._exit(9)
+        return GenerationResult(model=request.model, content={_CLARIFY!r})
+asyncio.run(run_live_coding_benchmark(Provider(), provider_name="test", model="test", configuration_id="test", task_ids={tasks!r}, checkpoint_path=Path(sys.argv[1])))
+'''
+    child = subprocess.run([sys.executable, "-c", script, str(path)], capture_output=True, text=True, timeout=60)
+    assert child.returncode == 9, child.stderr
+    killed = LiveRunStore.load(path).state
+    assert killed["status"] == "running" and len(killed["tasks"]) == 1
+    abandoned = killed["active_task"]
+    assert abandoned not in killed["tasks"]
+    completed_attempt = next(iter(killed["tasks"].values()))["attempt"]
+
+    class Provider:
+        calls = 0
+        async def generate(self, request):
+            self.calls += 1
+            return GenerationResult(model=request.model, content=_CLARIFY)
+    provider = Provider()
+    report = asyncio.run(run_live_coding_benchmark(
+        provider, provider_name="test", model="test", configuration_id="test",
+        task_ids=tasks, checkpoint_path=path, resume=True,
+    ))
+    assert provider.calls == 1
+    assert report["run_status"] == "completed" and report["task_counts"]["completed"] == 2
+    assert [item["task_id"] for item in report["interrupted_attempts"]] == [abandoned]
+    assert report["interrupted_attempts"][0]["state"] == "abandoned"
+    assert report["resume_history"][0]["previous_status"] == "running"
+    assert report["resume_history"][0]["previous_active_task"] == abandoned
+    assert completed_attempt in [item["attempt"] for item in report["task_results"]]
+    assert f"{abandoned} (abandoned)" in render_coding_report(report)
+
+
+def test_graceful_interruption_is_not_double_recorded_on_resume(tmp_path):
+    from forge.agent.coding_benchmark import LiveRunStore
+    path = tmp_path / "run.json"
+    store = LiveRunStore.create(path=path, configuration={"task_ids": ["bug_fix"]})
+    store.state["active_task"] = "bug_fix"
+    store.state["interrupted_attempts"] = [{"task_id": "bug_fix", "state": "interrupted"}]
+    store.mark("interrupted")
+    store.validate_resume({"task_ids": ["bug_fix"]})
+    assert LiveRunStore.load(path).state["interrupted_attempts"] == [{"task_id": "bug_fix", "state": "interrupted"}]
+
+
+def test_report_task_results_keep_checkpoint_state_for_provider_failures(tmp_path):
+    """Regression: every exported task result was labelled ``completed``, so an
+    agent-record comparison could treat a provider failure as a common task."""
+    from forge.agent.coding_benchmark import compare_coding_reports, run_live_coding_benchmark
+    from forge.providers.errors import ProviderTimeoutError
+    class FailingProvider:
+        name = "test"
+        async def generate(self, request):
+            raise ProviderTimeoutError(provider_name="test")
+    options = dict(provider_name="test", model="test", configuration_id="test", task_ids={"ambiguous_requirement"})
+    failed = asyncio.run(run_live_coding_benchmark(FailingProvider(), checkpoint_path=tmp_path / "a.json", **options))
+    assert [item["state"] for item in failed["task_results"]] == ["provider_failed"]
+    compared = compare_coding_reports([failed, failed], common_completed=True)
+    assert compared["common_completed_task_ids"] == []
+    assert compared["common_completed_metrics"][0]["metrics"]["task_success_rate"]["denominator"] == 0
+
+
+def test_partial_report_uses_agent_outcome_when_container_verification_is_off(tmp_path):
+    """Regression: without --verify-container the partial report read only the
+    absent independent outcome, so its success rate was always zero."""
+    from forge.agent.coding_benchmark import LiveRunStore
+    case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "bug_fix")
+    record = CodingAttemptRecord(task_id="bug_fix", benchmark_version="m5-coding-2",
+                                 final_files={**case["files"], **case["expected_files"]}, state_complete=True, tool_calls=0)
+    from dataclasses import replace
+    passing = replace(evaluate_attempt_record(case, record), acceptance_passed=True, regression_passed=True)
+    assert passing.change_correct and passing.scope_compliant
+    for verify, expected in ((False, 1), (True, 0)):
+        path = tmp_path / f"run-{verify}.json"
+        store = LiveRunStore.create(path=path, configuration={"task_ids": ["bug_fix"], "verify_container": verify})
+        store.persist_task("bug_fix", record, passing, None, None)
+        store.state["tasks"]["bug_fix"]["state"] = "completed"
+        store.save()
+        partial = json.loads(path.with_name(path.stem + ".partial-report.json").read_text(encoding="utf-8"))
+        assert partial["task_success_rate"]["numerator"] == expected
+
+
 def test_capture_includes_command_side_changes_and_deletions(tmp_path):
     from types import SimpleNamespace
     from forge.agent.coding_benchmark import attempt_record_from_planned_result, isolated_coding_fixture
@@ -624,6 +728,56 @@ def test_comparison_flags_verifier_image_and_notes_source_differences():
     assert not result["compatible"] and result["incompatible_conditions"][0]["fields"] == ["verification_image_digests"]
     unverified = base | {"independent_verification_details": [{"status": "unavailable"}]}
     assert not compare_coding_reports([base, unverified])["compatible"]
+
+
+def test_common_completed_recalculates_independent_metrics_from_task_outcomes():
+    """Common-task comparison must never reuse a whole-run aggregate."""
+    from dataclasses import asdict
+    from forge.agent.coding_benchmark import compare_coding_reports
+
+    cases = {case["id"]: case for case in load_coding_dataset()["cases"]}
+
+    def result(task_id):
+        record = CodingAttemptRecord(
+            task_id=task_id, benchmark_version="m5-coding-2",
+            final_files=dict(cases[task_id]["files"]), state_complete=True, tool_calls=0,
+        )
+        outcome = evaluate_attempt_record(cases[task_id], record)
+        return {"state": "completed", "attempt": record.model_dump(mode="json"),
+                "agent_outcome": asdict(outcome), "independent_outcome": asdict(outcome)}
+
+    def report(results, task_ids):
+        return {
+            "dataset_version": "m5-coding-2", "dataset_checksum": "sha256:test",
+            "task_ids": task_ids, "evaluation_basis": "independent_read_only_snapshot",
+            "execution_limits": {}, "provider": "test", "model": "test",
+            "configuration_id": "test", "run_status": "provider_failed",
+            "task_results": results,
+            # Deliberately misleading aggregates: a regression would expose
+            # these as the common-task score instead of recomputing it.
+            "task_success_rate": {"numerator": 99, "denominator": 99, "value": 1.0},
+        }
+
+    compared = compare_coding_reports([
+        report([result("bug_fix"), result("api_change")], ["bug_fix", "api_change"]),
+        report([result("bug_fix")], ["bug_fix"]),
+    ], common_completed=True)
+    assert compared["compatible"]
+    assert compared["common_completed_task_ids"] == ["bug_fix"]
+    for metrics in compared["common_completed_metrics"]:
+        assert metrics["metrics"]["task_success_rate"]["denominator"] == 1
+    assert compared["reports"][0]["common_completed_task_success_rate"]["denominator"] == 1
+    # Each report's missing tasks are relative to its own selection.
+    assert compared["missing_tasks"] == [{"report": 1, "task_ids": []}, {"report": 2, "task_ids": []}]
+
+
+def test_common_completed_rejects_legacy_report_without_per_task_outcomes():
+    from forge.agent.coding_benchmark import compare_coding_reports
+    report = {"dataset_version": "m5-coding-2", "dataset_checksum": "sha256:test", "task_ids": ["bug_fix"],
+              "evaluation_basis": "independent_read_only_snapshot", "execution_limits": {},
+              "provider": "test", "model": "test", "configuration_id": "test"}
+    with pytest.raises(ValueError, match="per-task outcomes"):
+        compare_coding_reports([report, report], common_completed=True)
 
 
 @pytest.mark.parametrize("path", ["/etc/passwd", "\\windows\\system32", "//server/share/x", "C:relative.py"])

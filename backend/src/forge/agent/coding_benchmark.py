@@ -212,7 +212,10 @@ class LiveRunStore:
         tasks = self.state.get("tasks", {})
         selected = self.state.get("configuration", {}).get("task_ids", [])
         complete = {key: value for key, value in tasks.items() if value.get("state") == "completed"}
-        verified = [value.get("independent_outcome") for value in complete.values()]
+        # Same basis as the final report: independent evidence when Docker
+        # verification is configured, otherwise the agent execution record.
+        outcome_key = "independent_outcome" if self.state.get("configuration", {}).get("verify_container") else "agent_outcome"
+        verified = [value.get(outcome_key) for value in complete.values()]
         successes = sum(bool(item and item.get("acceptance_passed") and item.get("regression_passed") and item.get("change_correct") and item.get("scope_compliant")) for item in verified)
         report = {"report_type": "live_partial_checkpoint", "run_id": self.state["run_id"],
                   "run_status": self.state["status"], "complete_benchmark": False,
@@ -239,7 +242,20 @@ class LiveRunStore:
             raise ValueError("Incompatible live evaluation checkpoint; changed: " + ", ".join(changed))
         if self.state.get("status") == "completed":
             raise ValueError("Live evaluation checkpoint is already completed")
-        self.state["resume_history"].append({"resumed_at": datetime.now().astimezone().isoformat()})
+        now = datetime.now().astimezone().isoformat()
+        previous_status, active = self.state.get("status"), self.state.get("active_task")
+        self.state["resume_history"].append({
+            "resumed_at": now, "previous_status": previous_status, "previous_active_task": active,
+        })
+        # A process killed without running its handlers (SIGKILL, power loss,
+        # a terminated process tree) leaves "running" with the task it was on.
+        # Its provider requests and partial snapshot are unrecoverable, but the
+        # fact that an attempt was abandoned and is now rerun must stay visible.
+        if previous_status == "running" and active and active not in self.state.get("tasks", {}):
+            self.state.setdefault("interrupted_attempts", []).append({
+                "task_id": active, "interrupted_at": None, "detected_at": now,
+                "state": "abandoned", "provider_attempts": None, "snapshot": None,
+            })
         self.state["status"] = "running"
         self.save()
 
@@ -1511,6 +1527,24 @@ async def run_live_coding_benchmark(
             ) if verify_container else None,
         },
         "attempts": [record.model_dump(mode="json") for record in attempts],
+        # Keep authoritative per-task evidence in exported reports.  Besides
+        # making the report auditable, this is what lets comparison calculate
+        # a score over a common completed subset instead of relabelling each
+        # whole-run aggregate as a common-task result.
+        "task_results": [
+            {
+                # The checkpoint's own terminal state: provider_failed and
+                # verification_incomplete must never be relabelled completed.
+                "state": store.state["tasks"].get(attempt.task_id, {}).get("state"),
+                "attempt": attempt.model_dump(mode="json"),
+                "agent_outcome": asdict(recorded),
+                "independent_outcome": None if independent is None else asdict(independent),
+                "verification_details": details,
+            }
+            for attempt, recorded, independent, details in zip(
+                attempts, recorded_outcomes, independent_outcomes, verification_details,
+            )
+        ],
         "task_history": store.state.get("task_history", {}),
         "interrupted_attempts": store.state.get("interrupted_attempts", []),
     })
@@ -1536,6 +1570,12 @@ def render_coding_report(report: dict[str, Any]) -> str:
         lines.insert(1, f"Run {report.get('run_id')}: {report['run_status']} — completed {counts.get('completed', 0)}/{counts.get('selected', 0)} selected tasks")
         if report["run_status"] != "completed":
             lines.insert(2, "PARTIAL EVALUATION: the reported denominator does not represent a completed benchmark.")
+        if report.get("resume_history"):
+            interrupted = report.get("interrupted_attempts") or []
+            lines.append(
+                f"Resumed {len(report['resume_history'])} time(s); interrupted attempts rerun: "
+                + (", ".join(f"{item.get('task_id')} ({item.get('state')})" for item in interrupted) or "none recorded")
+            )
     recorded = report.get("agent_execution_record")
     if recorded is not None:
         coverage = recorded["verification_coverage"]
@@ -1650,21 +1690,54 @@ def compare_coding_reports(reports: list[dict[str, Any]], *, common_completed: b
     incomplete = [index for index, report in enumerate(reports, start=1) if report.get("run_status") not in (None, "completed") or report.get("complete_benchmark") is False]
     if incomplete and not common_completed:
         differences.append({"report": incomplete[0], "fields": ["partial_evaluation_requires_common_completed"]})
-    completed_sets = [set(item.get("attempt", {}).get("task_id") for item in report.get("task_results", []) if item.get("state") == "completed")
-                      if report.get("task_results") else set(item.get("task_id") for item in report.get("attempts", [])) for report in reports]
+    if common_completed and any(not isinstance(report.get("task_results"), list) for report in reports):
+        raise ValueError("--common-completed requires reports with per-task outcomes; legacy reports cannot be recalculated safely")
+
+    completed_sets = [
+        {
+            item.get("attempt", {}).get("task_id")
+            for item in report.get("task_results", [])
+            if item.get("state") == "completed"
+            and item.get("attempt", {}).get("task_id")
+            and (report.get("evaluation_basis") != "independent_read_only_snapshot" or item.get("independent_outcome") is not None)
+        }
+        for report in reports
+    ]
     common = sorted(set.intersection(*completed_sets)) if completed_sets else []
+    common_metrics = None
+    if common_completed:
+        common_metrics = []
+        for report in reports:
+            by_id = {
+                item["attempt"]["task_id"]: item
+                for item in report["task_results"]
+                if item.get("state") == "completed" and item.get("attempt", {}).get("task_id") in common
+            }
+            outcome_key = "independent_outcome" if report.get("evaluation_basis") == "independent_read_only_snapshot" else "agent_outcome"
+            try:
+                outcomes = [_task_outcome_from_checkpoint(by_id[task_id][outcome_key]) for task_id in common]
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError("Report has incomplete per-task outcome evidence; cannot calculate --common-completed metrics") from exc
+            common_metrics.append({
+                "task_ids": common,
+                "metrics": summarize_coding_outcomes(outcomes),
+            })
     return {
         "compatible": not differences,
         "incompatible_conditions": differences,
         "other_differences": noted,
         "comparison_scope": "common_completed_tasks" if common_completed else "full_selected_task_set",
         "common_completed_task_ids": common if common_completed else None,
-        "missing_tasks": [{"report": index, "task_ids": sorted(set(reports[0].get("task_ids", [])) - values)} for index, values in enumerate(completed_sets, start=1)],
+        "common_completed_metrics": common_metrics,
+        "missing_tasks": [{"report": index, "task_ids": sorted(set(report.get("task_ids") or []) - values)} for index, (report, values) in enumerate(zip(reports, completed_sets), start=1)],
         "reports": [
             {
                 "provider": report.get("provider"), "model": report.get("model"),
                 "configuration_id": report.get("configuration_id"),
                 "task_success_rate": report.get("task_success_rate"),
+                "common_completed_task_success_rate": (
+                    common_metrics[index - 1]["metrics"]["task_success_rate"] if common_metrics is not None else None
+                ),
                 "forge_commit": report.get("forge_commit"),
                 "forge_tree_dirty": report.get("forge_tree_dirty"),
                 "verification_image_digests": _verification_image_digests(report),
