@@ -19,14 +19,17 @@ This is hosted-CI evidence only. It does not establish live model availability,
 provider success, coding quality, or a real interruption-and-resume drill.
 Docker CI also does not replace independent live snapshot verification.
 
-Run #73 predates the M5.2.1 recovery fixes (`b5576f1`, `54ad116`); those
-commits have hosted evidence only once their own Actions run passes.
+Run **#76**
+([49997048537](https://github.com/Rufidatul726/forge/actions/runs/49997048537))
+passed at commit `6506bee`, which includes the M5.2.1 recovery fixes
+(`b5576f1`, `54ad116`). All four jobs passed: Ubuntu backend, Windows backend,
+frontend, and `docker-integration`.
 
 ## Evidence categories
 
 | Category | What it shows | Current record |
 |---|---|---|
-| Hosted CI | Code builds and tests pass on GitHub-hosted Ubuntu, Windows, frontend, and Docker jobs | Run #73 at `30b8fb7` (all four jobs) |
+| Hosted CI | Code builds and tests pass on GitHub-hosted Ubuntu, Windows, frontend, and Docker jobs | Run #73 at `30b8fb7` and run #76 at `6506bee` (all four jobs each) |
 | Local tests | The same suites on a developer machine; not hosted evidence | Windows backend at `54ad116`: 653 passed, 10 skipped |
 | Real provider runs | What a real model did through Forge, including recovery | [M5.2.1 recovery drill](#m521-real-recovery-drill-2026-12-17-local-not-hosted-ci) (local Ollama) and the live results below |
 
