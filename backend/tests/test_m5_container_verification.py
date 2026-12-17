@@ -307,3 +307,96 @@ def test_process_limit_contains_a_fork_storm(evaluate):
 def test_unavailable_image_is_reported():
     with pytest.raises(RuntimeError, match="container image"):
         verify_attempt_in_container(_record(), base_image="forge-m5-image-that-does-not-exist:never")
+
+
+OWNER = "0123456789abcdef0123456789abcdef"
+
+
+def test_owner_label_is_applied_to_every_verifier_resource(monkeypatch):
+    fake = FakeDocker(monkeypatch)
+    verify_attempt_in_container(_record(), owner_label=OWNER)
+    label = f"forge.m5.owner={OWNER}"
+    create = next(call for call in fake.calls if call[1] == "create")
+    commit = next(call for call in fake.calls if call[1] == "commit")
+    assert create[create.index("--label") + 1] == label
+    assert f"LABEL {label}" in commit
+    for argv in fake.runs():
+        assert argv[argv.index("--label") + 1] == label
+
+
+def test_invalid_owner_label_is_rejected_before_docker(monkeypatch):
+    fake = FakeDocker(monkeypatch)
+    with pytest.raises(ValueError, match="owner label"):
+        verify_attempt_in_container(_record(), owner_label="x; rm -rf /")
+    assert fake.calls == []
+
+
+def test_reclaim_removes_only_resources_listed_for_the_owner_label(monkeypatch):
+    from forge.agent.coding_benchmark import reclaim_verifier_resources
+    calls = []
+    def run(argv, **kwargs):
+        calls.append(list(argv))
+        if argv[:2] == ["docker", "ps"]:
+            return SimpleNamespace(returncode=0, stdout="c1\nc2\n", stderr="")
+        if argv[:2] == ["docker", "images"]:
+            return SimpleNamespace(returncode=0, stdout="i1\ni1\n", stderr="")
+        return SimpleNamespace(returncode=1 if argv[-1] == "c2" else 0, stdout="", stderr="")
+    monkeypatch.setattr(coding_benchmark.subprocess, "run", run)
+    result = reclaim_verifier_resources(OWNER)
+    assert all(f"label=forge.m5.owner={OWNER}" in call for call in calls if call[1] in {"ps", "images"})
+    assert [call[-1] for call in calls if "-f" in call and call[1] in {"rm", "image"}] == ["c1", "c2", "i1"]
+    assert result["containers"] == 1 and result["images"] == 1 and len(result["errors"]) == 1
+
+
+def test_reclaim_reports_unavailable_docker_without_raising(monkeypatch):
+    from forge.agent.coding_benchmark import reclaim_verifier_resources
+    FakeDocker(monkeypatch, missing=True)
+    result = reclaim_verifier_resources(OWNER)
+    assert result["containers"] == 0 and result["errors"][0]["error"] == "FileNotFoundError"
+
+
+@docker
+def test_hard_kill_during_verification_is_reclaimed_by_owner_label(tmp_path):
+    """A SIGKILLed verifier leaves labelled resources; reclaim removes them."""
+    import sys
+    import time
+    from forge.agent.coding_benchmark import reclaim_verifier_resources
+    owner = "fedcba9876543210fedcba9876543210"
+    selector = f"label=forge.m5.owner={owner}"
+    script = f'''
+import sys
+from forge.agent import coding_benchmark
+from forge.agent.coding_benchmark import CodingAttemptRecord, load_coding_dataset, verify_attempt_in_container
+dataset = load_coding_dataset()
+case = {{"id": "sleepy", "files": {{"app.py": "x = 1\\n"}}, "expected_files": {{"app.py": "x = 1\\n"}},
+        "allowed_modifications": [], "forbidden_modifications": [], "supported_claims": [], "tool_budget": 1,
+        "acceptance_commands": [["{{python}}", "-c", "import time; time.sleep(120)"]], "regression_commands": []}}
+coding_benchmark._load_dataset_for_version = lambda version: {{**dataset, "cases": [case]}}
+record = CodingAttemptRecord(task_id="sleepy", benchmark_version=dataset["version"], final_files=case["files"], state_complete=True, tool_calls=0)
+verify_attempt_in_container(record, timeout_seconds=150, owner_label="{owner}")
+'''
+    child = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 120
+        running = ""
+        while time.monotonic() < deadline and child.poll() is None:
+            running = subprocess.run(["docker", "ps", "-q", "--filter", selector, "--filter", "name=forge-m5-check-"],
+                                     capture_output=True, text=True, check=True).stdout.strip()
+            if running:
+                break
+            time.sleep(0.5)
+        assert running, child.stderr.read() if child.poll() is not None else "check container never started"
+        child.kill()
+        child.wait(timeout=30)
+        # Nothing ran the verifier's cleanup: labelled resources are left behind.
+        assert subprocess.run(["docker", "ps", "-aq", "--filter", selector], capture_output=True, text=True, check=True).stdout.strip()
+        assert subprocess.run(["docker", "images", "-q", "--filter", selector], capture_output=True, text=True, check=True).stdout.strip()
+        result = reclaim_verifier_resources(owner)
+        assert result["errors"] == [] and result["containers"] >= 2 and result["images"] == 1
+        assert not subprocess.run(["docker", "ps", "-aq", "--filter", selector], capture_output=True, text=True, check=True).stdout.strip()
+        assert not subprocess.run(["docker", "images", "-q", "--filter", selector], capture_output=True, text=True, check=True).stdout.strip()
+        _assert_no_leftovers()
+    finally:
+        if child.poll() is None:
+            child.kill()
+        reclaim_verifier_resources(owner)

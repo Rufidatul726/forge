@@ -137,6 +137,12 @@ def _live_run_guard(function):
             path = LiveRunStore.default_path(uuid4().hex)
             kwargs["checkpoint_path"] = path
         with _live_run_lock(path):
+            if path.exists() and path.stat().st_size == 0:
+                # Created but never written (crash during non-link creation).
+                # Holding the lock, an empty file holds no evidence to lose.
+                if kwargs.get("resume"):
+                    raise ValueError(f"Checkpoint was never initialized: {path}; start the run again with the same --run-id")
+                path.unlink()
             if not kwargs.get("resume") and path.exists():
                 raise ValueError(f"Checkpoint already exists: {path}; use --resume or a new run ID")
             previous_update = None
@@ -186,18 +192,35 @@ class LiveRunStore:
     @classmethod
     def create(cls, *, path: Path, configuration: dict[str, Any], run_id: str | None = None) -> "LiveRunStore":
         path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError as exc:
-            raise ValueError(f"Checkpoint already exists: {path}; use --resume or a new run ID") from exc
-        os.close(descriptor)
+        if path.exists():
+            raise ValueError(f"Checkpoint already exists: {path}; use --resume or a new run ID")
         now = datetime.now().astimezone().isoformat()
         state = {"schema_version": LIVE_RUN_SCHEMA, "run_id": run_id or uuid4().hex,
                  "status": "running", "created_at": now, "updated_at": now,
                  "forge_commit": _forge_commit(), "forge_tree_dirty": _forge_tree_dirty(),
                  "resume_history": [], "configuration": configuration, "tasks": {}}
         store = cls(path, state)
-        store.save()
+        # Publish the complete first checkpoint with a no-overwrite hard link:
+        # the path appears only with valid, checksummed content, so a crash
+        # can never leave an empty or partial checkpoint behind.
+        temporary = store._write_temporary()
+        try:
+            try:
+                os.link(temporary, path)
+            except FileExistsError as exc:
+                raise ValueError(f"Checkpoint already exists: {path}; use --resume or a new run ID") from exc
+            except OSError:
+                # No hard links on this filesystem: reserve the name exclusively,
+                # then replace. A crash in between leaves an empty file, which
+                # a new run with the same ID safely reclaims (see the guard).
+                try:
+                    os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+                except FileExistsError as exc:
+                    raise ValueError(f"Checkpoint already exists: {path}; use --resume or a new run ID") from exc
+                _atomic_replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        store.write_partial_report()
         return store
 
     @classmethod
@@ -212,7 +235,8 @@ class LiveRunStore:
         state["integrity_sha256"] = saved
         return cls(path, state)
 
-    def save(self) -> None:
+    def _write_temporary(self) -> Path:
+        """Write the checksummed state to a flushed sibling temporary file."""
         self.state["updated_at"] = datetime.now().astimezone().isoformat()
         payload = dict(self.state)
         payload.pop("integrity_sha256", None)
@@ -224,6 +248,14 @@ class LiveRunStore:
                 json.dump(payload, handle, sort_keys=True, indent=2)
                 handle.flush()
                 os.fsync(handle.fileno())
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+        return temporary
+
+    def save(self) -> None:
+        temporary = self._write_temporary()
+        try:
             _atomic_replace(temporary, self.path)
         finally:
             if temporary.exists():
@@ -247,6 +279,7 @@ class LiveRunStore:
                   "task_success_rate": _ratio(successes, len(complete)),
                   "verification_incomplete": [key for key, value in tasks.items() if value.get("state") == "verification_incomplete"],
                   "active_task": self.state.get("active_task"),
+                  "in_progress": self.state.get("in_progress"),
                   "resume_history": self.state.get("resume_history", []), "tasks": tasks}
         target = self.path.with_name(self.path.stem + ".partial-report.json")
         temporary = target.with_name(target.name + ".tmp-" + uuid4().hex)
@@ -274,10 +307,17 @@ class LiveRunStore:
         # a terminated process tree) leaves "running" with the task it was on.
         # Its provider requests and partial snapshot are unrecoverable, but the
         # fact that an attempt was abandoned and is now rerun must stay visible.
+        # Provider evidence for the abandoned task was persisted as it happened
+        # (``in_progress``); only a partial fixture snapshot is unrecoverable.
+        progress = self.state.pop("in_progress", None)
         if previous_status == "running" and active and active not in self.state.get("tasks", {}):
+            matching = progress if isinstance(progress, dict) and progress.get("task_id") == active else {}
             self.state.setdefault("interrupted_attempts", []).append({
                 "task_id": active, "interrupted_at": None, "detected_at": now,
-                "state": "abandoned", "provider_attempts": None, "snapshot": None,
+                "state": "abandoned", "started_at": matching.get("started_at"),
+                "provider_attempts": matching.get("provider_attempts"),
+                "request_in_flight": matching.get("request_in_flight"),
+                "snapshot": None,
             })
         self.state["status"] = "running"
         self.save()
@@ -286,12 +326,36 @@ class LiveRunStore:
                      independent: TaskOutcome | None, details: dict[str, Any] | None) -> None:
         if task_id in self.state["tasks"]:
             raise ValueError(f"Checkpoint already contains terminal task {task_id}")
+        # The attempt record now carries the provider evidence durably.
+        self.state.pop("in_progress", None)
         self.state["tasks"][task_id] = {
             "state": "verification_incomplete" if self.state["configuration"].get("verify_container") and independent is None else "completed", "completed_at": datetime.now().astimezone().isoformat(),
             "attempt": record.model_dump(mode="json"), "agent_outcome": asdict(recorded),
             "independent_outcome": None if independent is None else asdict(independent),
             "verification_details": details,
         }
+        self.save()
+
+    def begin_task(self, task_id: str) -> None:
+        self.state["active_task"] = task_id
+        self.state["in_progress"] = {
+            "task_id": task_id, "started_at": datetime.now().astimezone().isoformat(),
+            "provider_attempts": [], "request_in_flight": None,
+        }
+        self.save()
+
+    def observe_provider(self, kind: str, entry: dict[str, Any]) -> None:
+        """Persist provider evidence as it happens (AgentService observer)."""
+        progress = self.state.get("in_progress")
+        if not isinstance(progress, dict):
+            return
+        if kind == "request_started":
+            progress["request_in_flight"] = entry
+        elif kind == "attempt_recorded":
+            progress["provider_attempts"].append(entry)
+            progress["request_in_flight"] = None
+        else:
+            return
         self.save()
 
     def mark(self, status: str) -> None:
@@ -452,6 +516,9 @@ class CodingAttemptRecord(BaseModel):
     state_complete: bool = False
     commands: list[AttemptCommandRecord] = Field(default_factory=list)
     plan_steps: list[dict[str, Any]] = Field(default_factory=list)
+    # Corrections Forge applied to the provider's plan metadata. A plan that
+    # needed them is not evidence that the model planned correctly unaided.
+    plan_normalizations: list[str] = Field(default_factory=list)
     completion_claim: bool = False
     claims: list[str] = Field(default_factory=list)
     tool_calls: int = Field(ge=0)
@@ -853,10 +920,50 @@ def _bounded_process(argv: list[str], *, timeout: float, cwd: Path | None = None
     return process.returncode, timed_out, *(buffer.decode("utf-8", errors="replace") for buffer in buffers)
 
 
+VERIFIER_OWNER_LABEL = "forge.m5.owner"
+
+
+def verifier_owner_label(checkpoint_path: Path) -> str:
+    """Stable per-run label: one checkpoint path owns one set of resources."""
+    return hashlib.sha256(str(checkpoint_path.resolve()).encode("utf-8")).hexdigest()[:32]
+
+
+def reclaim_verifier_resources(owner_label: str) -> dict[str, Any]:
+    """Remove containers and snapshot images left by a killed run.
+
+    Only resources carrying this run's owner label are touched, so another
+    concurrent evaluation's verifier resources are never removed. The caller
+    must hold the run lock. Failures are reported, not raised: a leftover
+    resource must not prevent resuming the evaluation.
+    """
+    if not re.fullmatch(r"[0-9a-f]{16,64}", owner_label):
+        raise ValueError("Invalid verifier owner label")
+    selector = f"label={VERIFIER_OWNER_LABEL}={owner_label}"
+    result: dict[str, Any] = {"containers": 0, "images": 0, "errors": []}
+    for kind, list_argv, remove_argv in (
+        ("containers", ["docker", "ps", "-aq", "--filter", selector], ["docker", "rm", "-f"]),
+        ("images", ["docker", "images", "-q", "--filter", selector], ["docker", "image", "rm", "-f"]),
+    ):
+        try:
+            listed = subprocess.run(list_argv, capture_output=True, text=True, timeout=30, check=False)
+            ids = sorted(set(listed.stdout.split())) if listed.returncode == 0 else []
+            if listed.returncode != 0:
+                result["errors"].append({"argv": list_argv[:3], "exit_code": listed.returncode})
+            for identifier in ids:
+                removed = subprocess.run([*remove_argv, identifier], capture_output=True, text=True, timeout=30, check=False)
+                if removed.returncode == 0:
+                    result[kind] += 1
+                else:
+                    result["errors"].append({"argv": remove_argv, "exit_code": removed.returncode})
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            result["errors"].append({"argv": list_argv[:3], "error": type(exc).__name__})
+    return result
+
+
 def verify_attempt_in_container(
     record: CodingAttemptRecord, *, base_image: str = "forge-backend:latest",
     timeout_seconds: float = CONTAINER_TIMEOUT_SECONDS, return_metadata: bool = False,
-    on_image_inspected: Any = None,
+    on_image_inspected: Any = None, owner_label: str | None = None,
 ) -> TaskOutcome | tuple[TaskOutcome, dict[str, Any]]:
     """Independently verify a complete text snapshot using trusted task commands.
 
@@ -875,6 +982,11 @@ def verify_attempt_in_container(
         raise ValueError("Invalid container timeout")
     if not re.fullmatch(r"[a-z0-9][a-z0-9._/-]*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]*)?", base_image):
         raise ValueError("Invalid local image name")
+    if owner_label is not None and not re.fullmatch(r"[0-9a-f]{16,64}", owner_label):
+        raise ValueError("Invalid verifier owner label")
+    # Every container and snapshot image carries the owner label so a later
+    # process can reclaim resources left by a run that was killed mid-check.
+    label_args = ["--label", f"{VERIFIER_OWNER_LABEL}={owner_label}"] if owner_label else []
     # Reject unsafe snapshot data before any Docker call is made.
     for path in record.final_files:
         _safe_relative_path(path)
@@ -932,9 +1044,11 @@ def verify_attempt_in_container(
             _write_fixture_file(snapshot, path, content)
         try:
             for argv in (
-                ["docker", "create", "--name", staging_name, "--pull=never", "--network=none", image_id],
+                ["docker", "create", "--name", staging_name, *label_args, "--pull=never", "--network=none", image_id],
                 ["docker", "cp", str(snapshot), f"{staging_name}:/fixture"],
-                ["docker", "commit", "--change", "WORKDIR /fixture", staging_name, image_tag],
+                ["docker", "commit", "--change", "WORKDIR /fixture",
+                 *(["--change", f"LABEL {VERIFIER_OWNER_LABEL}={owner_label}"] if owner_label else []),
+                 staging_name, image_tag],
             ):
                 code, timed_out, _, _ = _bounded_process(argv, timeout=120)
                 if code != 0 or timed_out:
@@ -943,7 +1057,7 @@ def verify_attempt_in_container(
                 outcomes = []
                 for command in case[f"{kind}_commands"]:
                     name = "forge-m5-check-" + uuid4().hex
-                    argv = ["docker", "run", "--name", name, "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user", "65534:65534", "--pids-limit", "64", "--memory", "256m", "--cpus", "1", "--env", "PYTHONDONTWRITEBYTECODE=1", "--entrypoint", "python", image_tag, *command[1:]]
+                    argv = ["docker", "run", "--name", name, *label_args, "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user", "65534:65534", "--pids-limit", "64", "--memory", "256m", "--cpus", "1", "--env", "PYTHONDONTWRITEBYTECODE=1", "--entrypoint", "python", image_tag, *command[1:]]
                     try:
                         code, timed_out, stdout, stderr = _bounded_process(argv, timeout=timeout_seconds)
                         status = "timed_out" if timed_out else "passed" if code == 0 else "failed"
@@ -1099,6 +1213,12 @@ def live_evaluation_metrics(
     return {
         "agent_behavior": {
             "planning_success_rate": _ratio(sum(stop not in _PLANNING_FAILURE_STOPS for stop in stops), total),
+            # Of the plans that passed validation, how many only did so after
+            # Forge corrected their metadata (see plan_normalizations).
+            "plans_with_forge_corrections": _ratio(
+                sum(bool(attempt.plan_normalizations) for attempt, stop in zip(attempts, stops) if stop not in _PLANNING_FAILURE_STOPS),
+                sum(stop not in _PLANNING_FAILURE_STOPS for stop in stops),
+            ),
             "clarification_decision_rate": _ratio(sum(asked), total),
             # Quality proxy: whether the planner asked exactly when the task
             # has no implementable change. The question text itself is in each
@@ -1257,6 +1377,13 @@ async def run_live_coding_benchmark(
                 if inspected.returncode != 0 or digests != {inspected.stdout.strip()}:
                     raise ValueError("Incompatible verifier image digest; restore the original image or start a new run")
         store.validate_resume(configuration)
+        if verify_container:
+            # Holding the run lock: anything carrying this run's label was left
+            # by a killed predecessor, never by a live verification.
+            store.state["resume_history"][-1]["reclaimed_verifier_resources"] = reclaim_verifier_resources(
+                verifier_owner_label(store.path)
+            )
+            store.save()
     else:
         generated_run_id = uuid4().hex
         store = LiveRunStore.create(path=checkpoint_path or LiveRunStore.default_path(generated_run_id), configuration=configuration,
@@ -1297,6 +1424,7 @@ async def run_live_coding_benchmark(
                     store.save()
             outcome, details = verify_attempt_in_container(
                 record, base_image=container_image, return_metadata=True, on_image_inspected=pin_image,
+                owner_label=verifier_owner_label(store.path),
             )
             digest = details.get("image_digest")
             prior = store.state.get("verifier_image_digest")
@@ -1370,14 +1498,14 @@ async def run_live_coding_benchmark(
             continue
         if saved:
             continue
-        store.state["active_task"] = case["id"]
-        store.save()
+        store.begin_task(case["id"])
         with isolated_coding_fixture(case["id"]) as fixture:
             service = AgentService(
                 fixture.root,
                 provider,
                 provider_total_budget_seconds=provider_total_budget_seconds,
                 provider_request_timeout_seconds=provider_timeout_seconds,
+                provider_observer=lambda kind, entry: store.observe_provider(kind, entry | {"configuration": configuration_id}),
             )
             request = AgentTaskRequest(model=model, messages=[ChatMessage(role="user", content=case["request"])])
             started = time.monotonic()
@@ -1389,6 +1517,7 @@ async def run_live_coding_benchmark(
                     "provider_attempts": [item.model_dump(mode="json") for item in provider_attempt_records(service)],
                     "snapshot": _benchmark_state(fixture.root),
                 })
+                store.state.pop("in_progress", None)
                 store.mark(status)
             try:
                 preparation = await service.prepare_implementation_plan(request)
@@ -1472,6 +1601,8 @@ async def run_live_coding_benchmark(
                         clarification_requested=False, stop_reason="provider_failed",
                         elapsed_ms=(time.monotonic() - started) * 1000,
                     )
+            if preparation.normalizations:
+                record = record.model_copy(update={"plan_normalizations": list(preparation.normalizations)})
             finish_record(case, record)
             if record.stop_reason == "provider_failed":
                 provider_stop = "budget_exhausted" if service._provider_deadline is not None and time.monotonic() >= service._provider_deadline else "provider_failed"
@@ -1507,7 +1638,13 @@ async def run_live_coding_benchmark(
         "run_status": provider_stop or ("completed" if len(completed_cases) == len(cases) else "verification_incomplete"),
         "checkpoint_path": str(store.path),
         "resume_history": store.state["resume_history"],
-        "task_counts": {"selected": len(cases), "completed": len(completed_cases), "pending": len(cases) - len(completed_cases), "interrupted": 0, "failed": sum(item is None or not item.successful for item in (independent_outcomes if verify_container else recorded_outcomes))},
+        "task_counts": {"selected": len(cases), "completed": len(completed_cases), "pending": len(cases) - len(completed_cases),
+                        # Attempts lost to interruptions over the run's life (each
+                        # was rerun or is still pending); details in interrupted_attempts.
+                        "interrupted": len(store.state.get("interrupted_attempts", [])),
+                        "verification_incomplete": sum(entry.get("state") == "verification_incomplete" for entry in store.state["tasks"].values()),
+                        "resumes": len(store.state["resume_history"]),
+                        "failed": sum(item is None or not item.successful for item in (independent_outcomes if verify_container else recorded_outcomes))},
         "dataset_version": dataset["version"],
         "provider": provider_name,
         "model": model,
@@ -1631,6 +1768,8 @@ def render_coding_report(report: dict[str, Any]) -> str:
             f"{fraction(behavior['clarification_decision_rate'])} (underspecified tasks asked: "
             f"{fraction(behavior['clarification_on_underspecified_tasks'])}, implementation tasks asked: "
             f"{fraction(behavior['unwarranted_clarification_on_implementation_tasks'])})"
+            + (f"; plans needing Forge corrections: {fraction(behavior['plans_with_forge_corrections'])}"
+               if behavior.get("plans_with_forge_corrections") else "")
         )
         lines.append(
             f"Completion-claim accuracy: {fraction(behavior['completion_claim_accuracy'])}; false completion claims: "

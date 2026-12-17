@@ -3,6 +3,7 @@ import re
 import asyncio
 import random
 import time
+from datetime import datetime
 from difflib import get_close_matches
 from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
@@ -140,6 +141,7 @@ class AgentService:
         max_provider_attempts: int = 3,
         provider_total_budget_seconds: float | None = None,
         provider_request_timeout_seconds: float | None = None,
+        provider_observer: Callable[[str, dict[str, Any]], None] | None = None,
     ) -> None:
         self._workspace = Workspace(workspace_root)
         self._provider = provider
@@ -158,6 +160,16 @@ class AgentService:
         self._provider_request_timeout_seconds = provider_request_timeout_seconds
         self._provider_deadline: float | None = None
         self.provider_attempts: list[dict[str, Any]] = []
+        # Optional durable-evidence hook: called with ("request_started", ...)
+        # before each provider request and ("attempt_recorded", entry) after
+        # each attempt is appended, so a caller can persist evidence that
+        # would otherwise be lost if the process is killed mid-task.
+        self._provider_observer = provider_observer
+
+    def _record_provider_attempt(self, entry: dict[str, Any]) -> None:
+        self.provider_attempts.append(entry)
+        if self._provider_observer is not None:
+            self._provider_observer("attempt_recorded", dict(entry))
 
     async def _generate_with_retry(self, request: GenerationRequest) -> ProviderResponse:
         """Retry only transient provider failures under a total time budget."""
@@ -178,6 +190,12 @@ class AgentService:
                     if remaining <= 0:
                         raise ProviderTimeoutError(provider_name=getattr(self._provider, "name", None))
                     timeout = min(timeout, remaining) if timeout is not None else remaining
+                if self._provider_observer is not None:
+                    self._provider_observer("request_started", {
+                        "attempt": attempt_index, "model": request.model,
+                        "provider": getattr(self._provider, "name", "unknown"),
+                        "started_at": datetime.now().astimezone().isoformat(),
+                    })
                 generation = self._provider.generate(request)
                 response = (
                     await asyncio.wait_for(generation, timeout=timeout)
@@ -185,7 +203,7 @@ class AgentService:
                     else await generation
                 )
             except asyncio.CancelledError:
-                self.provider_attempts.append({
+                self._record_provider_attempt({
                     "attempt": attempt_index, "category": "cancelled",
                     "provider": getattr(self._provider, "name", "unknown"),
                     "model": request.model, "configuration": None,
@@ -204,7 +222,7 @@ class AgentService:
                 failure = exc
             if failure is not None:
                 elapsed = (time.monotonic() - attempt_started) * 1000
-                self.provider_attempts.append({
+                self._record_provider_attempt({
                     "attempt": attempt_index,
                     "category": failure.category,
                     "provider": getattr(self._provider, "name", "unknown"),
@@ -230,7 +248,7 @@ class AgentService:
                 retry_count += 1
                 continue
             elapsed = (time.monotonic() - attempt_started) * 1000
-            self.provider_attempts.append({
+            self._record_provider_attempt({
                 "attempt": attempt_index,
                 "category": "success",
                 "provider": getattr(self._provider, "name", "unknown"),
@@ -334,6 +352,7 @@ class AgentService:
             else:
                 try:
                     plan = parse_implementation_plan(response.content, observed_paths, observed_symbols, require_decision=True)
+                    normalizations = plan.normalize_safe_planner_metadata(symbols_by_path)
                     plan.resolve_criterion_ids()
                     plan.validate_criterion_ownership()
                     plan.resolve_verification_candidates(verification_candidates)
@@ -367,6 +386,7 @@ class AgentService:
                         observed_symbols=observed_symbols,
                         errors=errors,
                         repaired=attempt == 1,
+                        normalizations=normalizations,
                         verification_candidates=verification_candidates,
                     )
                 except PlanValidationError as exc:

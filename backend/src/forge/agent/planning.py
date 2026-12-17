@@ -478,6 +478,50 @@ class ImplementationPlan(BaseModel):
             )
         return self
 
+    def normalize_safe_planner_metadata(
+        self, symbols_by_path: Mapping[str, Iterable[str]],
+    ) -> list[str]:
+        """Correct non-executable annotation mistakes and report every change.
+
+        ``symbols`` and criterion ownership describe a plan; neither grants a
+        file write or command.  Small local models can name a symbol that exists
+        in a different supplied file than the step's paths, or omit a generated
+        criterion from the sole write step.  Dropping the former and completing
+        the latter for a single-write plan preserves the provider's paths and
+        all executable boundaries.  Ambiguous multi-write plans are left for
+        the normal repair/validation path.
+
+        The corrections are returned, never applied silently: callers show
+        them to the person approving the plan and record them as evidence, so
+        a corrected plan is distinguishable from one the model got right.
+        """
+        notes: list[str] = []
+        for step in self.steps:
+            if not step.paths or not step.symbols:
+                continue
+            available = set().union(*(set(symbols_by_path.get(path, ())) for path in step.paths))
+            dropped = [symbol for symbol in step.symbols if symbol not in available]
+            if dropped:
+                step.symbols = [symbol for symbol in step.symbols if symbol in available]
+                notes.append(
+                    f"{step.id}: removed symbol(s) not present in its paths "
+                    f"({', '.join(step.paths)}): {', '.join(dropped)}"
+                )
+
+        if self.needs_clarification:
+            return notes
+        write_steps = [step for step in self.steps if step.paths]
+        if len(write_steps) != 1:
+            return notes
+        owner = write_steps[0]
+        valid_ids = [f"criterion-{index}" for index in range(1, len(self.acceptance_criteria) + 1)]
+        owned = {criterion_id for step in self.steps for criterion_id in step.criterion_ids}
+        added = [criterion_id for criterion_id in valid_ids if criterion_id not in owned]
+        if added:
+            owner.criterion_ids.extend(added)
+            notes.append(f"{owner.id}: assigned unowned acceptance criteria to the only write step: {', '.join(added)}")
+        return notes
+
     def validate_repository_facts(
         self,
         observed_paths: Iterable[str],
@@ -529,6 +573,9 @@ class PlanPreparationResult(BaseModel):
     observed_symbols: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
     repaired: bool = False
+    # Forge-applied corrections to the provider's plan metadata (see
+    # ImplementationPlan.normalize_safe_planner_metadata); empty when none.
+    normalizations: list[str] = Field(default_factory=list)
     verification_candidates: list[VerificationCandidate] = Field(default_factory=list)
 
 

@@ -324,6 +324,8 @@ def main(
                     console.print_json(prepared.plan.model_dump_json(indent=2))
                     if prepared.verification_candidates:
                         console.print(Panel(Text(json.dumps([item.model_dump() for item in prepared.verification_candidates], indent=2)), title="Suggested checks (not run)"))
+                    if prepared.normalizations:
+                        console.print(Panel(Text("\n".join(prepared.normalizations)), title="Forge corrected the plan's metadata (not the model's own output)", border_style="yellow"))
                     if not typer.confirm("Use this plan for the agent task?", default=False):
                         console.print("Plan declined; no execution was started.")
                         return
@@ -448,6 +450,7 @@ def main(
                         "preparation": {
                             "validated": True,
                             "repaired": preparation.repaired,
+                            "normalizations": preparation.normalizations,
                             "errors": preparation.errors,
                             "duration_seconds": planning_seconds,
                         },
@@ -1238,6 +1241,8 @@ def plan_command(
         console.print(Panel(Text(json.dumps([item.model_dump() for item in prepared.verification_candidates], indent=2)), title="Suggested checks (not run)"))
     if prepared.repaired:
         console.print("[dim]The initial plan was rejected and corrected once.[/]")
+    if prepared.normalizations:
+        console.print(Panel(Text("\n".join(prepared.normalizations)), title="Forge corrected the plan's metadata (not the model's own output)", border_style="yellow"))
     console.print("[dim]This plan is advisory; it does not authorize file writes or commands.[/]")
 
 

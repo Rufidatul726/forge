@@ -142,6 +142,62 @@ def test_plan_resolves_criterion_ids_to_exact_top_level_text():
     assert plan.steps[0].criterion_ids == []
 
 
+def test_safe_planner_metadata_normalization_keeps_execution_boundaries_intact():
+    """A local model's stale optional symbol must not discard a safe plan."""
+    plan = ImplementationPlan.model_validate({
+        "task_summary": "Update greeting.", "missing_information": [], "decision": "proceed",
+        "clarification_question": "", "requirements": [],
+        "acceptance_criteria": ["Greeting changes.", "Existing test still passes."],
+        "repository_findings": [],
+        "steps": [{
+            "id": "step-1", "summary": "Update greeting.", "paths": ["app.py"],
+            "symbols": ["greet", "unrelated"], "depends_on": [],
+            "criterion_ids": ["criterion-1"], "verification": [], "verification_commands": [],
+        }],
+        "risks": [], "assumptions": [], "uncertainties": [],
+    })
+
+    notes = plan.normalize_safe_planner_metadata({"app.py": {"greet"}})
+
+    assert plan.steps[0].symbols == ["greet"]
+    assert plan.steps[0].criterion_ids == ["criterion-1", "criterion-2"]
+    plan.resolve_criterion_ids().validate_criterion_ownership()
+    # Every correction is reported; nothing is changed silently.
+    assert len(notes) == 2
+    assert "unrelated" in notes[0] and "app.py" in notes[0]
+    assert "criterion-2" in notes[1]
+
+
+def test_safe_planner_metadata_normalization_reports_nothing_for_a_correct_plan():
+    plan = ImplementationPlan.model_validate({
+        "task_summary": "Update greeting.", "missing_information": [], "decision": "proceed",
+        "clarification_question": "", "requirements": [], "acceptance_criteria": ["Greeting changes."],
+        "repository_findings": [],
+        "steps": [{"id": "step-1", "summary": "Update greeting.", "paths": ["app.py"], "symbols": ["greet"],
+                   "depends_on": [], "criterion_ids": ["criterion-1"], "verification": [], "verification_commands": []}],
+        "risks": [], "assumptions": [], "uncertainties": [],
+    })
+    assert plan.normalize_safe_planner_metadata({"app.py": {"greet"}}) == []
+
+
+def test_safe_planner_metadata_normalization_leaves_multi_write_ownership_to_validation():
+    plan = ImplementationPlan.model_validate({
+        "task_summary": "Two files.", "missing_information": [], "decision": "proceed",
+        "clarification_question": "", "requirements": [], "acceptance_criteria": ["A.", "B."],
+        "repository_findings": [],
+        "steps": [
+            {"id": "step-1", "summary": "A.", "paths": ["a.py"], "symbols": [], "depends_on": [],
+             "criterion_ids": ["criterion-1"], "verification": [], "verification_commands": []},
+            {"id": "step-2", "summary": "B.", "paths": ["b.py"], "symbols": [], "depends_on": [],
+             "criterion_ids": [], "verification": [], "verification_commands": []},
+        ],
+        "risks": [], "assumptions": [], "uncertainties": [],
+    })
+    assert plan.normalize_safe_planner_metadata({}) == []
+    with pytest.raises(PlanValidationError, match="not owned"):
+        plan.resolve_criterion_ids().validate_criterion_ownership()
+
+
 def test_plan_rejects_verification_criterion_id_not_owned_by_its_step():
     with pytest.raises(PlanValidationError, match="must bind an acceptance criterion"):
         parse_implementation_plan(
@@ -189,6 +245,42 @@ def test_prepare_plan_uses_repository_context_and_repairs_once(tmp_path):
     assert "Add a greeting option" in provider.requests[0].messages[-1].content
     assert "every criterion is owned by an appropriate step" in provider.requests[0].messages[-1].content
     assert "bind that candidate to the relevant criterion" in provider.requests[0].messages[-1].content
+
+
+def test_prepare_plan_reports_forge_metadata_corrections(tmp_path):
+    """A cross-file symbol is corrected visibly, not silently accepted."""
+    import json
+    (tmp_path / "app.py").write_text("def greet():\n    return 'hello'\n", encoding="utf-8")
+    (tmp_path / "util.py").write_text("def helper():\n    return 1\n", encoding="utf-8")
+    plan = json.loads(plan_json())
+    plan["steps"][0]["symbols"] = ["greet", "helper"]
+
+    class Provider:
+        calls = 0
+        async def generate(self, request):
+            self.calls += 1
+            return GenerationResult(model=request.model, content=json.dumps(plan))
+
+    provider = Provider()
+    result = run(AgentService(tmp_path, provider).prepare_implementation_plan(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Update greeting")], context_paths=["app.py", "util.py"])
+    ))
+    assert result.plan is not None and not result.repaired and provider.calls == 1
+    assert result.plan.steps[0].symbols == ["greet"]
+    assert len(result.normalizations) == 1 and "helper" in result.normalizations[0]
+
+
+def test_prepare_plan_has_no_corrections_for_a_correct_plan(tmp_path):
+    (tmp_path / "app.py").write_text("def greet():\n    return 'hello'\n", encoding="utf-8")
+
+    class Provider:
+        async def generate(self, request):
+            return GenerationResult(model=request.model, content=plan_json())
+
+    result = run(AgentService(tmp_path, Provider()).prepare_implementation_plan(
+        AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Update greeting")], context_paths=["app.py"])
+    ))
+    assert result.plan is not None and result.normalizations == []
 
 
 def test_repair_suggests_only_exact_context_source_lines(tmp_path):

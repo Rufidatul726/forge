@@ -500,6 +500,7 @@ def test_resume_retries_verification_without_rerunning_provider(tmp_path, monkey
     options = dict(provider_name="test", model="test", configuration_id="test", task_ids={"ambiguous_requirement"}, verify_container=True, checkpoint_path=path)
     first = asyncio.run(run_live_coding_benchmark(provider, **options))
     assert first["run_status"] == "verification_incomplete"
+    assert first["task_counts"]["verification_incomplete"] == 1 and first["task_counts"]["completed"] == 0
     assert first["task_success_rate"]["numerator"] == 0
     case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "ambiguous_requirement")
     monkeypatch.setattr("forge.agent.coding_benchmark.verify_attempt_in_container", lambda record, **kwargs: (replace(evaluate_attempt_record(case, record), acceptance_commands=(), regression_commands=()), {"cleanup_failures": []}))
@@ -558,7 +559,16 @@ asyncio.run(run_live_coding_benchmark(Provider(), provider_name="test", model="t
     assert report["run_status"] == "completed" and report["task_counts"]["completed"] == 2
     assert [item["task_id"] for item in report["interrupted_attempts"]] == [abandoned]
     assert report["interrupted_attempts"][0]["state"] == "abandoned"
+    # The request the kill interrupted was persisted before it was sent, so
+    # the abandoned attempt's provider evidence survives the hard kill.
+    assert killed["in_progress"]["task_id"] == abandoned
+    assert killed["in_progress"]["request_in_flight"]["attempt"] == 1
+    assert report["interrupted_attempts"][0]["request_in_flight"]["attempt"] == 1
+    assert report["interrupted_attempts"][0]["provider_attempts"] == []
+    assert report["interrupted_attempts"][0]["started_at"]
+    assert "in_progress" not in LiveRunStore.load(path).state
     assert report["resume_history"][0]["previous_status"] == "running"
+    assert report["task_counts"]["interrupted"] == 1 and report["task_counts"]["resumes"] == 1
     assert report["resume_history"][0]["previous_active_task"] == abandoned
     assert completed_attempt in [item["attempt"] for item in report["task_results"]]
     assert f"{abandoned} (abandoned)" in render_coding_report(report)
@@ -983,3 +993,115 @@ def test_provider_request_timeout_and_task_budget_bound_slow_provider(tmp_path):
     with pytest.raises(ProviderTimeoutError):
         asyncio.run(service._generate_with_retry(request))
     assert provider.calls == 1
+
+
+def test_plan_corrections_are_counted_separately_from_unaided_planning():
+    """A plan Forge had to correct must not read as the model planning unaided."""
+    from forge.agent.coding_benchmark import live_evaluation_metrics
+    cases = [case for case in load_coding_dataset()["cases"] if case["id"] in {"bug_fix", "small_feature", "api_change"}]
+    by_id = {case["id"]: case for case in cases}
+    def record(task_id, stop, notes=()):
+        return CodingAttemptRecord(task_id=task_id, benchmark_version="m5-coding-2", final_files=dict(by_id[task_id]["files"]),
+                                   state_complete=True, tool_calls=0, stop_reason=stop, plan_normalizations=list(notes))
+    attempts = [record("bug_fix", "answered", ["step-1: removed symbol(s) ..."]), record("small_feature", "answered"),
+                record("api_change", "planning_failed")]
+    outcomes = [evaluate_attempt_record(by_id[item.task_id], item) for item in attempts]
+    metrics = live_evaluation_metrics([by_id[item.task_id] for item in attempts], attempts, outcomes, [None] * 3, verify_container=False)
+    assert metrics["agent_behavior"]["planning_success_rate"]["numerator"] == 2
+    assert metrics["agent_behavior"]["plans_with_forge_corrections"] == {"numerator": 1, "denominator": 2, "value": 0.5}
+
+
+def test_attempt_records_without_plan_corrections_field_still_load():
+    record = CodingAttemptRecord.model_validate({"task_id": "bug_fix", "benchmark_version": "m5-coding-2",
+                                                 "final_files": {}, "state_complete": True, "tool_calls": 0})
+    assert record.plan_normalizations == []
+
+
+def test_completed_provider_attempts_are_persisted_before_the_task_finishes(tmp_path):
+    """Each provider attempt reaches the checkpoint as it happens."""
+    from forge.agent.coding_benchmark import LiveRunStore, run_live_coding_benchmark
+    from forge.providers.models import GenerationResult
+    path = tmp_path / "run.json"
+    seen = []
+    class Provider:
+        calls = 0
+        async def generate(self, request):
+            self.calls += 1
+            state = LiveRunStore.load(path).state
+            seen.append((len(state["in_progress"]["provider_attempts"]), state["in_progress"]["request_in_flight"]["attempt"]))
+            if self.calls == 1:
+                from forge.providers.errors import ProviderTimeoutError
+                raise ProviderTimeoutError(provider_name="test")
+            return GenerationResult(model=request.model, content=_CLARIFY)
+    report = asyncio.run(run_live_coding_benchmark(Provider(), provider_name="test", model="test", configuration_id="test",
+                                                   task_ids={"ambiguous_requirement"}, checkpoint_path=path))
+    # The retry saw the failed first attempt already on disk.
+    assert seen == [(0, 1), (1, 2)]
+    assert report["run_status"] == "completed"
+    assert "in_progress" not in LiveRunStore.load(path).state
+
+
+def test_checkpoint_creation_never_exposes_an_empty_file(tmp_path, monkeypatch):
+    """Regression: creation reserved an empty file before the first write, so a
+    crash in between left a checkpoint that could neither resume nor restart."""
+    from forge.agent.coding_benchmark import LiveRunStore
+    path = tmp_path / "run.json"
+    def crash(*args):
+        assert not path.exists(), "checkpoint path appeared before its content"
+        raise KeyboardInterrupt()
+    monkeypatch.setattr("forge.agent.coding_benchmark.os.link", crash)
+    with pytest.raises(KeyboardInterrupt):
+        LiveRunStore.create(path=path, configuration={"task_ids": []}, run_id="run")
+    assert not path.exists() and not list(tmp_path.glob("*.tmp-*"))
+    monkeypatch.undo()
+    store = LiveRunStore.create(path=path, configuration={"task_ids": []}, run_id="run")
+    assert LiveRunStore.load(path).state["run_id"] == store.state["run_id"] == "run"
+
+
+def test_checkpoint_creation_falls_back_without_hard_links(tmp_path, monkeypatch):
+    from forge.agent.coding_benchmark import LiveRunStore
+    path = tmp_path / "run.json"
+    monkeypatch.setattr("forge.agent.coding_benchmark.os.link", lambda *args: (_ for _ in ()).throw(OSError("unsupported")))
+    LiveRunStore.create(path=path, configuration={"task_ids": []}, run_id="run")
+    assert LiveRunStore.load(path).state["status"] == "running"
+    with pytest.raises(ValueError, match="already exists"):
+        LiveRunStore.create(path=path, configuration={"task_ids": []}, run_id="run")
+
+
+def test_empty_checkpoint_left_by_a_crash_is_reclaimed_by_a_new_run(tmp_path):
+    from forge.agent.coding_benchmark import LiveRunStore, run_live_coding_benchmark
+    from forge.providers.models import GenerationResult
+    class Provider:
+        async def generate(self, request):
+            return GenerationResult(model=request.model, content=_CLARIFY)
+    path = tmp_path / "run.json"
+    path.write_bytes(b"")
+    options = dict(provider_name="test", model="test", configuration_id="test", task_ids={"ambiguous_requirement"}, checkpoint_path=path)
+    with pytest.raises(ValueError, match="never initialized"):
+        asyncio.run(run_live_coding_benchmark(Provider(), resume=True, **options))
+    report = asyncio.run(run_live_coding_benchmark(Provider(), **options))
+    assert report["run_status"] == "completed"
+    assert LiveRunStore.load(path).state["status"] == "completed"
+
+
+def test_resume_with_container_verification_reclaims_labelled_leftovers(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from forge.agent.coding_benchmark import LiveRunStore, run_live_coding_benchmark, verifier_owner_label
+    from forge.providers.models import GenerationResult
+    class Provider:
+        async def generate(self, request):
+            return GenerationResult(model=request.model, content=_CLARIFY)
+    path = tmp_path / "run.json"
+    options = dict(provider_name="test", model="test", configuration_id="test", task_ids={"ambiguous_requirement"}, verify_container=True, checkpoint_path=path)
+    labels = []
+    monkeypatch.setattr("forge.agent.coding_benchmark.verify_attempt_in_container", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("daemon unavailable")))
+    asyncio.run(run_live_coding_benchmark(Provider(), **options))
+    monkeypatch.setattr("forge.agent.coding_benchmark.reclaim_verifier_resources", lambda label: labels.append(label) or {"containers": 2, "images": 1, "errors": []})
+    case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "ambiguous_requirement")
+    def verify(record, **kwargs):
+        labels.append(kwargs["owner_label"])
+        return replace(evaluate_attempt_record(case, record), acceptance_commands=(), regression_commands=()), {"cleanup_failures": []}
+    monkeypatch.setattr("forge.agent.coding_benchmark.verify_attempt_in_container", verify)
+    report = asyncio.run(run_live_coding_benchmark(Provider(), resume=True, **options))
+    assert labels == [verifier_owner_label(path)] * 2
+    assert report["resume_history"][-1]["reclaimed_verifier_resources"] == {"containers": 2, "images": 1, "errors": []}
