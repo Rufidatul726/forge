@@ -314,20 +314,21 @@ OWNER = "0123456789abcdef0123456789abcdef"
 
 def test_owner_label_is_applied_to_every_verifier_resource(monkeypatch):
     fake = FakeDocker(monkeypatch)
-    verify_attempt_in_container(_record(), owner_label=OWNER)
-    label = f"forge.m5.owner={OWNER}"
+    verify_attempt_in_container(_record(), owner_label=OWNER, run_label="run-1")
+    expected = [f"forge.m5.owner={OWNER}", "forge.m5.run=run-1"]
     create = next(call for call in fake.calls if call[1] == "create")
     commit = next(call for call in fake.calls if call[1] == "commit")
-    assert create[create.index("--label") + 1] == label
-    assert f"LABEL {label}" in commit
-    for argv in fake.runs():
-        assert argv[argv.index("--label") + 1] == label
+    for argv in (create, *fake.runs()):
+        assert [argv[i + 1] for i, value in enumerate(argv) if value == "--label"] == expected
+    assert [f"LABEL {label}" in commit for label in expected] == [True, True]
 
 
 def test_invalid_owner_label_is_rejected_before_docker(monkeypatch):
     fake = FakeDocker(monkeypatch)
     with pytest.raises(ValueError, match="owner label"):
         verify_attempt_in_container(_record(), owner_label="x; rm -rf /")
+    with pytest.raises(ValueError, match="run label"):
+        verify_attempt_in_container(_record(), owner_label=OWNER, run_label="../escape")
     assert fake.calls == []
 
 
@@ -356,12 +357,13 @@ def test_reclaim_reports_unavailable_docker_without_raising(monkeypatch):
 
 
 @docker
-def test_hard_kill_during_verification_is_reclaimed_by_owner_label(tmp_path):
-    """A SIGKILLed verifier leaves labelled resources; reclaim removes them."""
+def test_hard_kill_during_verification_is_reclaimed_by_another_run(tmp_path):
+    """A SIGKILLed verifier of a run that is never resumed leaves labelled
+    resources; the next verified run in the same directory reclaims them."""
     import sys
     import time
-    from forge.agent.coding_benchmark import reclaim_verifier_resources
-    owner = "fedcba9876543210fedcba9876543210"
+    from forge.agent.coding_benchmark import reclaim_orphaned_verifier_resources, reclaim_verifier_resources, verifier_owner_label
+    owner = verifier_owner_label(tmp_path / "abandoned-run.json")
     selector = f"label=forge.m5.owner={owner}"
     script = f'''
 import sys
@@ -373,7 +375,7 @@ case = {{"id": "sleepy", "files": {{"app.py": "x = 1\\n"}}, "expected_files": {{
         "acceptance_commands": [["{{python}}", "-c", "import time; time.sleep(120)"]], "regression_commands": []}}
 coding_benchmark._load_dataset_for_version = lambda version: {{**dataset, "cases": [case]}}
 record = CodingAttemptRecord(task_id="sleepy", benchmark_version=dataset["version"], final_files=case["files"], state_complete=True, tool_calls=0)
-verify_attempt_in_container(record, timeout_seconds=150, owner_label="{owner}")
+verify_attempt_in_container(record, timeout_seconds=150, owner_label="{owner}", run_label="abandoned-run")
 '''
     child = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
@@ -391,7 +393,9 @@ verify_attempt_in_container(record, timeout_seconds=150, owner_label="{owner}")
         # Nothing ran the verifier's cleanup: labelled resources are left behind.
         assert subprocess.run(["docker", "ps", "-aq", "--filter", selector], capture_output=True, text=True, check=True).stdout.strip()
         assert subprocess.run(["docker", "images", "-q", "--filter", selector], capture_output=True, text=True, check=True).stdout.strip()
-        result = reclaim_verifier_resources(owner)
+        report = reclaim_orphaned_verifier_resources(tmp_path, held=tmp_path / "next-run.json")
+        assert report["errors"] == [] and [item["run_id"] for item in report["other_runs"]] == ["abandoned-run"]
+        result = report["other_runs"][0]
         assert result["errors"] == [] and result["containers"] >= 2 and result["images"] == 1
         assert not subprocess.run(["docker", "ps", "-aq", "--filter", selector], capture_output=True, text=True, check=True).stdout.strip()
         assert not subprocess.run(["docker", "images", "-q", "--filter", selector], capture_output=True, text=True, check=True).stdout.strip()

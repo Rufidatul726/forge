@@ -14,6 +14,13 @@ from forge.agent.coding_benchmark import (BenchmarkSafetyError, CandidateAttempt
     summarize_coding_outcomes)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_docker_reclaim(monkeypatch):
+    """Live-run tests never touch the real Docker daemon's resources."""
+    monkeypatch.setattr("forge.agent.coding_benchmark.reclaim_orphaned_verifier_resources",
+                        lambda directory, *, held: {"own": {"containers": 0, "images": 0, "errors": []}, "other_runs": [], "errors": []})
+
+
 def test_reference_coding_benchmark_is_deterministic_and_checks_real_repositories():
     result = run_reference_coding_benchmark()
     assert result == run_reference_coding_benchmark()
@@ -521,7 +528,6 @@ def test_interrupted_verification_is_counted_and_rendered_after_resume(tmp_path,
     provider = Provider()
     path = tmp_path / "run.json"
     options = dict(provider_name="test", model="test", configuration_id="test", task_ids={"ambiguous_requirement"}, verify_container=True, checkpoint_path=path)
-    monkeypatch.setattr("forge.agent.coding_benchmark.reclaim_verifier_resources", lambda label: {"containers": 0, "images": 0, "errors": []})
     monkeypatch.setattr("forge.agent.coding_benchmark.verify_attempt_in_container", lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt()))
     with pytest.raises(KeyboardInterrupt):
         asyncio.run(run_live_coding_benchmark(provider, **options))
@@ -1123,12 +1129,48 @@ def test_resume_with_container_verification_reclaims_labelled_leftovers(tmp_path
     labels = []
     monkeypatch.setattr("forge.agent.coding_benchmark.verify_attempt_in_container", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("daemon unavailable")))
     asyncio.run(run_live_coding_benchmark(Provider(), **options))
-    monkeypatch.setattr("forge.agent.coding_benchmark.reclaim_verifier_resources", lambda label: labels.append(label) or {"containers": 2, "images": 1, "errors": []})
+    monkeypatch.setattr("forge.agent.coding_benchmark.reclaim_orphaned_verifier_resources",
+                        lambda directory, *, held: labels.append(verifier_owner_label(held)) or {"own": {"containers": 2, "images": 1, "errors": []}, "other_runs": [], "errors": []})
     case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "ambiguous_requirement")
     def verify(record, **kwargs):
         labels.append(kwargs["owner_label"])
+        assert kwargs["run_label"] == "run"
         return replace(evaluate_attempt_record(case, record), acceptance_commands=(), regression_commands=()), {"cleanup_failures": []}
     monkeypatch.setattr("forge.agent.coding_benchmark.verify_attempt_in_container", verify)
     report = asyncio.run(run_live_coding_benchmark(Provider(), resume=True, **options))
     assert labels == [verifier_owner_label(path)] * 2
     assert report["resume_history"][-1]["reclaimed_verifier_resources"] == {"containers": 2, "images": 1, "errors": []}
+
+
+
+def test_orphan_reclaim_skips_live_runs_and_foreign_owners(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from forge.agent import coding_benchmark
+    from forge.agent.coding_benchmark import _live_run_lock, verifier_owner_label
+    monkeypatch.undo()  # use the real reclaimer, with a fake Docker client
+    from forge.agent.coding_benchmark import reclaim_orphaned_verifier_resources
+    own, dead, live = (tmp_path / f"{name}.json" for name in ("own", "dead", "live"))
+    foreign = verifier_owner_label(tmp_path / "elsewhere" / "dead.json")
+    labels = {"c-own": (verifier_owner_label(own), "own"), "c-dead": (verifier_owner_label(dead), "dead"),
+              "c-live": (verifier_owner_label(live), "live"), "c-foreign": (foreign, "dead"), "c-bad": (verifier_owner_label(dead), "../x")}
+    reclaimed = []
+    def run(argv, **kwargs):
+        if argv[:2] == ["docker", "ps"] and "-aq" in argv and argv[-1] == "label=forge.m5.owner":
+            return SimpleNamespace(returncode=0, stdout="\n".join(labels), stderr="")
+        if argv[:2] == ["docker", "images"] and argv[-1] == "label=forge.m5.owner":
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if argv[:2] == ["docker", "inspect"]:
+            return SimpleNamespace(returncode=0, stdout="\n".join(f"{o} {r}" for o, r in labels.values()), stderr="")
+        if argv[:2] in (["docker", "ps"], ["docker", "images"]):
+            owner = argv[-1].split("=", 2)[-1]
+            reclaimed.append(owner)
+            return SimpleNamespace(returncode=0, stdout="x\n" if argv[1] == "ps" else "", stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(coding_benchmark.subprocess, "run", run)
+    with _live_run_lock(live), _live_run_lock(own):
+        report = reclaim_orphaned_verifier_resources(tmp_path, held=own)
+    assert report["own"]["containers"] == 1
+    assert [item["run_id"] for item in report["other_runs"]] == ["dead"]
+    assert set(reclaimed) == {verifier_owner_label(own), verifier_owner_label(dead)}
+    # A run with no checkpoint gets no stray lock file left behind.
+    assert not (tmp_path / "dead.json.lock").exists()

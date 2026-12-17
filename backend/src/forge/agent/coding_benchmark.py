@@ -924,6 +924,8 @@ def _bounded_process(argv: list[str], *, timeout: float, cwd: Path | None = None
 
 
 VERIFIER_OWNER_LABEL = "forge.m5.owner"
+VERIFIER_RUN_LABEL = "forge.m5.run"
+_RUN_ID_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}"
 
 
 def verifier_owner_label(checkpoint_path: Path) -> str:
@@ -963,10 +965,69 @@ def reclaim_verifier_resources(owner_label: str) -> dict[str, Any]:
     return result
 
 
+def reclaim_orphaned_verifier_resources(evaluations_dir: Path, *, held: Path) -> dict[str, Any]:
+    """Reclaim verifier resources of every run in this directory that is not live.
+
+    A resource is reclaimed only when its run label names a checkpoint in
+    ``evaluations_dir`` whose owner hash matches (so another workspace's
+    resources are ignored) and that run's lock can be taken (so a live run's
+    verification is never disturbed). ``held`` is the caller's own, already
+    locked checkpoint. Errors are reported, never raised.
+    """
+    report: dict[str, Any] = {"own": {"containers": 0, "images": 0, "errors": []}, "other_runs": [], "errors": []}
+    selector = f"label={VERIFIER_OWNER_LABEL}"
+    try:
+        ids: list[str] = []
+        for argv in (["docker", "ps", "-aq", "--filter", selector], ["docker", "images", "-q", "--filter", selector]):
+            listed = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
+            if listed.returncode != 0:
+                report["errors"].append({"argv": argv[:3], "exit_code": listed.returncode})
+            else:
+                ids.extend(listed.stdout.split())
+        owners: set[tuple[str, str]] = set()
+        if ids:
+            inspected = subprocess.run(
+                ["docker", "inspect", "--format",
+                 f'{{{{index .Config.Labels "{VERIFIER_OWNER_LABEL}"}}}} {{{{index .Config.Labels "{VERIFIER_RUN_LABEL}"}}}}',
+                 *sorted(set(ids))],
+                capture_output=True, text=True, timeout=30, check=False,
+            )
+            # Some resources may have vanished between listing and inspection;
+            # inspect still prints the rest, so parse whatever it returned.
+            for line in inspected.stdout.splitlines():
+                parts = line.split()
+                if len(parts) == 2:
+                    owners.add((parts[0], parts[1]))
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        report["errors"].append({"argv": ["docker", "ps"], "error": type(exc).__name__})
+        return report
+    held_resolved = held.resolve()
+    for owner, run_id in sorted(owners):
+        if not re.fullmatch(_RUN_ID_PATTERN, run_id):
+            continue
+        path = evaluations_dir / f"{run_id}.json"
+        if verifier_owner_label(path) != owner:
+            continue
+        if path.resolve() == held_resolved:
+            report["own"] = reclaim_verifier_resources(owner)
+            continue
+        lock_existed = path.with_name(path.name + ".lock").exists()
+        try:
+            with _live_run_lock(path):
+                result = reclaim_verifier_resources(owner)
+        except ValueError:
+            continue  # a live run owns these resources
+        finally:
+            if not lock_existed and not path.exists():
+                path.with_name(path.name + ".lock").unlink(missing_ok=True)
+        report["other_runs"].append({"run_id": run_id, **result})
+    return report
+
+
 def verify_attempt_in_container(
     record: CodingAttemptRecord, *, base_image: str = "forge-backend:latest",
     timeout_seconds: float = CONTAINER_TIMEOUT_SECONDS, return_metadata: bool = False,
-    on_image_inspected: Any = None, owner_label: str | None = None,
+    on_image_inspected: Any = None, owner_label: str | None = None, run_label: str | None = None,
 ) -> TaskOutcome | tuple[TaskOutcome, dict[str, Any]]:
     """Independently verify a complete text snapshot using trusted task commands.
 
@@ -989,7 +1050,11 @@ def verify_attempt_in_container(
         raise ValueError("Invalid verifier owner label")
     # Every container and snapshot image carries the owner label so a later
     # process can reclaim resources left by a run that was killed mid-check.
-    label_args = ["--label", f"{VERIFIER_OWNER_LABEL}={owner_label}"] if owner_label else []
+    if run_label is not None and (owner_label is None or not re.fullmatch(_RUN_ID_PATTERN, run_label)):
+        raise ValueError("Invalid verifier run label")
+    labels = [f"{VERIFIER_OWNER_LABEL}={owner_label}"] if owner_label else []
+    labels += [f"{VERIFIER_RUN_LABEL}={run_label}"] if run_label else []
+    label_args = [argument for label in labels for argument in ("--label", label)]
     # Reject unsafe snapshot data before any Docker call is made.
     for path in record.final_files:
         _safe_relative_path(path)
@@ -1050,7 +1115,7 @@ def verify_attempt_in_container(
                 ["docker", "create", "--name", staging_name, *label_args, "--pull=never", "--network=none", image_id],
                 ["docker", "cp", str(snapshot), f"{staging_name}:/fixture"],
                 ["docker", "commit", "--change", "WORKDIR /fixture",
-                 *(["--change", f"LABEL {VERIFIER_OWNER_LABEL}={owner_label}"] if owner_label else []),
+                 *(argument for label in labels for argument in ("--change", f"LABEL {label}")),
                  staging_name, image_tag],
             ):
                 code, timed_out, _, _ = _bounded_process(argv, timeout=120)
@@ -1380,17 +1445,22 @@ async def run_live_coding_benchmark(
                 if inspected.returncode != 0 or digests != {inspected.stdout.strip()}:
                     raise ValueError("Incompatible verifier image digest; restore the original image or start a new run")
         store.validate_resume(configuration)
-        if verify_container:
-            # Holding the run lock: anything carrying this run's label was left
-            # by a killed predecessor, never by a live verification.
-            store.state["resume_history"][-1]["reclaimed_verifier_resources"] = reclaim_verifier_resources(
-                verifier_owner_label(store.path)
-            )
-            store.save()
     else:
         generated_run_id = uuid4().hex
         store = LiveRunStore.create(path=checkpoint_path or LiveRunStore.default_path(generated_run_id), configuration=configuration,
                                     run_id=checkpoint_path.stem if checkpoint_path is not None else generated_run_id)
+    if verify_container:
+        # Holding this run's lock: its own labelled resources were left by a
+        # killed predecessor. Other runs' resources are reclaimed only when
+        # their lock is free, so a live verification is never disturbed.
+        reclaimed = reclaim_orphaned_verifier_resources(store.path.parent, held=store.path)
+        if resume:
+            store.state["resume_history"][-1]["reclaimed_verifier_resources"] = reclaimed["own"]
+        if reclaimed["other_runs"] or reclaimed["errors"]:
+            store.state.setdefault("reclaimed_orphan_verifier_resources", []).append(
+                {"at": datetime.now().astimezone().isoformat(), "other_runs": reclaimed["other_runs"], "errors": reclaimed["errors"]}
+            )
+        store.save()
     attempts: list[CodingAttemptRecord] = []
     recorded_outcomes: list[TaskOutcome] = []
     independent_outcomes: list[TaskOutcome | None] = []
@@ -1428,6 +1498,7 @@ async def run_live_coding_benchmark(
             outcome, details = verify_attempt_in_container(
                 record, base_image=container_image, return_metadata=True, on_image_inspected=pin_image,
                 owner_label=verifier_owner_label(store.path),
+                run_label=store.path.stem if re.fullmatch(_RUN_ID_PATTERN, store.path.stem) else None,
             )
             digest = details.get("image_digest")
             prior = store.state.get("verifier_image_digest")
@@ -1715,6 +1786,7 @@ async def run_live_coding_benchmark(
         ],
         "task_history": store.state.get("task_history", {}),
         "interrupted_attempts": store.state.get("interrupted_attempts", []),
+        "reclaimed_orphan_verifier_resources": store.state.get("reclaimed_orphan_verifier_resources", []),
     })
     store.mark(report["run_status"])
     return report
