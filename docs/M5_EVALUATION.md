@@ -8,6 +8,12 @@ are implemented. Provider taxonomy, bounded retry preservation, and the
 is modest and varies noticeably between models and runs. Hosted CI validates
 code and tests; it is not provider-evaluation evidence.
 
+M5.3 (failure taxonomy, evidence-based completion outcomes, and the clean
+before/after rounds for Qwen and Gemini) is recorded in
+[M5.3_CODING_QUALITY.md](M5.3_CODING_QUALITY.md). Claim metrics in reports
+from `5bdb64a` onward use Forge's evidence-based `completed` outcome and are
+not directly comparable with the M5.2 figures below.
+
 ## Hosted CI evidence
 
 GitHub Actions run **#73**
