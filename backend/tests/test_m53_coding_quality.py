@@ -326,7 +326,10 @@ def test_the_planning_prompt_and_repair_state_the_scope_and_clarification_rules(
         AgentTaskRequest(model="test", messages=[ChatMessage(role="user", content="Fix add.")], context_paths=["maths.py", "test_maths.py"])
     ))
     prompt = provider.requests[0].messages[-1].content
-    assert "Do not ask about anything the request already states" in prompt
+    assert "Do not ask about a detail the request itself states" in prompt
+    # Narrowed after the 5bdb64a rounds: qwen stopped asking on underspecified
+    # tasks (9/9 -> 5/9) when told tests "fix the expected result".
+    assert "Existing code and tests describe the current behavior, not the requested one" in prompt
     assert "Never settle an unspecified choice by editing an existing test's expected value" in prompt
     assert "Do not modify an existing test unless the request asks for a test change" in prompt
     assert '"candidate-1"' in prompt  # the unittest candidate reaches the planner
