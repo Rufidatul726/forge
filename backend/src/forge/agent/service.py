@@ -66,6 +66,29 @@ def _comparable_text(value: str | None) -> str | None:
     return None if value is None else value.replace("\r\n", "\n")
 
 
+def _whitespace_only_change(path: str, before: str | None, after: str) -> bool:
+    """True when ``after`` differs from ``before`` only in formatting.
+
+    For Python, the text without any whitespace must be identical (so comments
+    and string contents are unchanged) and the syntax trees must be equal (so
+    re-indentation did not change meaning). For other files only trailing
+    whitespace, blank lines and line endings may differ, because indentation
+    can carry meaning (YAML, Makefiles).
+    """
+    if before is None or before == after:
+        return False
+    if path.endswith(".py"):
+        if re.sub(r"\s+", "", before) != re.sub(r"\s+", "", after):
+            return False
+        try:
+            import ast
+            return ast.dump(ast.parse(before)) == ast.dump(ast.parse(after))
+        except (SyntaxError, ValueError):
+            return False
+    significant = lambda text: [line.rstrip() for line in text.splitlines() if line.strip()]
+    return significant(before) == significant(after)
+
+
 class AgentTaskRequest(BaseModel):
     model: str = Field(min_length=1, max_length=255)
     messages: list[ChatMessage] = Field(min_length=1, max_length=32)
@@ -720,6 +743,7 @@ class AgentService:
                 command_id: str | None = None
                 command_bindings: list[tuple[PlanStep, PlanVerification]] = []
                 write_substantive: bool | None = None
+                formatting_only = False
                 plan_error: str | None = None
                 if plan_execution is not None and call.name == "write_file":
                     path = call.arguments.get("path")
@@ -856,8 +880,24 @@ class AgentService:
                         write_key = self._normalize_path(call.arguments["path"])
                         if write_key not in initial_contents:
                             initial_contents[write_key] = self._read_optional(write_key)
-                    tool_result = await dispatcher.dispatch(call)
-                    if write_key is not None and tool_result.ok:
+                    formatting_only = (
+                        write_key is not None
+                        and isinstance(call.arguments.get("content"), str)
+                        and _comparable_text(self._read_optional(write_key)) == _comparable_text(initial_contents[write_key])
+                        and _whitespace_only_change(write_key, _comparable_text(initial_contents[write_key]), _comparable_text(call.arguments["content"]))
+                    )
+                    if formatting_only:
+                        # Reformatting a file the request does not need changed
+                        # is out of scope; it is not written at all.
+                        write_substantive = False
+                        tool_result = ToolResult(name=call.name, ok=True, write_changed=False, observed_paths=[write_key], content=(
+                            f"No change made: the proposed content for {write_key} differs from the file only in whitespace "
+                            "or formatting, so it was not written. Change a file only where the request requires different "
+                            "behavior; if this file needs no change, leave it as it is."
+                        ))
+                    else:
+                        tool_result = await dispatcher.dispatch(call)
+                    if write_key is not None and tool_result.ok and not formatting_only:
                         write_substantive = _comparable_text(self._read_optional(write_key)) != _comparable_text(initial_contents[write_key])
                         if not write_substantive:
                             tool_result = tool_result.model_copy(update={"content": (
@@ -894,8 +934,8 @@ class AgentService:
                     # proposal, which needs its own approval.
                     tool_result = tool_result.model_copy(update={"content": tool_result.content + f". Plan step {planned_step.id} remains pending; propose a corrected write_file for it."})
                 elif not recovery_limit_reached and not skipped_after_stop and plan_execution is not None and planned_step is not None and call.name == "write_file":
-                    step_state = plan_execution.record_write(planned_step, str(call.arguments["path"]), ok=tool_result.ok, result=tool_result.content, substantive=write_substantive is not False)
-                    if write_substantive is False and step_state == PlanStepState.PENDING:
+                    step_state = plan_execution.record_write(planned_step, str(call.arguments["path"]), ok=tool_result.ok, result=tool_result.content, substantive=write_substantive is not False, formatting_only=formatting_only)
+                    if write_substantive is False and step_state == PlanStepState.PENDING and not formatting_only:
                         tool_result = tool_result.model_copy(update={"content": tool_result.content + f" Plan step {planned_step.id} remains pending."})
                 # A call stopped by the attempt limit never ran; it must not
                 # replace the last observed result of that check.
@@ -1278,7 +1318,7 @@ class AgentService:
         for step in plan_execution.plan.steps:
             state = states[step.id]
             if not step.verification_commands and state.state == PlanStepState.PENDING:
-                missing = [path for path in step.paths if path not in state.completed_paths]
+                missing = [path for path in step.paths if path not in state.completed_paths and path not in state.unchanged_paths]
                 if missing:
                     writes.append(f"{step.id} ({step.summary}): write_file {', '.join(missing)}")
         for step in plan_execution.plan.steps:

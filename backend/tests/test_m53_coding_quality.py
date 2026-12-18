@@ -148,6 +148,76 @@ def test_a_second_write_that_keeps_an_earlier_change_still_completes(tmp_path):
     assert result.completion.status == "completed"
 
 
+# --- execution: a formatting-only rewrite is out of scope and not written -------
+
+
+MULTI_FILE = {
+    "config.py": "GREETING_PREFIX = 'Hello'\n",
+    "service.py": "from config import GREETING_PREFIX\n\ndef greet(name):\n return f'{GREETING_PREFIX}, {name}'\n",
+    "test_service.py": "import unittest\nfrom service import greet\n\nclass T(unittest.TestCase):\n def test_greet(self):\n  self.assertEqual(greet('a'), 'Hello, a')\n",
+}
+
+
+def _reindent(text):
+    return "\n".join(line.replace(" ", "    ", 1) if line.startswith(" ") and not line.startswith("  ") else line.replace("  ", "        ", 1) for line in text.splitlines()) + "\n\n"
+
+
+def test_reformatting_files_the_request_does_not_change_is_refused(tmp_path):
+    # qwen2.5-coder:7b "multi_file" at a6235af (3/3 rounds): planned one step
+    # per file, changed config.py, then rewrote service.py and test_service.py
+    # with only the indentation (1 -> 4 spaces) and blank lines changed. Both
+    # counted as out-of-scope modifications and failed the task.
+    for path, content in MULTI_FILE.items():
+        (tmp_path / path).write_bytes(content.encode())
+    check = PlanVerification(criterion="Tests pass", argv=[*UNIT, "test_service"], cwd=".")
+    plan = ImplementationPlan(task_summary="Task", acceptance_criteria=["Tests pass"], steps=[
+        PlanStep(id="step-1", summary="Prefix", paths=["config.py"]),
+        PlanStep(id="step-2", summary="Service", paths=["service.py"], depends_on=["step-1"]),
+        PlanStep(id="step-3", summary="Test", paths=["test_service.py"], depends_on=["step-2"]),
+        PlanStep(id="step-4", summary="Check", depends_on=["step-3"], acceptance_criteria=["Tests pass"], verification_commands=[check]),
+    ])
+    provider = Scripted({
+        1: [write("config.py", "GREETING_PREFIX = 'Hi'\n")],
+        2: [write("service.py", _reindent(MULTI_FILE["service.py"]))],
+        3: [write("test_service.py", _reindent(MULTI_FILE["test_service.py"]))],
+        4: [command(*UNIT, "test_service")],
+    })
+    result = agent_run(tmp_path, provider, plan, paths=list(MULTI_FILE))
+
+    for path in ("service.py", "test_service.py"):
+        assert (tmp_path / path).read_bytes() == MULTI_FILE[path].encode()
+    refused = result.tool_outcomes[1]
+    assert refused.ok and refused.write_changed is False and refused.write_substantive is False
+    assert "differs from the file only in whitespace" in refused.result
+    assert all(state.state == PlanStepState.COMPLETED for state in result.plan_execution.steps)
+    assert result.completion.status == "completed"
+    assert "Left unchanged (only a formatting rewrite was proposed): service.py, test_service.py." in result.generation.content
+
+
+def test_a_formatting_only_rewrite_is_not_a_completed_change(tmp_path):
+    # The same guard must not reopen the unchanged-refactor hole: if the only
+    # proposal was a reformat, nothing was implemented.
+    paths = unittest_repo(tmp_path)
+    plan = plan_with_check("maths.py", [*UNIT, "test_maths"])
+    provider = Scripted({1: [write("maths.py", "def add(left, right):\n\n        return left + right\n")], 2: [command(*UNIT, "test_maths")]})
+    result = agent_run(tmp_path, provider, plan, paths=paths)
+    assert (tmp_path / "maths.py").read_text(encoding="utf-8") == "def add(left, right):\n    return left + right\n"
+    assert result.completion.status == "blocked"
+    assert "Forge outcome: blocked" in result.generation.content
+
+
+def test_formatting_only_means_no_change_in_meaning_comments_or_strings():
+    from forge.agent.service import _whitespace_only_change as same
+
+    assert same("a.py", "def f():\n return 1\n", "def f():\n    return 1\n\n")
+    assert not same("a.py", "x = 'a b'\n", "x = 'a  b'\n")
+    assert not same("a.py", "x = 1  # one\n", "x = 1  # two\n")
+    assert not same("a.py", "if a:\n x = 1\ny = 2\n", "if a:\n x = 1\n y = 2\n")
+    assert not same("a.py", "x = 1\n", "x = 1\n")
+    assert same("a.yaml", "a:\n  b: 1\n", "a:\n  b: 1   \n\n")
+    assert not same("a.yaml", "a:\n  b: 1\n", "a:\nb: 1\n")
+
+
 # --- execution: a passing check is not re-run into the attempt limit -----------
 
 

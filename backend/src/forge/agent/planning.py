@@ -641,6 +641,9 @@ class PlanStepExecution(BaseModel):
     step_id: str
     state: PlanStepState = PlanStepState.PENDING
     completed_paths: list[str] = Field(default_factory=list)
+    # Paths resolved without a change: the only proposal for them was a
+    # formatting-only rewrite, which Forge refused as out of scope.
+    unchanged_paths: list[str] = Field(default_factory=list)
     result: str | None = Field(default=None, max_length=64_000)
     verification: dict[str, str] = Field(default_factory=dict)
 
@@ -710,25 +713,35 @@ class PlanExecution(BaseModel):
             return step, None
         return None, "The write targets a path whose approved plan steps are already complete."
 
-    def record_write(self, step: PlanStep, path: str, *, ok: bool, result: str, substantive: bool = True) -> PlanStepState:
+    def record_write(self, step: PlanStep, path: str, *, ok: bool, result: str, substantive: bool = True, formatting_only: bool = False) -> PlanStepState:
         """Record a write; only a write that changed the file can complete a path.
 
         ``substantive`` is false when the file's content afterwards equals its
         content when the task started (line endings ignored). Such a write did
         no work, so the step stays pending (observed: a "refactor" that
         rewrote the unchanged function and was then reported as done).
+
+        ``formatting_only`` marks a proposal that differed from the file's
+        task-start content only in whitespace; Forge did not write it. The
+        path is resolved as needing no change, which the completion
+        assessment reports and never counts as a change.
         """
         state = self._state(step.id)
         state.result = result
         if not ok:
             state.state = PlanStepState.FAILED
             return state.state
-        if not substantive:
-            return state.state
         path = _normalize_path(path)
-        if path not in state.completed_paths:
+        if formatting_only:
+            if path not in state.unchanged_paths and path not in state.completed_paths:
+                state.unchanged_paths.append(path)
+        elif not substantive:
+            return state.state
+        elif path not in state.completed_paths:
             state.completed_paths.append(path)
-        if set(step.paths) <= set(state.completed_paths):
+            if path in state.unchanged_paths:
+                state.unchanged_paths.remove(path)
+        if set(step.paths) <= set(state.completed_paths) | set(state.unchanged_paths):
             state.state = PlanStepState.COMPLETED
         return state.state
 
@@ -805,7 +818,8 @@ class CompletionAssessment(BaseModel):
             f"planned checks passing after the last change: {self.checks_passed_after_last_change}/{self.checks_required}."
         )
         if self.status == "completed":
-            return summary
+            notes = [reason for reason in self.reasons if reason.startswith("Left unchanged")]
+            return " ".join([summary, *notes])
         return summary + " " + " ".join(self.reasons[:6]) + " The task is not complete."
 
 
@@ -837,7 +851,8 @@ def assess_plan_completion(plan_execution: PlanExecution, outcomes: Iterable[obj
     pending = [step for step in executable if states[step.id].state != PlanStepState.COMPLETED]
     for step in pending:
         if step.paths:
-            missing = [path for path in step.paths if path not in states[step.id].completed_paths]
+            resolved = set(states[step.id].completed_paths) | set(states[step.id].unchanged_paths)
+            missing = [path for path in step.paths if path not in resolved]
             reasons.append(f"{step.id} ({states[step.id].state.value}) has no completed change to: {', '.join(missing) or ', '.join(step.paths)}.")
     checks = list(dict.fromkeys((tuple(check.argv), check.cwd) for step in executable for check in step.verification_commands))
     passed_after = 0
@@ -856,6 +871,10 @@ def assess_plan_completion(plan_execution: PlanExecution, outcomes: Iterable[obj
             passed_after += 1
         else:
             failed.append(rendered)
+    unchanged = sorted({path for step in executable for path in states[step.id].unchanged_paths})
+    if unchanged:
+        reasons.append("Left unchanged (only a formatting rewrite was proposed): " + ", ".join(unchanged) + ".")
+    writes_planned = any(step.paths for step in executable)
     if failed:
         reasons.append("Planned check(s) failed after the last change: " + "; ".join(failed) + ".")
     if owed:
@@ -864,7 +883,7 @@ def assess_plan_completion(plan_execution: PlanExecution, outcomes: Iterable[obj
     # failed-check stop is a failure whatever else happened.
     if stop_reason in _FAILED_CHECK_STOPS or failed:
         status: CompletionStatus = "failed"
-    elif pending or owed:
+    elif pending or owed or (writes_planned and not substantive):
         status = "partially_completed" if substantive else "blocked"
     else:
         status = "completed"
