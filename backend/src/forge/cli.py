@@ -1209,6 +1209,31 @@ def compare_coding_reports_command(
         raise typer.Exit(code=2)
 
 
+@app.command("rescore-coding-reports")
+def rescore_coding_reports_command(
+    report: list[Path] = typer.Argument(..., help="Completed, container-verified m5-coding-2 live reports from one verifier image."),
+    output: Path = typer.Option(..., "--output", help="Write the JSON re-scoring report (never one of the sources)."),
+    human_output: Path | None = typer.Option(None, "--human-output", help="Write the human-readable summary."),
+    container_image: str = typer.Option("forge-backend:latest", "--container-image", help="Local image; must be the sources' verifier image digest."),
+) -> None:
+    """Re-score saved m5-coding-2 attempts with m5-coding-3 hidden behavioural checks (no provider calls)."""
+    from forge.agent.rescoring import RescoringError, render_rescoring_report, rescore_reports
+
+    if any(output.resolve() == path.resolve() for path in report) or (human_output is not None and any(human_output.resolve() == path.resolve() for path in report)):
+        raise typer.BadParameter("An output path may not overwrite a source report", param_hint="--output")
+    try:
+        result = rescore_reports(report, container_image=container_image)
+    except (OSError, json.JSONDecodeError, RescoringError, RuntimeError, ValueError) as error:
+        console.print(f"[red]Could not re-score coding reports:[/] {error}")
+        raise typer.Exit(code=1) from error
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    text = render_rescoring_report(result)
+    if human_output is not None:
+        human_output.write_text(text + "\n", encoding="utf-8")
+    console.print(text, markup=False, highlight=False)
+
+
 @app.command("analyze-coding-failures")
 def analyze_coding_failures_command(
     report: list[Path] = typer.Argument(..., help="One or more live JSON reports produced by evaluate-coding."),
