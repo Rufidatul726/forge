@@ -152,9 +152,26 @@ def _live_run_guard(function):
             if threading.current_thread() is threading.main_thread():
                 _TERMINATION_REQUESTED.clear()
                 previous_sigterm = signal.getsignal(signal.SIGTERM)
+
+                # Do not raise from the low-level signal callback.  In
+                # particular, raising KeyboardInterrupt while asyncio is in
+                # its selector tears down the event loop outside the task that
+                # owns the provider request.  asyncio.run() then has to clean
+                # up that still-pending request during loop shutdown, which
+                # can leave the process alive while it waits for the provider
+                # coroutine to settle.  Scheduling cancellation of the live
+                # benchmark task keeps the exception on its normal await
+                # boundary: _generate_with_retry records the cancelled
+                # request, the benchmark persists its interrupted snapshot,
+                # and only then do the guard and OS lock unwind.
+                loop = asyncio.get_running_loop()
+                live_task = asyncio.current_task()
+
                 def interrupt_on_sigterm(signum, frame):
                     _TERMINATION_REQUESTED.set()
-                    raise KeyboardInterrupt("Evaluation interrupted by SIGTERM")
+                    if live_task is not None and not live_task.done():
+                        loop.call_soon_threadsafe(live_task.cancel)
+
                 signal.signal(signal.SIGTERM, interrupt_on_sigterm)
             try:
                 return await function(provider, **kwargs)

@@ -313,7 +313,7 @@ def test_live_run_lock_released_when_owner_process_terminates(tmp_path):
 @pytest.mark.skipif(os.name == "nt", reason="Windows terminate does not deliver a catchable SIGTERM")
 def test_sigterm_during_provider_request_records_interruption(tmp_path):
     import signal
-    from forge.agent.coding_benchmark import LiveRunStore
+    from forge.agent.coding_benchmark import LiveRunStore, _live_run_lock, run_live_coding_benchmark
     path = tmp_path / "run.json"
     script = '''import asyncio,sys
 from pathlib import Path
@@ -328,12 +328,70 @@ asyncio.run(run_live_coding_benchmark(Provider(), provider_name="test", model="t
     try:
         assert child.stdout.readline().strip() == "provider-started"
         child.send_signal(signal.SIGTERM)
-        child.communicate(timeout=20)
+        child.communicate(timeout=10)
+        assert child.returncode != 0
         state = LiveRunStore.load(path).state
         assert state["status"] == "interrupted"
         assert state["interrupted_attempts"][0]["task_id"] == "bug_fix"
+        assert state["interrupted_attempts"][0]["provider_attempts"][0]["category"] == "cancelled"
         partial = json.loads(path.with_name("run.partial-report.json").read_text(encoding="utf-8"))
         assert partial["missing_task_ids"] == ["bug_fix"]
+        # communicate() reaps the subprocess; acquiring the OS lock proves its
+        # shutdown also released the checkpoint for a later resume.
+        with _live_run_lock(path):
+            pass
+
+        class ResumingProvider:
+            async def generate(self, request):
+                from forge.providers.models import GenerationResult
+                return GenerationResult(model=request.model, content='{"task_summary":"Ask","missing_information":["target"],"decision":"clarify","clarification_question":"Which target should change?","requirements":[],"acceptance_criteria":[],"repository_findings":[],"steps":[],"risks":[],"assumptions":[],"uncertainties":[]}')
+
+        report = asyncio.run(run_live_coding_benchmark(
+            ResumingProvider(), provider_name="test", model="test", configuration_id="test",
+            task_ids={"bug_fix"}, checkpoint_path=path, resume=True,
+        ))
+        assert report["run_status"] == "completed"
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            child.communicate(timeout=20)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows terminate does not deliver a catchable SIGTERM")
+def test_sigterm_during_checkpoint_persistence_finishes_interruption_safely(tmp_path):
+    """A signal in synchronous checkpoint I/O must not tear down its write."""
+    import signal
+    from forge.agent.coding_benchmark import LiveRunStore, _live_run_lock
+    path = tmp_path / "run.json"
+    script = '''import asyncio,sys,time
+from pathlib import Path
+from forge.agent import coding_benchmark
+from forge.agent.coding_benchmark import LiveRunStore, run_live_coding_benchmark
+original_replace = coding_benchmark._atomic_replace
+delayed = False
+def atomic_replace(source, target):
+    global delayed
+    if Path(target) == Path(sys.argv[1]) and not delayed and b'"request_in_flight": {' in Path(source).read_bytes():
+        delayed = True
+        print("checkpoint-saving", flush=True)
+        time.sleep(0.5)
+    return original_replace(source, target)
+coding_benchmark._atomic_replace = atomic_replace
+class Provider:
+    async def generate(self, request):
+        await asyncio.sleep(60)
+asyncio.run(run_live_coding_benchmark(Provider(), provider_name="test", model="test", configuration_id="test", task_ids={"bug_fix"}, checkpoint_path=Path(sys.argv[1])))
+'''
+    child = subprocess.Popen([sys.executable, "-c", script, str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        assert child.stdout.readline().strip() == "checkpoint-saving"
+        child.send_signal(signal.SIGTERM)
+        child.communicate(timeout=10)
+        state = LiveRunStore.load(path).state
+        assert state["status"] == "interrupted"
+        assert state["interrupted_attempts"][0]["task_id"] == "bug_fix"
+        with _live_run_lock(path):
+            pass
     finally:
         if child.poll() is None:
             child.terminate()
