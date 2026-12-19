@@ -2,6 +2,7 @@ from forge.config import ForgeSettings
 from forge.providers.errors import (
     ProviderError,
     ProviderAuthenticationError,
+    ProviderGenerationAbortedError,
     ProviderModelUnavailableError,
     ProviderRateLimitError,
     ProviderRequestError,
@@ -67,6 +68,7 @@ __all__ = [
     "OpenRouterProvider",
     "ProviderError",
     "ProviderAuthenticationError",
+    "ProviderGenerationAbortedError",
     "ProviderModelUnavailableError",
     "ProviderRateLimitError",
     "ProviderRequestError",

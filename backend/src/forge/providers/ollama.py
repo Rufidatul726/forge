@@ -8,6 +8,7 @@ import httpx
 
 from forge.providers.errors import (
     classify_provider_request_status,
+    ProviderGenerationAbortedError,
     ProviderRequestError,
     ProviderResponseError,
     ProviderResponseTooLargeError,
@@ -26,6 +27,26 @@ from forge.providers.models import (
 DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_MODELS = 1_000
+# Ollama stops a generation stuck in a repetition loop and answers HTTP 500
+# with this error text. Matched, never echoed.
+_REPETITION_ABORT = "token repeat limit reached"
+_ERROR_BODY_LIMIT = 4096
+
+
+async def _raise_for_error_status(response: httpx.Response) -> None:
+    """Raise the classified error for an HTTP error response from Ollama."""
+    if response.status_code < 400:
+        return
+    if response.status_code == 500:
+        body = b""
+        async for chunk in response.aiter_bytes():
+            body += chunk
+            if len(body) >= _ERROR_BODY_LIMIT:
+                break
+        if _REPETITION_ABORT in body[:_ERROR_BODY_LIMIT].decode("utf-8", errors="replace"):
+            raise ProviderGenerationAbortedError(status_code=500, provider_name="ollama")
+    error_type = classify_provider_request_status(response.status_code, "ollama")
+    raise error_type(status_code=response.status_code, provider_name="ollama")
 
 
 class OllamaProvider:
@@ -219,9 +240,7 @@ class OllamaProvider:
                 transport=self._transport,
             ) as client:
                 async with client.stream("POST", "/api/chat", json=payload) as response:
-                    if response.status_code >= 400:
-                        error_type = classify_provider_request_status(response.status_code, "ollama")
-                        raise error_type(status_code=response.status_code, provider_name="ollama")
+                    await _raise_for_error_status(response)
                     total_bytes = 0
                     has_sent_done = False
                     async for line in response.aiter_lines():
@@ -238,6 +257,8 @@ class OllamaProvider:
                         if not isinstance(item, Mapping):
                             raise ProviderResponseError
                         if "error" in item:
+                            if _REPETITION_ABORT in str(item.get("error")):
+                                raise ProviderGenerationAbortedError(provider_name="ollama")
                             raise ProviderRequestError
                         message = item.get("message")
                         content = ""
@@ -299,9 +320,7 @@ class OllamaProvider:
                 transport=self._transport,
             ) as client:
                 async with client.stream(method, path, json=payload) as response:
-                    if response.status_code >= 400:
-                        error_type = classify_provider_request_status(response.status_code, "ollama")
-                        raise error_type(status_code=response.status_code, provider_name="ollama")
+                    await _raise_for_error_status(response)
                     body = await self._read_limited(response)
         except httpx.TimeoutException as exc:
             raise ProviderTimeoutError from exc

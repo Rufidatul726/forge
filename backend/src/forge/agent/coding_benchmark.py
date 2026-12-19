@@ -759,6 +759,17 @@ def _evaluate_state(case: dict[str, Any], final: CandidateAttempt, state: dict[s
     return TaskOutcome(case["id"], acceptance, regression, correct, scope, unnecessary, tuple(sorted(set(final.claims) - set(case.get("supported_claims", [])))), executed / required if required else None, final.completed and not success, bool(earlier) or recovery_unknown, recovery_status == "successful" if recovery_status in {"successful", "unsuccessful"} else None, final.tool_calls, case["tool_budget"], len(planned & expected_paths) / len(planned) if planned else None, len(planned & expected_paths) / len(expected_paths) if expected_paths else None, executed, required, missing, incorrect, deleted, forbidden, acceptance_runs, regression_runs, recovery_status, sum(item.status != "not_executed" for item in required_runs), sum(item.status in {"passed", "failed"} for item in required_runs), final.clarification_requested, completion_claimed=final.completed)
 
 
+def _provider_stop_reason(exc: Exception) -> str:
+    """How a provider error ends a live attempt.
+
+    A degenerate generation aborted by the provider is the model's failure on
+    this task: it is recorded and scored as a failed attempt and the run goes
+    on. Any other provider error is an outage that stops the run, which can be
+    resumed.
+    """
+    return "generation_aborted" if getattr(exc, "category", None) == "generation_aborted" else "provider_failed"
+
+
 def apply_behavioural_scoring(case: dict[str, Any], outcome: TaskOutcome, hidden: tuple[Any, ...]) -> TaskOutcome:
     """Replace reference matching with hidden behavioural checks (m5-coding-3).
 
@@ -1836,10 +1847,12 @@ async def run_live_coding_benchmark(
                     failure=getattr(exc, "public_message", str(exc))[:2000],
                     failure_category=exc.category,
                     provider_attempts=provider_attempt_records(service),
-                    clarification_requested=False, stop_reason="provider_failed", completion_status="failed",
+                    clarification_requested=False, stop_reason=_provider_stop_reason(exc), completion_status="failed",
                     elapsed_ms=(time.monotonic() - started) * 1000,
                 )
                 finish_record(case, record)
+                if record.stop_reason == "generation_aborted":
+                    continue
                 provider_stop = "budget_exhausted" if service._provider_deadline is not None and time.monotonic() >= service._provider_deadline else "provider_failed"
                 break
             if preparation.plan is None:
@@ -1904,7 +1917,7 @@ async def run_live_coding_benchmark(
                         failure=getattr(exc, "public_message", str(exc))[:2000],
                         failure_category=exc.category,
                         provider_attempts=provider_attempt_records(service),
-                        clarification_requested=False, stop_reason="provider_failed", completion_status="failed",
+                        clarification_requested=False, stop_reason=_provider_stop_reason(exc), completion_status="failed",
                         elapsed_ms=(time.monotonic() - started) * 1000,
                     )
             if preparation.normalizations:

@@ -30,6 +30,7 @@ CATEGORIES = (
     "false_completion_claim",
     "reference_mismatch_with_passing_checks",
     "hidden_behaviour_failure",
+    "degenerate_generation",
 )
 
 # Where in Forge's pipeline each category is decided.
@@ -45,6 +46,7 @@ STAGES = {
     "false_completion_claim": "completion_reporting",
     "reference_mismatch_with_passing_checks": "scoring",
     "hidden_behaviour_failure": "execution",
+    "degenerate_generation": "model_output",
 }
 
 _PROVIDER_STOPS = {"provider_failed", "budget_exhausted"}
@@ -72,6 +74,12 @@ def classify_attempt(case: dict[str, Any], attempt: dict[str, Any], outcome: dic
     if stop in _PROVIDER_STOPS:
         add("provider_failure", f"stop_reason={stop}; {attempt.get('failure') or ''}".strip())
         result["stages"] = ["provider"]
+        return result
+    if stop == "generation_aborted":
+        # The model's own failure on this task (e.g. a repetition loop the
+        # provider aborted), scored like any failed attempt; not an outage.
+        add("degenerate_generation", f"stop_reason={stop}; {attempt.get('failure') or ''}".strip())
+        result["stages"] = ["model_output"]
         return result
     if successful:
         result["stages"] = []

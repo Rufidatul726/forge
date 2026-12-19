@@ -43,6 +43,19 @@ class ProviderUnavailableError(ProviderError):
     retryable = True
 
 
+class ProviderGenerationAbortedError(ProviderError):
+    """The provider stopped a degenerate generation (e.g. a repetition loop).
+
+    The model, not the service, failed: at the same input it fails the same
+    way, so retrying only repeats it.
+    """
+
+    code = "provider_generation_aborted"
+    category = "generation_aborted"
+    public_message = "The model's output was aborted by the provider because it degenerated (repetition)."
+    retryable = False
+
+
 class ProviderTimeoutError(ProviderError):
     code = "provider_timeout"
     category = "request_timeout"
