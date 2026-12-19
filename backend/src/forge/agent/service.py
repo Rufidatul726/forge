@@ -292,6 +292,8 @@ class AgentService:
                 "success": True,
                 "status_code": None,
                 "safe_error": None,
+                # Provider-neutral: how a response schema was applied, if reported.
+                **({"structured_output": response.structured_output} if getattr(response, "structured_output", None) else {}),
             })
             return response
         raise RuntimeError("Provider retry loop ended without a response")

@@ -540,6 +540,7 @@ class ProviderRequestAttempt(BaseModel):
     success: bool
     status_code: int | None = Field(default=None, ge=100, le=599)
     safe_error: str | None = Field(default=None, max_length=2000)
+    structured_output: Literal["enforced", "fallback_unconstrained"] | None = None
 
 
 class CodingAttemptRecord(BaseModel):
@@ -1493,6 +1494,12 @@ def live_evaluation_metrics(
             ),
             "provider_request_attempts": len(provider_requests),
             "provider_retry_attempts": sum(attempt.attempt > 1 for attempt in provider_requests),
+            # Successful requests whose response schema the provider enforced
+            # or had to drop (reported only by providers that say so).
+            "structured_output_requests": {
+                mode: sum(attempt.structured_output == mode for attempt in provider_requests)
+                for mode in ("enforced", "fallback_unconstrained")
+            },
             "provider_failure_categories": {
                 category: provider_request_failures.count(category)
                 for category in sorted(set(provider_request_failures))
@@ -2113,6 +2120,10 @@ def render_coding_report(report: dict[str, Any]) -> str:
             f"planning failures: {operational['planning_failures']}; elapsed total: {operational['elapsed_ms_total']} ms; "
             f"tool budget used: {fraction(operational['tool_budget_consumption'])}; token usage: not available"
         )
+        structured = operational.get("structured_output_requests") or {}
+        if any(structured.values()):
+            lines.append(f"Structured output: schema enforced on {structured.get('enforced', 0)} request(s); "
+                         f"schema rejected, unconstrained fallback on {structured.get('fallback_unconstrained', 0)}")
     if report.get("verification_image_digests"):
         lines.append("Verification image: " + ", ".join(report["verification_image_digests"]))
     if "forge_commit" in report:

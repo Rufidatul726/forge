@@ -32,6 +32,23 @@ GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
 
+# Keywords whose constraints make Gemini's decoder state machine too large
+# ("too many states for serving", HTTP 400, observed with Forge's grounded plan
+# schema on gemini-3.1-flash-lite). Removing them keeps the structure (types,
+# required fields, enums, anyOf, $defs/$ref) that decoding enforces; Forge's
+# plan validation still checks every removed bound afterwards.
+_GEMINI_DECODING_OMITTED = frozenset({"pattern", "minLength", "maxLength", "minItems", "maxItems", "default", "title"})
+
+
+def _gemini_response_json_schema(value: Any) -> Any:
+    """Reduce a JSON Schema to what Gemini's responseJsonSchema can serve."""
+    if isinstance(value, dict):
+        return {k: _gemini_response_json_schema(v) for k, v in value.items() if k not in _GEMINI_DECODING_OMITTED}
+    if isinstance(value, list):
+        return [_gemini_response_json_schema(item) for item in value]
+    return value
+
+
 def _gemini_schema(value: Any) -> Any:
     """Translate schemas for Gemini's OpenAPI subset; dispatch still validates strictly."""
     if isinstance(value, dict):
@@ -197,12 +214,34 @@ class GeminiProvider(_CloudProvider):
         if tools:
             payload["tools"] = tools
 
-        response = await self._request_json(
-            "POST",
-            f"/v1beta/models/{request.model}:generateContent",
-            headers={"x-goog-api-key": self._api_key},
-            payload=payload,
-        )
+        response: dict[str, Any] | None = None
+        structured_output = None
+        if request.response_schema is not None and not tools:
+            constrained = {**payload, "generationConfig": {
+                **payload["generationConfig"],
+                "responseMimeType": "application/json",
+                "responseJsonSchema": _gemini_response_json_schema(request.response_schema),
+            }}
+            try:
+                response = await self._request_json(
+                    "POST", f"/v1beta/models/{request.model}:generateContent",
+                    headers={"x-goog-api-key": self._api_key}, payload=constrained,
+                )
+                structured_output = "enforced"
+            except ProviderRequestError as exc:
+                # Gemini answers an unservable schema with HTTP 400 (bodies are
+                # never read). Repeat the request exactly as before structured
+                # output existed; any other failure, or a second 400, surfaces.
+                if type(exc) is not ProviderRequestError or exc.status_code != 400:
+                    raise
+                structured_output = "fallback_unconstrained"
+        if response is None:
+            response = await self._request_json(
+                "POST",
+                f"/v1beta/models/{request.model}:generateContent",
+                headers={"x-goog-api-key": self._api_key},
+                payload=payload,
+            )
         candidates = response.get("candidates")
         if not isinstance(candidates, list) or not candidates:
             raise ProviderResponseError
@@ -252,6 +291,7 @@ class GeminiProvider(_CloudProvider):
             message=assistant_message,
             tool_calls=tool_calls,
             done=True,
+            structured_output=structured_output,
         )
 
     async def stream_generate(

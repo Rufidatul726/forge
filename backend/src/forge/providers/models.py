@@ -49,6 +49,12 @@ class ProviderResponse(BaseModel):
     message: AssistantMessage | None = Field(default=None, exclude=True)
     tool_calls: list[ToolCall] = Field(default_factory=list, exclude=True)
     done: bool = True
+    # How a request's ``response_schema`` was applied, when a provider reports
+    # it: "enforced" (decoding was constrained by the schema) or
+    # "fallback_unconstrained" (the provider rejected the schema and the
+    # request was repeated without it). None: no schema, or not reported.
+    # Internal metadata: excluded from serialized API responses.
+    structured_output: Literal["enforced", "fallback_unconstrained"] | None = Field(default=None, exclude=True)
 
     def model_post_init(self, __context: Any) -> None:
         if self.message is None:
