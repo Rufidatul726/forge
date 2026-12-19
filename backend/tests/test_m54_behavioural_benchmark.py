@@ -678,3 +678,29 @@ def test_checkpointed_outcomes_round_trip_hidden_results():
     assert json.loads(json.dumps(asdict(restored))) == json.loads(json.dumps(asdict(outcome)))
     assert restored.successful and restored.behaviour_status == "passed" and restored.reference_match is False
     assert isinstance(restored.hidden_checks, tuple)
+
+
+def test_false_completion_is_judged_against_behavioural_success():
+    # Phase 4 found m5-coding-3 reports counting a claimed, behaviourally
+    # correct alternative as a false completion (claim and not reference match).
+    case = _cases()["small_feature"]
+    checks = hidden_checks_for(V3)["small_feature"]
+    alternative = evaluate_coding_task(case, [CandidateAttempt({"greet.py": ALTERNATIVE_GREET}, completed=True)])
+    assert alternative.false_completion and alternative.completion_claimed is True  # reference verdict
+    hidden = run_hidden_checks_locally({**case["files"], "greet.py": ALTERNATIVE_GREET}, checks)
+    scored = apply_behavioural_scoring(case, alternative, hidden)
+    assert scored.successful and scored.false_completion is False
+
+    unchanged = evaluate_coding_task(case, [CandidateAttempt({"greet.py": case["files"]["greet.py"]}, completed=True)])
+    failed = apply_behavioural_scoring(case, unchanged, run_hidden_checks_locally(case["files"], checks))
+    assert not failed.successful and failed.false_completion is True
+
+    unclaimed = evaluate_coding_task(case, [CandidateAttempt({"greet.py": case["files"]["greet.py"]})])
+    assert apply_behavioural_scoring(case, unclaimed, run_hidden_checks_locally(case["files"], checks)).false_completion is False
+
+    # Outcomes restored from checkpoints written before the claim was recorded
+    # keep their stored verdict.
+    legacy = {key: value for key, value in asdict(alternative).items() if key != "completion_claimed"}
+    restored = coding_benchmark._task_outcome_from_checkpoint(json.loads(json.dumps(legacy)))
+    assert restored.completion_claimed is None
+    assert apply_behavioural_scoring(case, restored, hidden).false_completion is True

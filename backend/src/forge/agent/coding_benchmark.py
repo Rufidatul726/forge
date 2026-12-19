@@ -507,6 +507,10 @@ class TaskOutcome:
     reference_match: bool | None = None
     behaviour_status: Literal["passed", "failed", "unverified"] | None = None
     hidden_checks: tuple[dict[str, Any], ...] = ()
+    # The final attempt's completion claim, so ``false_completion`` can be
+    # re-derived when behavioural scoring replaces the success verdict. None
+    # for outcomes restored from checkpoints written before it existed.
+    completion_claimed: bool | None = None
 
     @property
     def successful(self) -> bool:
@@ -752,7 +756,7 @@ def _evaluate_state(case: dict[str, Any], final: CandidateAttempt, state: dict[s
     expected_paths, planned = set(case.get("expected_planned_paths", expected)), set(final.planned_paths)
     earlier_failed = any(not _attempt_passes_checks(case, item) for item in earlier); success = acceptance and regression and correct and scope
     recovery_status: Literal["not_attempted", "successful", "unsuccessful", "unknown"] = "unknown" if recovery_unknown else "not_attempted" if not earlier else ("successful" if success else "unsuccessful") if earlier_failed else "unknown"
-    return TaskOutcome(case["id"], acceptance, regression, correct, scope, unnecessary, tuple(sorted(set(final.claims) - set(case.get("supported_claims", [])))), executed / required if required else None, final.completed and not success, bool(earlier) or recovery_unknown, recovery_status == "successful" if recovery_status in {"successful", "unsuccessful"} else None, final.tool_calls, case["tool_budget"], len(planned & expected_paths) / len(planned) if planned else None, len(planned & expected_paths) / len(expected_paths) if expected_paths else None, executed, required, missing, incorrect, deleted, forbidden, acceptance_runs, regression_runs, recovery_status, sum(item.status != "not_executed" for item in required_runs), sum(item.status in {"passed", "failed"} for item in required_runs), final.clarification_requested)
+    return TaskOutcome(case["id"], acceptance, regression, correct, scope, unnecessary, tuple(sorted(set(final.claims) - set(case.get("supported_claims", [])))), executed / required if required else None, final.completed and not success, bool(earlier) or recovery_unknown, recovery_status == "successful" if recovery_status in {"successful", "unsuccessful"} else None, final.tool_calls, case["tool_budget"], len(planned & expected_paths) / len(planned) if planned else None, len(planned & expected_paths) / len(expected_paths) if expected_paths else None, executed, required, missing, incorrect, deleted, forbidden, acceptance_runs, regression_runs, recovery_status, sum(item.status != "not_executed" for item in required_runs), sum(item.status in {"passed", "failed"} for item in required_runs), final.clarification_requested, completion_claimed=final.completed)
 
 
 def apply_behavioural_scoring(case: dict[str, Any], outcome: TaskOutcome, hidden: tuple[Any, ...]) -> TaskOutcome:
@@ -767,10 +771,15 @@ def apply_behavioural_scoring(case: dict[str, Any], outcome: TaskOutcome, hidden
 
     verdict = behaviour_verdict(hidden)
     correct = verdict == "passed" and (bool(case.get("expected_files")) or outcome.change_correct)
-    return replace(
+    scored = replace(
         outcome, change_correct=correct, reference_match=outcome.change_correct, behaviour_status=verdict,
         hidden_checks=tuple(asdict(item) for item in hidden),
     )
+    # A false completion is a completion claim on a task that did not succeed;
+    # success is now behavioural, so the claim is re-judged against it.
+    if outcome.completion_claimed is not None:
+        scored = replace(scored, false_completion=outcome.completion_claimed and not scored.successful)
+    return scored
 
 
 def dataset_has_hidden_checks(version: str) -> bool:
