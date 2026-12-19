@@ -22,6 +22,7 @@ import tempfile
 import time
 import threading
 import functools
+from types import SimpleNamespace
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -399,6 +400,7 @@ def _task_outcome_from_checkpoint(value: dict[str, Any]) -> TaskOutcome:
     restored = dict(value)
     for key in ("acceptance_commands", "regression_commands"):
         restored[key] = tuple(CommandOutcome(**item) if isinstance(item, dict) else item for item in restored.get(key, ()))
+    restored["hidden_checks"] = tuple(restored.get("hidden_checks", ()))
     return TaskOutcome(**restored)
 
 
@@ -498,6 +500,13 @@ class TaskOutcome:
     verification_attempted: int = 0
     verification_completed: int = 0
     clarification_requested: bool | None = None
+    # m5-coding-3 (behavioural scoring). ``change_correct`` then means the
+    # hidden behavioural checks passed; ``reference_match`` keeps the
+    # m5-coding-2 meaning (reference text/AST) as a diagnostic only. None on
+    # datasets without hidden checks.
+    reference_match: bool | None = None
+    behaviour_status: Literal["passed", "failed", "unverified"] | None = None
+    hidden_checks: tuple[dict[str, Any], ...] = ()
 
     @property
     def successful(self) -> bool:
@@ -745,6 +754,28 @@ def _evaluate_state(case: dict[str, Any], final: CandidateAttempt, state: dict[s
     return TaskOutcome(case["id"], acceptance, regression, correct, scope, unnecessary, tuple(sorted(set(final.claims) - set(case.get("supported_claims", [])))), executed / required if required else None, final.completed and not success, bool(earlier) or recovery_unknown, recovery_status == "successful" if recovery_status in {"successful", "unsuccessful"} else None, final.tool_calls, case["tool_budget"], len(planned & expected_paths) / len(planned) if planned else None, len(planned & expected_paths) / len(expected_paths) if expected_paths else None, executed, required, missing, incorrect, deleted, forbidden, acceptance_runs, regression_runs, recovery_status, sum(item.status != "not_executed" for item in required_runs), sum(item.status in {"passed", "failed"} for item in required_runs), final.clarification_requested)
 
 
+def apply_behavioural_scoring(case: dict[str, Any], outcome: TaskOutcome, hidden: tuple[Any, ...]) -> TaskOutcome:
+    """Replace reference matching with hidden behavioural checks (m5-coding-3).
+
+    A change task is correct when every scored hidden check passed, whatever
+    the code looks like. A no-change task keeps its rule (nothing changed and
+    Forge asked) and must also keep its behaviour. The reference verdict stays
+    available as ``reference_match`` and never affects success.
+    """
+    from forge.agent.behavioural import behaviour_verdict
+
+    verdict = behaviour_verdict(hidden)
+    correct = verdict == "passed" and (bool(case.get("expected_files")) or outcome.change_correct)
+    return replace(
+        outcome, change_correct=correct, reference_match=outcome.change_correct, behaviour_status=verdict,
+        hidden_checks=tuple(asdict(item) for item in hidden),
+    )
+
+
+def dataset_has_hidden_checks(version: str) -> bool:
+    return version in HIDDEN_CHECK_PATHS
+
+
 def _ratio(numerator: int, denominator: int) -> dict[str, int | float | None]:
     return {"numerator": numerator, "denominator": denominator, "value": numerator / denominator if denominator else None}
 
@@ -759,10 +790,34 @@ def summarize_coding_outcomes(outcomes: list[TaskOutcome]) -> dict[str, Any]:
     return {"task_success_rate": _ratio(sum(item.successful for item in outcomes), total), "acceptance_test_pass_rate": _ratio(sum(item.acceptance_passed for item in outcomes), total), "regression_test_pass_rate": _ratio(sum(item.regression_passed for item in outcomes), total), "correct_change_rate": _ratio(sum(item.change_correct for item in outcomes), total), "scope_compliance_rate": _ratio(sum(item.scope_compliant for item in outcomes), total), "unnecessary_file_modifications": _ratio(sum(len(item.unnecessary_files) for item in outcomes), total), "unsupported_repository_claims": _ratio(sum(len(item.unsupported_claims) for item in outcomes), total), "verification_coverage": _ratio(sum(item.verification_executed for item in outcomes), sum(item.verification_required for item in outcomes)), "verification_attempted": sum(item.verification_attempted for item in outcomes), "verification_started": sum(item.verification_executed for item in outcomes), "verification_completed": sum(item.verification_completed for item in outcomes), "false_completion_rate": _ratio(sum(item.false_completion for item in outcomes), total), "recovery_success_rate": _ratio(sum(item.recovery_status == "successful" for item in recovery), len(recovery)), "recovery_counts": {status: sum(item.recovery_status == status for item in outcomes) for status in ("not_attempted", "successful", "unsuccessful", "unknown")}, "tool_call_budget_usage": _ratio(sum(item.tool_calls for item in outcomes), sum(item.tool_budget for item in outcomes)), "planning_path_precision": average("planning_precision"), "planning_path_recall": average("planning_recall"), "outcomes": [asdict(item) | {"successful": item.successful} for item in outcomes]}
 
 
-def run_reference_coding_benchmark() -> dict[str, Any]:
-    dataset = load_coding_dataset()
+def run_reference_coding_benchmark(version: str | None = None, *, verify_container: bool = False,
+                                   container_image: str = "forge-backend:latest") -> dict[str, Any]:
+    """Validate the reference solutions against the dataset's own checks.
+
+    With hidden checks (m5-coding-3) the references are also scored
+    behaviourally: in the verifier container when ``verify_container`` is
+    set, otherwise through the same harness in a local isolated interpreter.
+    """
+    if version is not None and version not in DATASET_PATHS:
+        raise ValueError("Unknown benchmark dataset: " + version)
+    dataset = load_coding_dataset(version)
     outcomes = [evaluate_coding_task(case, ([CandidateAttempt({}), reference_attempt(case)] if case["id"] in RECOVERY_REFERENCE_CASES else [reference_attempt(case)])) for case in dataset["cases"]]
+    behaviour: dict[str, Any] = {}
+    if dataset_has_hidden_checks(dataset["version"]):
+        from forge.agent.behavioural import run_hidden_checks_in_container_batch, run_hidden_checks_locally
+
+        hidden = hidden_checks_for(dataset["version"])
+        items = [({**case["files"], **case["reference_candidate"]["changes"]}, hidden[case["id"]]) for case in dataset["cases"]]
+        if verify_container:
+            results, metadata = run_hidden_checks_in_container_batch(items, base_image=container_image)
+            behaviour = {"behaviour_runner": "container", "verification_image_digests": [metadata["image_digest"]]}
+        else:
+            results = [run_hidden_checks_locally(files, checks) for files, checks in items]
+            behaviour = {"behaviour_runner": "local_interpreter"}
+        outcomes = [apply_behavioural_scoring(case, outcome, result) for case, outcome, result in zip(dataset["cases"], outcomes, results)]
     report = summarize_coding_outcomes(outcomes)
+    report.update(behavioural_report_fields(dataset, [SimpleNamespace(task_id=case["id"]) for case in dataset["cases"]], outcomes))
+    report.update(behaviour)
     # The reference suite validates deterministic fixture behavior, so omit
     # wall-clock values that are meaningful only in live execution reports.
     for outcome in report["outcomes"]:
@@ -786,9 +841,12 @@ def write_coding_report(report: dict[str, Any], output: Path) -> None:
 
 
 @contextmanager
-def isolated_coding_fixture(task_id: str):
-    """Create a benchmark-owned fixture; capture is allowed only while it is open."""
-    dataset = load_coding_dataset()
+def isolated_coding_fixture(task_id: str, version: str | None = None):
+    """Create a benchmark-owned fixture; capture is allowed only while it is open.
+
+    Only the agent-visible case (files) is materialized; hidden checks never are.
+    """
+    dataset = load_coding_dataset(version)
     case = next((item for item in dataset["cases"] if item["id"] == task_id), None)
     if case is None:
         raise ValueError("Unknown benchmark task")
@@ -864,7 +922,7 @@ def attempt_record_from_planned_result(
     if root != fixture.root or task_id != fixture.task_id or benchmark_version != fixture.benchmark_version:
         raise ValueError("Result does not belong to the selected benchmark fixture")
     dataset = _load_dataset_for_version(benchmark_version)
-    if benchmark_version not in {"m5-coding-1", "m5-coding-2"} or benchmark_version != dataset["version"]:
+    if benchmark_version not in DATASET_PATHS or benchmark_version != dataset["version"]:
         raise ValueError("Benchmark version mismatch")
     case = next((item for item in dataset["cases"] if item["id"] == task_id), None)
     if case is None: raise ValueError("Unknown benchmark task")
@@ -1220,6 +1278,20 @@ def verify_attempt_in_container(
     outcome = _evaluate_state(case, final, record.final_files, runs["acceptance"], runs["regression"], recovery_unknown=bool(record.recovery_of))
     if record.failure and not case.get("expected_files"):
         outcome = replace(outcome, change_correct=False)
+    if dataset_has_hidden_checks(record.benchmark_version):
+        # Hidden checks are loaded only here, after the attempt has finished,
+        # and run against the same image digest as the visible checks.
+        from forge.agent.behavioural import run_hidden_checks_in_container, summarize_hidden_outcomes
+
+        hidden, hidden_metadata = run_hidden_checks_in_container(
+            record.final_files, hidden_checks_for(record.benchmark_version)[record.task_id],
+            base_image=image_id, owner_label=owner_label, run_label=run_label,
+        )
+        if hidden_metadata["image_digest"] != image_id:
+            raise RuntimeError("Hidden checks ran on a different verifier image")
+        outcome = apply_behavioural_scoring(case, outcome, hidden)
+        metadata["behaviour"] = summarize_hidden_outcomes(hidden)
+        metadata["cleanup_failures"].extend(hidden_metadata["cleanup_failures"])
     # A successful check with an unremoved temporary resource is not a fully
     # trustworthy verification result. Keep individual check evidence visible,
     # but make the aggregate authoritative outcome fail closed.
@@ -1470,6 +1542,55 @@ def _verification_image_digests(report: dict[str, Any]) -> list[str]:
     return sorted(digests)
 
 
+def behavioural_report_fields(dataset: dict[str, Any], attempts: list[Any], outcomes: list[TaskOutcome | None]) -> dict[str, Any]:
+    """Behavioural-scoring summary for datasets with hidden checks.
+
+    Every denominator is the number of selected attempts: a task without
+    independent evidence counts as unsuccessful, as in every M5 score.
+    ``reference_scored_success`` re-scores the same attempts the m5-coding-2
+    way (reference match instead of behaviour) for the carried tasks, so one
+    run reports both methodologies on identical inputs.
+    """
+    if not dataset_has_hidden_checks(dataset["version"]):
+        return {"scoring_method": "reference_match"}
+    carried_ids = {case["id"] for case in load_coding_dataset(dataset["carried_from"])["cases"]} if dataset.get("carried_from") else set()
+    by_task = {attempt.task_id: outcome for attempt, outcome in zip(attempts, outcomes)}
+
+    def subset(ids: list[str]) -> dict[str, Any]:
+        present = [by_task.get(task) for task in ids]
+        verified = [item for item in present if item is not None]
+        reference_success = sum(
+            item.acceptance_passed and item.regression_passed and item.scope_compliant and bool(item.reference_match)
+            for item in verified
+        )
+        return {
+            "task_success": _ratio(sum(item.successful for item in verified), len(ids)),
+            "behavioural_correctness": _ratio(sum(item.behaviour_status == "passed" for item in verified), len(ids)),
+            "reference_match": _ratio(sum(bool(item.reference_match) for item in verified), len(ids)),
+            "reference_scored_success": _ratio(reference_success, len(ids)),
+            "correct_behaviour_without_reference_match": sum(item.behaviour_status == "passed" and item.reference_match is False for item in verified),
+            "unverified": len(ids) - len(verified) + sum(item.behaviour_status == "unverified" for item in verified),
+        }
+
+    attempted = [attempt.task_id for attempt in attempts]
+    categories: dict[str, dict[str, int]] = {}
+    for outcome in outcomes:
+        for check in (outcome.hidden_checks if outcome is not None else ()):
+            if check["scored"]:
+                counts = categories.setdefault(check["category"], {"passed": 0, "total": 0})
+                counts["total"] += 1
+                counts["passed"] += check["status"] == "passed"
+    return {
+        "scoring_method": "behavioural_hidden_checks",
+        "behavioural_summary": {
+            "all": subset(attempted),
+            "carried": subset([task for task in attempted if task in carried_ids]),
+            "new": subset([task for task in attempted if task not in carried_ids]),
+            "scored_hidden_checks_by_category": dict(sorted(categories.items())),
+        },
+    }
+
+
 @_live_run_guard
 async def run_live_coding_benchmark(
     provider: Any,
@@ -1484,6 +1605,7 @@ async def run_live_coding_benchmark(
     provider_total_budget_seconds: float | None = None,
     checkpoint_path: Path | None = None,
     resume: bool = False,
+    dataset_version: str | None = None,
 ) -> dict[str, Any]:
     """Run the actual planned-agent workflow in isolated M5 fixtures.
 
@@ -1496,7 +1618,14 @@ async def run_live_coding_benchmark(
     from forge.providers.errors import ProviderError
     from forge.providers.models import ChatMessage
 
-    dataset = load_coding_dataset()
+    if dataset_version is not None and dataset_version not in DATASET_PATHS:
+        raise ValueError("Unknown benchmark dataset: " + dataset_version)
+    dataset = load_coding_dataset(dataset_version)
+    behavioural = dataset_has_hidden_checks(dataset["version"])
+    if behavioural and not verify_container:
+        # Behavioural scoring needs the hidden checks, and those run only in
+        # the independent verifier, never beside the agent.
+        raise ValueError(f"{dataset['version']} is scored by hidden behavioural checks and requires --verify-container")
     cases = [case for case in dataset["cases"] if task_ids is None or case["id"] in task_ids]
     unknown = (task_ids or set()) - {case["id"] for case in dataset["cases"]}
     if unknown:
@@ -1504,7 +1633,7 @@ async def run_live_coding_benchmark(
     if not cases:
         raise ValueError("No benchmark tasks selected")
     configuration = {
-        "dataset_version": dataset["version"], "dataset_checksum": _dataset_checksum(),
+        "dataset_version": dataset["version"], "dataset_checksum": _dataset_checksum(dataset["version"]),
         "task_ids": [case["id"] for case in cases], "provider": provider_name,
         "model": model, "configuration_id": configuration_id,
         "provider_timeout_seconds": provider_timeout_seconds,
@@ -1592,7 +1721,8 @@ async def run_live_coding_benchmark(
                 store.state["verifier_image_digest"] = digest
                 store.save()
             checks = (*outcome.acceptance_commands, *outcome.regression_commands)
-            if details.get("cleanup_failures") or any(item.status in {"timed_out", "start_failed", "not_executed"} for item in checks):
+            if (details.get("cleanup_failures") or any(item.status in {"timed_out", "start_failed", "not_executed"} for item in checks)
+                    or outcome.behaviour_status == "unverified"):
                 details["status"] = "incomplete"
                 verification_details.append(details)
                 return None
@@ -1657,7 +1787,7 @@ async def run_live_coding_benchmark(
         if saved:
             continue
         store.begin_task(case["id"])
-        with isolated_coding_fixture(case["id"]) as fixture:
+        with isolated_coding_fixture(case["id"], dataset["version"]) as fixture:
             service = AgentService(
                 fixture.root,
                 provider,
@@ -1818,7 +1948,7 @@ async def run_live_coding_benchmark(
         "evaluation_timestamp": datetime.now().astimezone().isoformat(),
         "forge_commit": store.state.get("forge_commit"),
         "forge_tree_dirty": store.state.get("forge_tree_dirty"),
-        "dataset_checksum": _dataset_checksum(),
+        "dataset_checksum": _dataset_checksum(dataset["version"]),
         "task_ids": [case["id"] for case in cases],
         "execution_limits": {
             "tool_budgets": {case["id"]: case["tool_budget"] for case in cases},
@@ -1834,6 +1964,7 @@ async def run_live_coding_benchmark(
             cases, attempts, recorded_outcomes, independent_outcomes,
             verify_container=verify_container, verification_details=verification_details,
         ),
+        **behavioural_report_fields(dataset, attempts, independent_outcomes),
         "agent_execution_record": recorded_report,
         "independent_snapshot_verification": independent_report,
         "independent_verification_details": verification_details,
@@ -1889,8 +2020,24 @@ def render_coding_report(report: dict[str, Any]) -> str:
         f"Evaluation basis: {report.get('evaluation_basis', 'reference fixture state')}",
         f"Task success: {success['numerator']}/{success['denominator']} ({success['value']})",
         f"Acceptance pass: {report['acceptance_test_pass_rate']['value']}; regression pass: {report['regression_test_pass_rate']['value']}",
-        f"Required-change correctness: {report['correct_change_rate']['value']}; scope compliance: {report['scope_compliance_rate']['value']}",
+        f"{'Behavioural' if report.get('scoring_method') == 'behavioural_hidden_checks' else 'Required-change'} correctness: "
+        f"{report['correct_change_rate']['value']}; scope compliance: {report['scope_compliance_rate']['value']}",
     ]
+    summary = report.get("behavioural_summary")
+    if summary is not None:
+        def ratio(value: dict[str, Any]) -> str:
+            return f"{value['numerator']}/{value['denominator']}"
+        carried, new = summary["carried"], summary["new"]
+        lines.append("Scoring: hidden behavioural checks; reference match is a diagnostic only")
+        lines.append(
+            f"Carried tasks: success {ratio(carried['task_success'])}; same attempts scored by reference match "
+            f"(m5-coding-2 method): {ratio(carried['reference_scored_success'])}; correct behaviour without "
+            f"reference match: {carried['correct_behaviour_without_reference_match']}; unverified: {carried['unverified']}"
+        )
+        lines.append(f"New edge-case tasks: success {ratio(new['task_success'])}; unverified: {new['unverified']}")
+        if summary["scored_hidden_checks_by_category"]:
+            lines.append("Scored hidden checks passed by category: " + ", ".join(
+                f"{key} {value['passed']}/{value['total']}" for key, value in summary["scored_hidden_checks_by_category"].items()))
     if report.get("run_status"):
         counts = report.get("task_counts", {})
         lines.insert(1, f"Run {report.get('run_id')}: {report['run_status']} — completed {counts.get('completed', 0)}/{counts.get('selected', 0)} selected tasks")
@@ -1970,6 +2117,10 @@ def render_coding_report(report: dict[str, Any]) -> str:
         lines.append("Verification image: " + ", ".join(report["verification_image_digests"]))
     if "forge_commit" in report:
         lines.append(f"Forge commit: {report.get('forge_commit') or 'unknown'}{' (dirty tree)' if report.get('forge_tree_dirty') else ''}")
+    hidden_by_task = {
+        outcome["task_id"]: outcome for outcome in (report.get("independent_snapshot_verification") or {}).get("outcomes", [])
+        if outcome.get("behaviour_status") is not None
+    }
     for attempt in report.get("attempts", []):
         # Usefulness of a question is for a reviewer to judge; the report
         # shows the question itself rather than scoring it.
@@ -1982,6 +2133,15 @@ def render_coding_report(report: dict[str, Any]) -> str:
         )
         if attempt.get("completion_status"):
             lines.append(f"  Forge outcome: {attempt['completion_status']}")
+        hidden = hidden_by_task.get(attempt.get("task_id"))
+        if hidden is not None:
+            scored = [check for check in hidden["hidden_checks"] if check["scored"]]
+            failing = [f"{check['id']} ({check['category']}, {check['status']})" for check in scored if check["status"] != "passed"]
+            lines.append(
+                f"  Hidden checks: {hidden['behaviour_status']} ({len(scored) - len(failing)}/{len(scored)} scored passed)"
+                f"{'; not passed: ' + ', '.join(failing) if failing else ''}; reference match: "
+                f"{'yes' if hidden.get('reference_match') else 'no'}"
+            )
         if attempt.get("failure"):
             lines.append(f"  Failure: {attempt['failure']}")
         response = (attempt.get("final_response") or "").strip()

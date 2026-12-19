@@ -138,14 +138,6 @@ def test_agent_visible_dataset_contains_no_hidden_content():
                 assert check["requirement"] not in visible
 
 
-def test_live_runner_never_reads_hidden_checks():
-    source = Path(coding_benchmark.__file__).read_text(encoding="utf-8")
-    # The only route to hidden data is hidden_checks_for, which the live agent
-    # loop does not call (increment 2 wires it into the independent verifier).
-    assert source.count("HIDDEN_CHECK_PATHS[") == 1
-    assert source.count("hidden_checks_for(") == 1
-
-
 # --- check schema ----------------------------------------------------------
 
 def _check(**overrides):
@@ -463,3 +455,226 @@ def test_real_container_leaves_no_resources():
 def test_docker_is_available_when_requested():
     if USE_DOCKER:
         assert shutil.which("docker")
+
+
+# --- increment 2: live runs scored behaviourally -----------------------------
+
+import asyncio
+from dataclasses import asdict, replace
+import uuid
+
+from forge.agent.coding_benchmark import (apply_behavioural_scoring, evaluate_coding_task, render_coding_report,
+    run_live_coding_benchmark, run_reference_coding_benchmark)
+from forge.agent.failure_analysis import classify_attempt
+from forge.providers.models import GenerationResult, ToolCall
+
+ALTERNATIVE_GREET = "def greet(name):\n    if not name:\n        return 'Hello, world'\n    return 'Hello, ' + name\n"
+UNIT = ["python", "-m", "unittest", "-q"]
+
+
+@pytest.fixture
+def live_settings(monkeypatch):
+    from forge.config import ForgeSettings
+
+    monkeypatch.setenv("OLLAMA_MODEL", "test-ollama")
+    monkeypatch.setattr("forge.agent.service.get_settings", lambda: ForgeSettings(_env_file=None, agent_research_max_calls=0))
+    monkeypatch.setattr("forge.agent.coding_benchmark.reclaim_orphaned_verifier_resources",
+                        lambda directory, *, held: {"own": {"containers": 0, "images": 0, "errors": []}, "other_runs": [], "errors": []})
+
+
+class Scripted:
+    """Plans one write, writes it, runs the visible checks; records every request."""
+
+    def __init__(self, path: str, content: str, test_module: str):
+        self.requests = []
+        self.turns = {
+            1: json.dumps({
+                "task_summary": "Task", "missing_information": [], "decision": "proceed", "clarification_question": "",
+                "requirements": ["Do it."], "acceptance_criteria": ["Requested behaviour works."], "repository_findings": [],
+                "steps": [{"id": "step-1", "summary": "Edit", "paths": [path], "symbols": [], "depends_on": [],
+                           "criterion_ids": ["criterion-1"], "acceptance_criteria": [], "verification": [], "verification_commands": []}],
+                "risks": [], "assumptions": [], "uncertainties": [],
+            }),
+            2: [ToolCall(name="write_file", arguments={"path": path, "content": content})],
+            3: [ToolCall(name="run_command", arguments={"argv": [*UNIT, test_module], "cwd": "."})],
+            4: [ToolCall(name="run_command", arguments={"argv": UNIT, "cwd": "."})],
+        }
+
+    async def generate(self, request):
+        self.requests.append(request)
+        turn = self.turns.get(len(self.requests))
+        if isinstance(turn, list):
+            return GenerationResult(model="test", tool_calls=turn)
+        return GenerationResult(model="test", content=turn or "All steps completed successfully.")
+
+
+def _fake_container_verifier(record, **kwargs):
+    """Stand-in for Docker on hosts without it: the same scoring, local execution."""
+    case = _cases()[record.task_id]
+    changes = {path: content for path, content in record.final_files.items() if case["files"].get(path) != content}
+    outcome = evaluate_coding_task(case, [CandidateAttempt(changes, clarification_requested=record.clarification_requested)])
+    hidden = run_hidden_checks_locally(record.final_files, coding_benchmark.hidden_checks_for(record.benchmark_version)[record.task_id])
+    outcome = replace(apply_behavioural_scoring(case, outcome, hidden),
+                      acceptance_commands=tuple(replace(item, verified_final_state=True) for item in outcome.acceptance_commands),
+                      regression_commands=tuple(replace(item, verified_final_state=True) for item in outcome.regression_commands))
+    return outcome, {"mode": "independent_read_only_snapshot", "cleanup_failures": [],
+                     "behaviour": behavioural.summarize_hidden_outcomes(hidden)}
+
+
+@pytest.fixture(params=["fake", pytest.param("docker", marks=docker)])
+def verifier(request, monkeypatch):
+    if request.param == "fake":
+        monkeypatch.setattr(coding_benchmark, "verify_attempt_in_container", _fake_container_verifier)
+    return request.param
+
+
+def _live(provider, tmp_path, *, task, **extra):
+    options = {"provider_name": "scripted", "model": "test", "configuration_id": "unit", "task_ids": {task},
+               "verify_container": True, "container_image": IMAGE, "dataset_version": V3,
+               "checkpoint_path": tmp_path / "evaluations" / "m54-run.json"} | extra
+    return asyncio.run(run_live_coding_benchmark(provider, **options))
+
+
+def test_m5_coding_3_requires_independent_container_verification(live_settings):
+    with pytest.raises(ValueError, match="requires --verify-container"):
+        asyncio.run(run_live_coding_benchmark(object(), provider_name="t", model="t", configuration_id="t", dataset_version=V3))
+    with pytest.raises(ValueError, match="Unknown benchmark dataset"):
+        asyncio.run(run_live_coding_benchmark(object(), provider_name="t", model="t", configuration_id="t", dataset_version="m5-coding-9"))
+
+
+def test_live_v3_accepts_a_correct_alternative_the_reference_rejects(live_settings, verifier, tmp_path):
+    report = _live(Scripted("greet.py", ALTERNATIVE_GREET, "test_greet"), tmp_path, task="small_feature")
+    assert report["run_status"] == "completed" and report["dataset_version"] == V3
+    assert report["dataset_checksum"] == _dataset_checksum(V3)
+    assert report["scoring_method"] == "behavioural_hidden_checks"
+    outcome = report["independent_snapshot_verification"]["outcomes"][0]
+    assert outcome["successful"] and outcome["behaviour_status"] == "passed" and outcome["reference_match"] is False
+    carried = report["behavioural_summary"]["carried"]
+    assert carried["task_success"]["numerator"] == 1 and carried["reference_scored_success"]["numerator"] == 0
+    assert carried["correct_behaviour_without_reference_match"] == 1
+    assert report["behavioural_summary"]["new"]["task_success"]["denominator"] == 0
+    text = render_coding_report(report)
+    assert "Hidden checks: passed (3/3 scored passed); reference match: no" in text
+    assert "Behavioural correctness" in text
+
+
+def test_live_v3_rejects_code_that_only_passes_the_visible_check(live_settings, verifier, tmp_path):
+    report = _live(Scripted("greet.py", "def greet(name):\n    return 'Hello, world'\n", "test_greet"), tmp_path, task="small_feature")
+    outcome = report["independent_snapshot_verification"]["outcomes"][0]
+    assert outcome["acceptance_passed"] and outcome["regression_passed"] and outcome["scope_compliant"]
+    assert not outcome["successful"] and outcome["behaviour_status"] == "failed"
+    analysis = classify_attempt(_cases()["small_feature"], report["attempts"][0], outcome)
+    assert "hidden_behaviour_failure" in analysis["categories"]
+    assert "reference_mismatch_with_passing_checks" not in analysis["categories"]
+
+
+def test_live_v3_new_edge_case_task(live_settings, verifier, tmp_path):
+    reference = _cases()["boundary_range"]["reference_candidate"]["changes"]["ports.py"]
+    report = _live(Scripted("ports.py", reference, "test_ports"), tmp_path, task="boundary_range")
+    assert report["task_success_rate"]["numerator"] == 1
+    assert report["behavioural_summary"]["new"]["task_success"] == {"numerator": 1, "denominator": 1, "value": 1.0}
+    assert report["behavioural_summary"]["scored_hidden_checks_by_category"]["boundary"] == {"passed": 5, "total": 5}
+
+
+def test_hidden_checks_never_reach_the_agent_and_never_leave_the_verifier(live_settings, verifier, tmp_path, monkeypatch):
+    """Hidden data is loaded only after the attempt ends; no request, report or checkpoint contains it."""
+    from forge.agent.service import AgentService
+
+    sentinel = "SENTINEL-" + uuid.uuid4().hex
+    agent_active = False
+    loads = []
+    real_loader = coding_benchmark.hidden_checks_for
+
+    def guarded_loader(version):
+        if agent_active:
+            raise AssertionError("hidden checks loaded while the agent was running")
+        loads.append(version)
+        checks = real_loader(version)
+        probe = {"id": "p9", "category": "core", "requirement": sentinel, "scored": False, "kind": "call",
+                 "module": "greet", "function": "greet", "args": [sentinel], "expect": {"returns": sentinel}}
+        return {task: [*items, probe] for task, items in checks.items()}
+
+    def during_agent(method):
+        async def wrapped(self, *args, **kwargs):
+            nonlocal agent_active
+            agent_active = True
+            try:
+                return await method(self, *args, **kwargs)
+            finally:
+                agent_active = False
+        return wrapped
+
+    monkeypatch.setattr(coding_benchmark, "hidden_checks_for", guarded_loader)
+    monkeypatch.setattr(AgentService, "prepare_implementation_plan", during_agent(AgentService.prepare_implementation_plan))
+    monkeypatch.setattr(AgentService, "run_autonomous", during_agent(AgentService.run_autonomous))
+    provider = Scripted("greet.py", ALTERNATIVE_GREET, "test_greet")
+    report = _live(provider, tmp_path, task="small_feature")
+    assert loads == [V3]                                   # loaded once, by the verifier
+    checks = report["independent_snapshot_verification"]["outcomes"][0]["hidden_checks"]
+    assert any(item["id"] == "p9" for item in checks)      # the planted check really ran
+    for request in provider.requests:
+        assert sentinel not in request.model_dump_json()
+    assert sentinel not in json.dumps(report, default=str)
+    assert sentinel not in (tmp_path / "evaluations" / "m54-run.json").read_text(encoding="utf-8")
+
+
+def test_unverified_behaviour_is_retried_on_resume_without_the_provider(live_settings, tmp_path, monkeypatch):
+    calls = {"n": 0}
+
+    def flaky_verifier(record, **kwargs):
+        calls["n"] += 1
+        outcome, details = _fake_container_verifier(record)
+        if calls["n"] == 1:
+            outcome = replace(outcome, behaviour_status="unverified", change_correct=False)
+        return outcome, details
+
+    monkeypatch.setattr(coding_benchmark, "verify_attempt_in_container", flaky_verifier)
+    first = _live(Scripted("greet.py", ALTERNATIVE_GREET, "test_greet"), tmp_path, task="small_feature")
+    assert first["run_status"] == "verification_incomplete"
+    assert first["task_counts"]["verification_incomplete"] == 1
+
+    class NoProvider:
+        async def generate(self, request):
+            raise AssertionError("resume must reuse the saved snapshot")
+
+    second = _live(NoProvider(), tmp_path, task="small_feature", resume=True)
+    assert second["run_status"] == "completed" and second["task_success_rate"]["numerator"] == 1
+
+
+def test_resume_cannot_switch_dataset_version(live_settings, tmp_path, monkeypatch):
+    monkeypatch.setattr(coding_benchmark, "verify_attempt_in_container", _fake_container_verifier)
+    _live(Scripted("greet.py", ALTERNATIVE_GREET, "test_greet"), tmp_path, task="small_feature")
+    with pytest.raises(ValueError):
+        _live(object(), tmp_path, task="small_feature", resume=True, dataset_version="m5-coding-2")
+
+
+def test_v2_live_reports_keep_reference_scoring(live_settings, tmp_path, monkeypatch):
+    provider = Scripted("greet.py", ALTERNATIVE_GREET, "test_greet")
+    report = asyncio.run(run_live_coding_benchmark(provider, provider_name="s", model="test", configuration_id="u", task_ids={"small_feature"}))
+    assert report["dataset_version"] == "m5-coding-2" and report["scoring_method"] == "reference_match"
+    outcome = report["outcomes"][0]
+    assert outcome["behaviour_status"] is None and outcome["reference_match"] is None and not outcome["change_correct"]
+
+
+def test_reference_validation_of_m5_coding_3_locally():
+    report = run_reference_coding_benchmark(V3)
+    assert report["task_success_rate"] == {"numerator": 16, "denominator": 16, "value": 1.0}
+    assert report["behaviour_runner"] == "local_interpreter" and report["scoring_method"] == "behavioural_hidden_checks"
+    assert report["behavioural_summary"]["carried"]["reference_scored_success"]["numerator"] == 12
+    assert run_reference_coding_benchmark()["scoring_method"] == "reference_match"
+
+
+@docker
+def test_reference_validation_of_m5_coding_3_in_docker():
+    report = run_reference_coding_benchmark(V3, verify_container=True, container_image=IMAGE)
+    assert report["task_success_rate"]["numerator"] == 16 and report["behaviour_runner"] == "container"
+
+
+def test_checkpointed_outcomes_round_trip_hidden_results():
+    case = _cases()["small_feature"]
+    hidden = run_hidden_checks_locally({**case["files"], "greet.py": ALTERNATIVE_GREET}, hidden_checks_for(V3)["small_feature"])
+    outcome = apply_behavioural_scoring(case, evaluate_coding_task(case, [CandidateAttempt({"greet.py": ALTERNATIVE_GREET})]), hidden)
+    restored = coding_benchmark._task_outcome_from_checkpoint(json.loads(json.dumps(asdict(outcome))))
+    assert json.loads(json.dumps(asdict(restored))) == json.loads(json.dumps(asdict(outcome)))
+    assert restored.successful and restored.behaviour_status == "passed" and restored.reference_match is False
+    assert isinstance(restored.hidden_checks, tuple)

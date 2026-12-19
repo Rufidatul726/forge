@@ -1135,6 +1135,7 @@ def evaluate_coding_command(
     provider_total_budget: float | None = typer.Option(None, "--provider-total-budget", min=1.0, max=3600.0, help="Bound the total provider time spent on one coding task, including bounded retries."),
     run_id: str | None = typer.Option(None, "--run-id", help="Stable ID for a new durable live evaluation run."),
     resume: str | None = typer.Option(None, "--resume", help="Resume the named live evaluation run from .forge/evaluations."),
+    dataset: str | None = typer.Option(None, "--dataset", help="Benchmark dataset version (default m5-coding-2). m5-coding-3 is scored by hidden behavioural checks and requires --verify-container for live runs."),
 ) -> None:
     """Run reference fixtures or an opt-in live planned-agent M5 evaluation."""
     from forge.agent.coding_benchmark import (render_coding_report, run_live_coding_benchmark,
@@ -1166,12 +1167,17 @@ def evaluate_coding_command(
                 provider_total_budget_seconds=provider_total_budget,
                 checkpoint_path=(Path(".forge") / "evaluations" / f"{resume or run_id}.json") if (resume or run_id) else None,
                 resume=resume is not None,
+                dataset_version=dataset,
             ))
         except (ProviderError, ValueError, RuntimeError) as error:
             console.print(f"[red]Could not run live coding evaluation:[/] {getattr(error, 'public_message', str(error))}")
             raise typer.Exit(code=1) from error
     else:
-        report = run_reference_coding_benchmark()
+        try:
+            report = run_reference_coding_benchmark(dataset, verify_container=verify_container, container_image=container_image)
+        except (ValueError, RuntimeError) as error:
+            console.print(f"[red]Could not run reference coding evaluation:[/] {error}")
+            raise typer.Exit(code=1) from error
     if output is not None:
         write_coding_report(report, output)
     human_report = render_coding_report(report)

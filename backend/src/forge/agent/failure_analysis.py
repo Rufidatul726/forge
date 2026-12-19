@@ -5,7 +5,10 @@ Classifies every unsuccessful attempt from evidence already in the report
 case. It never reruns a provider, a command or a verifier, and it never
 changes a score: ``reference_mismatch_with_passing_checks`` marks attempts whose trusted
 checks and scope passed but whose code differs from the reference solution,
-for human review; they remain failures in every metric.
+for human review; they remain failures in every metric. On datasets with
+hidden behavioural checks (m5-coding-3) a reference mismatch is not a failure
+and is not labelled; ``hidden_behaviour_failure`` names the failing check ids
+and categories instead.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ CATEGORIES = (
     "verification_recovery_failure",
     "false_completion_claim",
     "reference_mismatch_with_passing_checks",
+    "hidden_behaviour_failure",
 )
 
 # Where in Forge's pipeline each category is decided.
@@ -40,6 +44,7 @@ STAGES = {
     "verification_recovery_failure": "execution",
     "false_completion_claim": "completion_reporting",
     "reference_mismatch_with_passing_checks": "scoring",
+    "hidden_behaviour_failure": "execution",
 }
 
 _PROVIDER_STOPS = {"provider_failed", "budget_exhausted"}
@@ -116,8 +121,13 @@ def classify_attempt(case: dict[str, Any], attempt: dict[str, Any], outcome: dic
         add("verification_recovery_failure", f"stop_reason={stop}; a check failed during the run: {failed_in_run}")
     if attempt.get("completion_claim"):
         add("false_completion_claim", f"completion claimed (Forge outcome: {attempt.get('completion_status') or 'not recorded'})")
+    behaviour = outcome.get("behaviour_status") if outcome is not None else None
+    if behaviour == "failed":
+        # m5-coding-3: only check ids and categories, never hidden contents.
+        failing = [f"{check['id']} ({check['category']})" for check in outcome.get("hidden_checks", []) if check["scored"] and check["status"] != "passed"]
+        add("hidden_behaviour_failure", f"scored hidden checks not passed: {failing}")
     if (
-        outcome is not None and expected and not outcome.get("change_correct")
+        behaviour is None and outcome is not None and expected and not outcome.get("change_correct")
         and outcome.get("acceptance_passed") and outcome.get("regression_passed") and outcome.get("scope_compliant")
         and all(final.get(path, initial.get(path)) != initial.get(path) for path in required)
     ):
