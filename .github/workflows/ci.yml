@@ -55,7 +55,7 @@ jobs:
         # here would mean missing coverage, so fail the job on any skip.
         run: |
           uv run --locked --project backend --extra dev env FORGE_M5_CONTAINER_TEST=1 \
-            pytest backend/tests/test_m5_container_verification.py -v -rs | tee docker-tests.log
+            pytest backend/tests/test_m5_container_verification.py backend/tests/test_m54_behavioural_benchmark.py -v -rs | tee docker-tests.log
           if grep -q "SKIPPED" docker-tests.log; then echo "Docker tests were skipped"; exit 1; fi
       - name: Verification resources were cleaned up
         run: |

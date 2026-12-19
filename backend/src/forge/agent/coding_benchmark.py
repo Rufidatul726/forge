@@ -29,6 +29,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 DATASET_PATH = Path(__file__).parent / "benchmarks" / "m5_coding.json"
 DATASET_V1_PATH = Path(__file__).parent / "benchmarks" / "m5_coding_v1.json"
+DATASET_V3_PATH = Path(__file__).parent / "benchmarks" / "m5_coding_v3.json"
+# Hidden behavioural checks for m5-coding-3. Read only by the independent
+# verifier through ``hidden_checks_for``; never part of the loaded dataset.
+HIDDEN_CHECKS_V3_PATH = Path(__file__).parent / "benchmarks" / "m5_coding_v3_hidden.json"
+DEFAULT_DATASET_VERSION = "m5-coding-2"
+DATASET_PATHS = {"m5-coding-1": DATASET_V1_PATH, "m5-coding-2": DATASET_PATH, "m5-coding-3": DATASET_V3_PATH}
+HIDDEN_CHECK_PATHS = {"m5-coding-3": HIDDEN_CHECKS_V3_PATH}
 RECORD_VERSION = "m5-attempt-1"
 DEFAULT_COMMAND_TIMEOUT_SECONDS = 15.0
 CONTAINER_TIMEOUT_SECONDS = 30.0
@@ -41,8 +48,12 @@ CommandStatus = Literal["passed", "failed", "timed_out", "not_executed", "start_
 
 
 def _dataset_checksum(version: str | None = None) -> str:
-    """Fingerprint the exact fixture bytes, rather than only its friendly version."""
-    path = DATASET_V1_PATH if version == "m5-coding-1" else DATASET_PATH
+    """Fingerprint the exact fixture bytes, rather than only its friendly version.
+
+    For m5-coding-3 the dataset file embeds its hidden checks' SHA-256, and
+    loading refuses a mismatch, so this digest covers both files.
+    """
+    path = _dataset_path(version)
     return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
 
 
@@ -578,9 +589,26 @@ class CodingAttemptRecord(BaseModel):
         return [str(_safe_relative_path(value)).replace("\\", "/") for value in values]
 
 
+def _dataset_path(version: str | None) -> Path:
+    """Unknown versions keep the historical behaviour of loading the default."""
+    return DATASET_PATHS.get(version or DEFAULT_DATASET_VERSION, DATASET_PATH)
+
+
 def load_coding_dataset(version: str | None = None) -> dict[str, Any]:
-    path = DATASET_V1_PATH if version == "m5-coding-1" else DATASET_PATH
-    return json.loads(path.read_text(encoding="utf-8"))
+    """Load the agent-visible dataset. Hidden checks are never included."""
+    return json.loads(_dataset_path(version).read_text(encoding="utf-8"))
+
+
+def hidden_checks_for(version: str) -> dict[str, list[dict[str, Any]]]:
+    """Hidden behavioural checks for ``version``, validated and digest-bound.
+
+    Only the independent verifier and the benchmark's own tests call this.
+    """
+    from forge.agent.behavioural import HiddenCheckError, load_hidden_checks
+
+    if version not in HIDDEN_CHECK_PATHS:
+        raise HiddenCheckError(f"{version} has no hidden checks")
+    return load_hidden_checks(load_coding_dataset(version), HIDDEN_CHECK_PATHS[version])
 
 
 def _load_dataset_for_version(version: str) -> dict[str, Any]:

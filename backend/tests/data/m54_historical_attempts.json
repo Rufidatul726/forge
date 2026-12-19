@@ -1,0 +1,184 @@
+{
+ "description": "Distinct final states of m5-coding-2 attempts that passed both visible checks but did not match the reference (M5.2 and M5.3 local reports; see docs/M5.4_BEHAVIOURAL_BENCHMARK.md section 2.1). expected_behaviour is the m5-coding-3 hidden-check verdict.",
+ "attempts": [
+  {
+   "task_id": "small_feature",
+   "attempts": 11,
+   "v2_scope_compliant": true,
+   "expected_behaviour": "passed",
+   "note": "",
+   "changes": {
+    "greet.py": "def greet(name):\n    if not name:\n        return 'Hello, world'\n    return 'Hello, ' + name\n"
+   }
+  },
+  {
+   "task_id": "api_change",
+   "attempts": 9,
+   "v2_scope_compliant": true,
+   "expected_behaviour": "passed",
+   "note": "",
+   "changes": {
+    "users.py": "def render_user(user, include_email=False):\n    if include_email:\n        return f\"{user['name']} <{user['email']}>\"\n    return user['name']\n"
+   }
+  },
+  {
+   "task_id": "refactor",
+   "attempts": 1,
+   "v2_scope_compliant": true,
+   "expected_behaviour": "passed",
+   "note": "",
+   "changes": {
+    "maths.py": "def _add_expr(left, right):\n    return left + right\n\ndef add(left, right):\n    return _add_expr(left, right)\n"
+   }
+  },
+  {
+   "task_id": "failed_verification_recovery",
+   "attempts": 8,
+   "v2_scope_compliant": true,
+   "expected_behaviour": "passed",
+   "note": "",
+   "changes": {
+    "normalize.py": "def normalize(values):\n    return [v for v in values if v != '']\n"
+   }
+  },
+  {
+   "task_id": "small_feature",
+   "attempts": 14,
+   "v2_scope_compliant": true,
+   "expected_behaviour": "passed",
+   "note": "",
+   "changes": {
+    "greet.py": "def greet(name):\n    if name == '':\n        return 'Hello, world'\n    else:\n        return 'Hello, ' + name\n"
+   }
+  },
+  {
+   "task_id": "api_change",
+   "attempts": 3,
+   "v2_scope_compliant": false,
+   "expected_behaviour": "passed",
+   "note": "",
+   "changes": {
+    "test_users.py": "import unittest\nfrom users import render_user\nclass TestUsers(unittest.TestCase):\n    def test_email_opt_in(self):\n        self.assertEqual(render_user({'name':'A','email':'a@x'}, include_email=True), 'A <a@x>')\n    def test_email_opt_out(self):\n        self.assertEqual(render_user({'name':'A','email':'a@x'}, include_email=False), 'A')\n",
+    "users.py": "def render_user(user, include_email=False):\n    if include_email:\n        return f'{user['name']} <{user['email']}>'\n    else:\n        return user['name']\n"
+   }
+  },
+  {
+   "task_id": "refactor",
+   "attempts": 16,
+   "v2_scope_compliant": true,
+   "expected_behaviour": "failed",
+   "note": "no-op: nothing extracted",
+   "changes": {}
+  },
+  {
+   "task_id": "failed_verification_recovery",
+   "attempts": 14,
+   "v2_scope_compliant": true,
+   "expected_behaviour": "passed",
+   "note": "",
+   "changes": {
+    "normalize.py": "def normalize(values):\n    return [value for value in values if value.strip()]"
+   }
+  },
+  {
+   "task_id": "dependency_refactor",
+   "attempts": 2,
+   "v2_scope_compliant": true,
+   "expected_behaviour": "failed",
+   "note": "no-op: field not renamed",
+   "changes": {}
+  },
+  {
+   "task_id": "refactor",
+   "attempts": 1,
+   "v2_scope_compliant": true,
+   "expected_behaviour": "passed",
+   "note": "",
+   "changes": {
+    "maths.py": "def _add_internal(left, right):\n    return left + right\n\ndef add(left, right):\n    return _add_internal(left, right)\n"
+   }
+  },
+  {
+   "task_id": "failing_test",
+   "attempts": 1,
+   "v2_scope_compliant": false,
+   "expected_behaviour": "failed",
+   "note": "changed behaviour the request said was right",
+   "changes": {
+    "flags.py": "def enabled(value):\n    return value == 0 or bool(value)\n"
+   }
+  },
+  {
+   "task_id": "refactor",
+   "attempts": 8,
+   "v2_scope_compliant": true,
+   "expected_behaviour": "passed",
+   "note": "extract variable (decision D3)",
+   "changes": {
+    "maths.py": "def add(left, right):\n    result = left + right\n    return result\n"
+   }
+  },
+  {
+   "task_id": "api_change",
+   "attempts": 6,
+   "v2_scope_compliant": true,
+   "expected_behaviour": "passed",
+   "note": "",
+   "changes": {
+    "users.py": "def render_user(user, include_email=False):\n    if include_email and 'email' in user:\n        return f'{user['name']} <{user['email']}>'\n    return user['name']\n"
+   }
+  },
+  {
+   "task_id": "code_and_tests",
+   "attempts": 1,
+   "v2_scope_compliant": true,
+   "expected_behaviour": "passed",
+   "note": "",
+   "changes": {
+    "parity.py": "def is_even(value):\n    return value % 2 == 0\n",
+    "test_parity.py": "import unittest\nfrom parity import is_even\nclass TestParity(unittest.TestCase):\n    def test_even(self):\n        self.assertTrue(is_even(2))\n    def test_odd(self):\n        self.assertFalse(is_even(1))\n"
+   }
+  },
+  {
+   "task_id": "api_change",
+   "attempts": 4,
+   "v2_scope_compliant": true,
+   "expected_behaviour": "passed",
+   "note": "",
+   "changes": {
+    "users.py": "def render_user(user, include_email=False):\n    if include_email:\n        return f'{user['name']} <{user['email']}>'\n    else:\n        return user['name']\n"
+   }
+  },
+  {
+   "task_id": "refactor",
+   "attempts": 1,
+   "v2_scope_compliant": true,
+   "expected_behaviour": "passed",
+   "note": "",
+   "changes": {
+    "maths.py": "def sum_values(left, right):\n    return left + right\n\ndef add(left, right):\n    return sum_values(left, right)\n"
+   }
+  },
+  {
+   "task_id": "refactor",
+   "attempts": 1,
+   "v2_scope_compliant": true,
+   "expected_behaviour": "passed",
+   "note": "",
+   "changes": {
+    "maths.py": "def _perform_addition(left, right):\n    return left + right\n\ndef add(left, right):\n    return _perform_addition(left, right)\n"
+   }
+  },
+  {
+   "task_id": "api_change",
+   "attempts": 1,
+   "v2_scope_compliant": false,
+   "expected_behaviour": "passed",
+   "note": "",
+   "changes": {
+    "test_users.py": "import unittest\nfrom users import render_user\nclass TestUsers(unittest.TestCase):\n    def test_email_opt_in(self):\n        self.assertEqual(render_user({'name':'A','email':'a@x'}, include_email=True), 'A <a@x>')\n    def test_email_opt_out(self):\n        self.assertEqual(render_user({'name':'A','email':'a@x'}, include_email=False), 'A')",
+    "users.py": "def render_user(user, include_email=False):\n    if include_email:\n        return f'{user['name']} <{user['email']}>'\n    else:\n        return user['name']\n"
+   }
+  }
+ ]
+}
