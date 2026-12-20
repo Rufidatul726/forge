@@ -307,7 +307,7 @@ def main(
                 max_tokens=512,
                 research_fresh=fresh_research,
             )
-            agent_service = AgentService(root, provider)
+            agent_service = AgentService(root, provider, settings=settings)
             verification_candidates = []
             planning_seconds = None
             execution_seconds = None
@@ -1281,7 +1281,7 @@ def plan_command(
         provider = get_provider(settings.default_model, settings)
         model_name = asyncio.run(_resolve_cli_model_name(settings.default_model, provider, settings))
         prepared = asyncio.run(
-            AgentService(root, provider).prepare_implementation_plan(
+            AgentService(root, provider, settings=settings).prepare_implementation_plan(
                 AgentTaskRequest(
                     model=model_name,
                     messages=[ChatMessage(role="user", content=task_text)],

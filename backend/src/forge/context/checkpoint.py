@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PureWindowsPath
@@ -19,19 +20,55 @@ logger = logging.getLogger("forge.checkpoint")
 
 TASK_ID_REGEX = re.compile(r"^[A-Za-z0-9_-]+$")
 MAX_TASK_ID_LENGTH = 128
-CURRENT_CHECKPOINT_VERSION = 1
+# Version 2 checkpoints carry an HMAC; version 1 had an unkeyed checksum that
+# anyone could recompute, so a checkpoint shipped inside a cloned repository's
+# .forge folder looked genuine to rollback.
+CURRENT_CHECKPOINT_VERSION = 2
+CHECKPOINT_KEY_ENV = "FORGE_CHECKPOINT_KEY_FILE"
+_SIGNATURE_FIELDS = frozenset({"payload_hmac", "payload_checksum"})
+_KEY_PATTERN = re.compile(r"[0-9a-f]{64}")
 
 
-def compute_canonical_payload_checksum(data: dict[str, Any]) -> str:
-    """Compute deterministic SHA-256 checksum over checkpoint payload excluding checksum field.
+class CheckpointKeyError(Exception):
+    """The checkpoint signing key could not be read or created."""
 
-    NOTE: An unkeyed SHA-256 checksum detects accidental corruption or accidental payload truncation,
-    but does not authenticate against a malicious local attacker who can recalculate the hash.
-    For authenticated integrity, an HMAC key must be stored outside the workspace/.forge directory.
-    """
-    clean = {k: v for k, v in data.items() if k != "payload_checksum"}
+
+def default_checkpoint_key_path() -> Path:
+    """The per-user signing key: outside every workspace, beside Forge's global config."""
+    override = os.environ.get(CHECKPOINT_KEY_ENV)
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".forge" / "checkpoint.key"
+
+
+def load_or_create_checkpoint_key(path: Path) -> bytes:
+    """Return the 32-byte key at ``path``, creating it (owner-only) on first use."""
+    try:
+        text = path.read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            text = path.read_text(encoding="ascii").strip()
+        except OSError as exc:
+            raise CheckpointKeyError("Checkpoint signing key could not be created") from exc
+        else:
+            text = secrets.token_hex(32)
+            with os.fdopen(descriptor, "w", encoding="ascii") as handle:
+                handle.write(text)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CheckpointKeyError("Checkpoint signing key could not be read") from exc
+    if not _KEY_PATTERN.fullmatch(text):
+        raise CheckpointKeyError(f"Checkpoint signing key at {path} is malformed")
+    return bytes.fromhex(text)
+
+
+def sign_checkpoint_payload(data: dict[str, Any], key: bytes) -> str:
+    """HMAC-SHA256 over the canonical checkpoint payload, excluding signature fields."""
+    clean = {k: v for k, v in data.items() if k not in _SIGNATURE_FIELDS}
     canonical = json.dumps(clean, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return hmac.new(key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 @dataclass
@@ -50,7 +87,7 @@ class TaskCheckpoint:
     created_at: float = field(default_factory=time.time)
     snapshots: dict[str, FileSnapshot] = field(default_factory=dict)
     version: int = CURRENT_CHECKPOINT_VERSION
-    payload_checksum: str | None = None
+    payload_hmac: str | None = None
 
 
 @dataclass
@@ -64,10 +101,32 @@ class RollbackResult:
 class CheckpointManager:
     """Records pre-change file states and manages safe rollbacks without clobbering user edits."""
 
-    def __init__(self, workspace_root: Path, *, workspace: Workspace | None = None) -> None:
+    def __init__(
+        self,
+        workspace_root: Path,
+        *,
+        workspace: Workspace | None = None,
+        key_path: Path | None = None,
+    ) -> None:
         self.workspace_root = workspace_root.resolve()
         self.checkpoints_dir = (self.workspace_root / ".forge" / "checkpoints").resolve()
         self._workspace = workspace or Workspace(self.workspace_root)
+        self._key_path = (key_path or default_checkpoint_key_path()).expanduser()
+        self._key: bytes | None = None
+
+    def ensure_signing_key(self) -> None:
+        """Raise CheckpointKeyError now if checkpoints could not be signed.
+
+        Call before changing a file, so a change is never made that cannot be
+        rolled back.
+        """
+        self._signing_key()
+
+    def _signing_key(self) -> bytes:
+        # Loaded on first use, so read-only work never creates a key file.
+        if self._key is None:
+            self._key = load_or_create_checkpoint_key(self._key_path)
+        return self._key
 
     def _validate_task_id(self, task_id: str) -> str:
         if not isinstance(task_id, str) or not task_id:
@@ -181,12 +240,21 @@ class CheckpointManager:
                 logger.warning("Checkpoint %s has invalid data or mismatched task_id", path)
                 return None
 
-            payload_checksum = data.get("payload_checksum")
-            if payload_checksum is not None:
-                expected_checksum = compute_canonical_payload_checksum(data)
-                if not hmac.compare_digest(payload_checksum, expected_checksum):
-                    logger.warning("Checkpoint %s payload checksum mismatch (tampered or corrupted)", path)
-                    return None
+            # Only checkpoints signed with this user's key are trusted. Unsigned
+            # ones were written before signing existed, or planted (for example,
+            # committed into a repository's .forge folder).
+            payload_hmac = data.get("payload_hmac")
+            if not isinstance(payload_hmac, str):
+                logger.warning("Checkpoint %s is unsigned; refusing to use it", path)
+                return None
+            try:
+                expected_hmac = sign_checkpoint_payload(data, self._signing_key())
+            except CheckpointKeyError as exc:
+                logger.warning("Checkpoint %s cannot be verified: %s", path, exc)
+                return None
+            if not hmac.compare_digest(payload_hmac, expected_hmac):
+                logger.warning("Checkpoint %s signature mismatch (tampered, corrupted or from another machine)", path)
+                return None
 
             raw_snapshots = data.get("snapshots")
             if not isinstance(raw_snapshots, dict):
@@ -201,7 +269,7 @@ class CheckpointManager:
                 created_at=float(data.get("created_at", 0.0)),
                 snapshots=snapshots,
                 version=int(data.get("version", CURRENT_CHECKPOINT_VERSION)),
-                payload_checksum=payload_checksum,
+                payload_hmac=payload_hmac,
             )
         except Exception as exc:
             logger.warning("Could not read checkpoint %s: %s", path, exc)
@@ -354,5 +422,5 @@ class CheckpointManager:
             "created_at": checkpoint.created_at,
             "snapshots": {p: asdict(s) for p, s in checkpoint.snapshots.items()},
         }
-        data["payload_checksum"] = compute_canonical_payload_checksum(data)
+        data["payload_hmac"] = sign_checkpoint_payload(data, self._signing_key())
         path.write_text(json.dumps(data, indent=2), encoding="utf-8")

@@ -17,6 +17,7 @@ from forge.context import (
     WorkspacePathError,
     WorkspacePermissionDeniedError,
 )
+from forge.context.checkpoint import sign_checkpoint_payload
 from forge.execution import CommandRunner
 from forge.providers.models import ToolCall
 
@@ -24,6 +25,16 @@ from forge.providers.models import ToolCall
 # ============================================================================
 # 1. Checkpoint Security & Validation Tests
 # ============================================================================
+
+
+def _write_signed_checkpoint(mgr: CheckpointManager, path: Path, payload: dict) -> None:
+    """Write a hand-built checkpoint signed with this user's key.
+
+    Unsigned checkpoints are rejected before any per-file check runs; signing
+    lets these tests exercise the per-file checks behind the signature.
+    """
+    payload["payload_hmac"] = sign_checkpoint_payload(payload, mgr._signing_key())
+    path.write_text(json.dumps(payload), encoding="utf-8")
 
 
 def test_checkpoint_invalid_task_ids(tmp_path: Path):
@@ -91,14 +102,15 @@ def test_checkpoint_rejects_malicious_restored_paths(tmp_path: Path):
         },
     }
 
-    cp_file.write_text(
-        json.dumps({
-            "task_id": task_id,
-            "created_at": 100.0,
-            "snapshots": malicious_snapshots,
-        }),
-        encoding="utf-8",
-    )
+    payload = {
+        "task_id": task_id,
+        "created_at": 100.0,
+        "snapshots": malicious_snapshots,
+    }
+    # Unsigned, this checkpoint is rejected outright. Sign it with this user's
+    # key to show path validation still holds as a second layer.
+    payload["payload_hmac"] = sign_checkpoint_payload(payload, mgr._signing_key())
+    cp_file.write_text(json.dumps(payload), encoding="utf-8")
 
     res = mgr.rollback(task_id)
     assert "../../sensitive_outside.txt" in res.conflicts
@@ -129,8 +141,7 @@ def test_checkpoint_rejects_symlinks(tmp_path: Path):
     task_id = "task-symlink"
     cp_dir = tmp_path / ".forge" / "checkpoints"
     cp_dir.mkdir(parents=True, exist_ok=True)
-    (cp_dir / f"{task_id}.json").write_text(
-        json.dumps({
+    _write_signed_checkpoint(mgr, cp_dir / f"{task_id}.json", {
             "task_id": task_id,
             "created_at": 100.0,
             "snapshots": {
@@ -142,9 +153,7 @@ def test_checkpoint_rejects_symlinks(tmp_path: Path):
                     "post_sha256": hashlib.sha256(b"original content\n").hexdigest(),
                 }
             },
-        }),
-        encoding="utf-8",
-    )
+    })
 
     res = mgr.rollback(task_id)
     assert "symlink_file.py" in res.conflicts
@@ -168,8 +177,7 @@ def test_checkpoint_rejects_symlink_mocked(tmp_path: Path, monkeypatch):
     task_id = "task-mock-symlink"
     cp_dir = tmp_path / ".forge" / "checkpoints"
     cp_dir.mkdir(parents=True, exist_ok=True)
-    (cp_dir / f"{task_id}.json").write_text(
-        json.dumps({
+    _write_signed_checkpoint(mgr, cp_dir / f"{task_id}.json", {
             "task_id": task_id,
             "created_at": 100.0,
             "snapshots": {
@@ -181,9 +189,7 @@ def test_checkpoint_rejects_symlink_mocked(tmp_path: Path, monkeypatch):
                     "post_sha256": hashlib.sha256(b"content\n").hexdigest(),
                 }
             },
-        }),
-        encoding="utf-8",
-    )
+    })
     res = mgr.rollback(task_id)
     assert "mock_symlink.py" in res.conflicts
     assert not res.restored
@@ -203,8 +209,7 @@ def test_checkpoint_prevents_rollback_of_excluded_files(tmp_path: Path):
     task_id = "task-excluded"
     cp_dir = tmp_path / ".forge" / "checkpoints"
     cp_dir.mkdir(parents=True, exist_ok=True)
-    (cp_dir / f"{task_id}.json").write_text(
-        json.dumps({
+    _write_signed_checkpoint(mgr, cp_dir / f"{task_id}.json", {
             "task_id": task_id,
             "created_at": 100.0,
             "snapshots": {
@@ -216,9 +221,7 @@ def test_checkpoint_prevents_rollback_of_excluded_files(tmp_path: Path):
                     "post_sha256": hashlib.sha256(b"DATABASE_URL=postgres://secret\n").hexdigest(),
                 }
             },
-        }),
-        encoding="utf-8",
-    )
+    })
 
     res = mgr.rollback(task_id)
     assert ".env" in res.conflicts
@@ -268,8 +271,7 @@ def test_checkpoint_tampered_checkpoint_data(tmp_path: Path):
     cp_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. Checkpoint JSON with tampered content (content does not match pre_sha256)
-    (cp_dir / f"{task_id}.json").write_text(
-        json.dumps({
+    _write_signed_checkpoint(mgr, cp_dir / f"{task_id}.json", {
             "task_id": task_id,
             "created_at": 100.0,
             "snapshots": {
@@ -281,9 +283,7 @@ def test_checkpoint_tampered_checkpoint_data(tmp_path: Path):
                     "post_sha256": curr_sha,
                 }
             },
-        }),
-        encoding="utf-8",
-    )
+    })
 
     res = mgr.rollback(task_id)
     assert "code.py" in res.conflicts
@@ -618,7 +618,7 @@ async def test_plan_mode_dispatcher_blocks_mutations_and_commands(tmp_path: Path
     assert "not permitted in plan mode" in res_cmd.content
 
 
-def test_checkpoint_payload_checksum_and_version(tmp_path: Path):
+def test_checkpoint_payload_signature_and_version(tmp_path: Path):
     mgr = CheckpointManager(tmp_path)
     task_id = "task-checksum-version"
     file_path = tmp_path / "hello.py"
@@ -629,16 +629,16 @@ def test_checkpoint_payload_checksum_and_version(tmp_path: Path):
 
     cp = mgr.get_checkpoint(task_id)
     assert cp is not None
-    assert cp.version == 1
-    assert cp.payload_checksum is not None
+    assert cp.version == 2
+    assert cp.payload_hmac is not None
 
-    # Checkpoint JSON on disk contains canonical payload_checksum and version
+    # Checkpoint JSON on disk contains the payload signature and version
     cp_file = tmp_path / ".forge" / "checkpoints" / f"{task_id}.json"
     data = json.loads(cp_file.read_text(encoding="utf-8"))
-    assert data["version"] == 1
-    assert data["payload_checksum"] == cp.payload_checksum
+    assert data["version"] == 2
+    assert data["payload_hmac"] == cp.payload_hmac
 
-    # Tamper with the checkpoint payload data without updating payload_checksum
+    # Tamper with the checkpoint payload data without updating payload_hmac
     data["created_at"] = 999999.0
     cp_file.write_text(json.dumps(data), encoding="utf-8")
 

@@ -24,7 +24,7 @@ from forge.agent.registry import (
 )
 from forge.context import CheckpointManager, Workspace, WorkspaceError
 from forge.context.workspace import WriteProposal
-from forge.config import get_settings
+from forge.config import ForgeSettings, get_settings
 from forge.execution import CommandProposal, CommandRunner
 from forge.intelligence.context import BuiltContext, TokenBudgetBuilder
 from forge.intelligence.retrieval import (
@@ -191,7 +191,11 @@ class AgentService:
         provider_total_budget_seconds: float | None = None,
         provider_request_timeout_seconds: float | None = None,
         provider_observer: Callable[[str, dict[str, Any]], None] | None = None,
+        settings: ForgeSettings | None = None,
     ) -> None:
+        # The API passes the settings given to create_app; the process-wide
+        # settings are only a fallback for callers that have none.
+        self._settings = settings or get_settings()
         self._workspace = Workspace(workspace_root)
         self._provider = provider
         self._command_runner = command_runner or CommandRunner(workspace_root)
@@ -547,7 +551,7 @@ class AgentService:
             )
             self._validate_plan_finding_evidence(approved_plan)
             plan_execution = PlanExecution.start(approved_plan)
-        research_settings = get_settings()
+        research_settings = self._settings
         research_package, research_version = _extract_package_version(self._extract_task_text(task))
         task_id = task.session_id or uuid4().hex
 
@@ -1502,7 +1506,7 @@ class AgentService:
         ordering. Research receives a fixed, documented allocation rather than
         being allowed to crowd out arbitrary repository files.
         """
-        settings = get_settings()
+        settings = self._settings
         task_text = self._extract_task_text(task)
         should_reserve = settings.agent_research_max_calls > 0 and task_requires_research(task_text)
         repository_budget = 6000 - settings.agent_research_context_max_tokens - 32 if should_reserve else 6000

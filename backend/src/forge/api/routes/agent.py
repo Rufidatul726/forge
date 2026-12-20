@@ -135,6 +135,7 @@ async def run_task(
                 AgentService,
                 settings.agent_workspace_root,
                 get_provider(settings.default_model, settings),
+                settings=settings,
             )
             return await service.run(payload)
         session_id = payload.session_id
@@ -152,6 +153,7 @@ async def run_task(
                 AgentService,
                 settings.agent_workspace_root,
                 get_provider(settings.default_model, settings),
+                settings=settings,
             )
             result = await service.run(payload)
             await asyncio.to_thread(
@@ -204,6 +206,7 @@ async def stream_task(
             AgentService,
             settings.agent_workspace_root,
             get_provider(settings.default_model, settings),
+            settings=settings,
         )
         # Same context path as /tasks: retrieval keyed on the task text, plus
         # research when the task needs it.

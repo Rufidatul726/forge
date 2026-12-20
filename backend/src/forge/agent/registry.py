@@ -18,6 +18,7 @@ from forge.agent.schemas import (
     WriteFileArgs,
 )
 from forge.context import CheckpointManager, Workspace, WorkspaceError, WorkspacePermissionDeniedError
+from forge.context.checkpoint import CheckpointKeyError
 from forge.context.workspace import WriteProposal
 from forge.execution import CommandError, CommandProposal, CommandRunner
 from forge.execution.commands import CommandExecutionError, CommandPermissionDeniedError, CommandPolicyError, CommandValidationError
@@ -145,6 +146,16 @@ async def _handle_write_file(args: WriteFileArgs, ctx: ToolExecutionContext) -> 
             if ctx.policy_config.requires_approval("write_file", read_only=False)
             else (lambda p: True)
         )
+
+        if ctx.checkpoint_manager and ctx.task_id:
+            try:
+                ctx.checkpoint_manager.ensure_signing_key()
+            except CheckpointKeyError:
+                return ToolResult(
+                    name="write_file",
+                    ok=False,
+                    content="The file was not changed: the checkpoint signing key is unavailable, so the change could not be rolled back.",
+                )
 
         # Capture pre-change content before any modification occurs
         pre_content: str | None = None

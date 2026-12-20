@@ -37,6 +37,7 @@ Backend environment variables:
 | `LOG_FORMAT` | `text` | Log format: `text` or `json` for structured log aggregators |
 | `METRICS_ENABLED` | `true` | Whether Prometheus metrics scraping is enabled at `GET /api/v1/metrics` |
 | `METRICS_TOKEN` | empty | Bearer token (at least 32 characters) that may read `/api/v1/metrics` and nothing else; without it the endpoint needs normal API authentication |
+| `FORGE_CHECKPOINT_KEY_FILE` | `~/.forge/checkpoint.key` | Per-user key that signs rollback checkpoints; keep it outside any workspace. In containers whose user has no home directory, point it at a writable path |
 | `RATE_LIMIT_REQUESTS` | `60` | Maximum requests from one direct client in each rate-limit window for authenticated generation, task, and session routes |
 | `RATE_LIMIT_WINDOW_SECONDS` | `60` | Positive length of the process-local rate-limit window in seconds |
 | `TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDR ranges of reverse proxies whose `X-Forwarded-For` header identifies the client for rate limiting; empty uses the direct address |
