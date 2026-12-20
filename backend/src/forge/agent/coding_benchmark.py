@@ -638,8 +638,42 @@ def reference_attempt(case: dict[str, Any]) -> CandidateAttempt:
     return CandidateAttempt(value["changes"], value.get("completed", True), tuple(value.get("claims", [])), tuple(value.get("planned_paths", value["changes"])), value.get("tool_calls", 0))
 
 
-def _bounded_text(value: bytes) -> tuple[str, bool]:
-    return value[:MAX_COMMAND_OUTPUT_BYTES].decode("utf-8", errors="replace"), len(value) > MAX_COMMAND_OUTPUT_BYTES
+def _run_bounded_command(
+    argv: tuple[str, ...], *, root: Path, environment: dict[str, str], timeout_seconds: float,
+) -> tuple[int | None, bool, str, str, bool, bool]:
+    """Run a command while draining both pipes without retaining unbounded output."""
+    process = subprocess.Popen(
+        argv, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, env=environment,
+    )
+    buffers = [bytearray(), bytearray()]
+    truncated = [False, False]
+
+    def drain(stream: Any, output: bytearray, index: int) -> None:
+        while chunk := stream.read(65536):
+            remaining = MAX_COMMAND_OUTPUT_BYTES - len(output)
+            if remaining > 0:
+                output.extend(chunk[:remaining])
+            if len(chunk) > remaining:
+                truncated[index] = True
+
+    readers = [
+        threading.Thread(target=drain, args=(stream, output, index), daemon=True)
+        for index, (stream, output) in enumerate(zip((process.stdout, process.stderr), buffers))
+    ]
+    for reader in readers:
+        reader.start()
+    timed_out = False
+    try:
+        process.wait(timeout=timeout_seconds)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        process.kill()
+        process.wait()
+    for reader in readers:
+        reader.join(timeout=2)
+    stdout, stderr = (buffer.decode("utf-8", errors="replace") for buffer in buffers)
+    return process.returncode, timed_out, stdout, stderr, truncated[0], truncated[1]
 
 
 def _run(root: Path, commands: list[list[str]], *, timeout_seconds: float = DEFAULT_COMMAND_TIMEOUT_SECONDS) -> tuple[bool, tuple[CommandOutcome, ...]]:
@@ -649,12 +683,14 @@ def _run(root: Path, commands: list[list[str]], *, timeout_seconds: float = DEFA
     for command in commands:
         argv, started = tuple(sys.executable if item == "{python}" else item for item in command), time.monotonic()
         try:
-            result = subprocess.run(argv, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=safe_env, timeout=timeout_seconds, check=False)
-            stdout, stdout_cut = _bounded_text(result.stdout); stderr, stderr_cut = _bounded_text(result.stderr)
-            outcomes.append(CommandOutcome(argv, "passed" if result.returncode == 0 else "failed", result.returncode, stdout, stderr, stdout_cut, stderr_cut, (time.monotonic() - started) * 1000))
-        except subprocess.TimeoutExpired as exc:
-            stdout, stdout_cut = _bounded_text(exc.stdout or b""); stderr, stderr_cut = _bounded_text(exc.stderr or b"")
-            outcomes.append(CommandOutcome(argv, "timed_out", None, stdout, stderr, stdout_cut, stderr_cut, (time.monotonic() - started) * 1000))
+            returncode, timed_out, stdout, stderr, stdout_cut, stderr_cut = _run_bounded_command(
+                argv, root=root, environment=safe_env, timeout_seconds=timeout_seconds,
+            )
+            outcomes.append(CommandOutcome(
+                argv, "timed_out" if timed_out else "passed" if returncode == 0 else "failed",
+                None if timed_out else returncode, stdout, stderr, stdout_cut, stderr_cut,
+                (time.monotonic() - started) * 1000,
+            ))
         except OSError as exc:
             outcomes.append(CommandOutcome(argv, "start_failed", None, stderr=type(exc).__name__, duration_ms=(time.monotonic() - started) * 1000))
     return all(item.status == "passed" for item in outcomes), tuple(outcomes)

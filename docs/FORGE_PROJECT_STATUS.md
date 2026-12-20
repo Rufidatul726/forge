@@ -126,14 +126,22 @@ not weaken SSRF protections or change providers without evidence.
   release readiness                   
   -----------------------------------------------------------------------
 
-## Immediate next action
+## Current next action
 
-1.  Inspect the saved report's sources.
-2.  Run the isolated `forge research fetch` command against the failing
-    Stack Overflow URL.
-3.  Diagnose and, if justified, implement M4.2.1.
-4.  Record the result and close M4 acceptance honestly.
-5.  Run `forge evaluate-coding` and use its outcome metrics before making M5 quality claims.
+The Stack Overflow retrieval investigation above is retained as historical
+handoff context. It was superseded by the completed M4.2–M4.4 reliability and
+evidence-boundary work recorded in `IMPLEMENTATION.md`; it is not an open
+implementation task.
+
+The remaining M5.4 action is operational rather than a local code change:
+resume the five incomplete Gemini Phase 4 rounds only when a configured
+provider has available quota, then record and analyse the complete comparable
+set. Do not mix incomplete rounds into reported results.
+
+M6 (execution isolation and release readiness) has no accepted design or
+scope in this repository yet. Define that scope before implementing it; the
+current command controls are deliberately documented as policy enforcement,
+not an OS security sandbox.
 
 ## Engineering constraints
 

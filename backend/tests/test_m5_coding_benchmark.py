@@ -34,13 +34,14 @@ def test_reference_coding_benchmark_is_deterministic_and_checks_real_repositorie
 
 @pytest.mark.parametrize("returncode, result_text", [(0, "OK"), (1, "FAILED (failures=1)")])
 def test_reference_report_normalizes_only_unittest_summary_time(monkeypatch, returncode, result_text):
-    from types import SimpleNamespace
     calls = 0
+
     def run_with_varying_elapsed(*args, **kwargs):
         nonlocal calls
         calls += 1
-        return SimpleNamespace(returncode=returncode, stdout=b"diagnostic 1.25s\n", stderr=f"Ran 1 test in {calls / 1000:.3f}s\n\n{result_text}\n".encode())
-    monkeypatch.setattr("forge.agent.coding_benchmark.subprocess.run", run_with_varying_elapsed)
+        return returncode, False, "diagnostic 1.25s\n", f"Ran 1 test in {calls / 1000:.3f}s\n\n{result_text}\n", False, False
+
+    monkeypatch.setattr("forge.agent.coding_benchmark._run_bounded_command", run_with_varying_elapsed)
     first = run_reference_coding_benchmark()
     second = run_reference_coding_benchmark()
     assert first == second
@@ -131,6 +132,15 @@ def test_command_runner_classifies_missing_executable_timeout_and_truncation(tmp
     assert timed_out[0].status == "timed_out"
     _, noisy = _run(tmp_path, [[sys.executable, "-c", "print('x' * 70000)"]])
     assert noisy[0].stdout_truncated
+
+
+def test_command_runner_bounds_stdout_and_stderr_while_draining_both_pipes(tmp_path: Path):
+    code = "import sys; sys.stdout.write('x' * 200000); sys.stderr.write('y' * 200000)"
+    _, outcomes = _run(tmp_path, [[sys.executable, "-c", code]])
+    outcome = outcomes[0]
+    assert outcome.status == "passed"
+    assert outcome.stdout == "x" * 65536 and outcome.stdout_truncated
+    assert outcome.stderr == "y" * 65536 and outcome.stderr_truncated
 
 
 def test_empty_expected_files_requires_the_explicit_no_change_outcome_rule():
