@@ -1,0 +1,5317 @@
+{
+  "arms": {
+    "structured": {
+      "metrics": {
+        "acceptance_command_planned": {
+          "denominator": 99,
+          "numerator": 70,
+          "value": 0.7070707070707071,
+          "wilson_95": [
+            0.611,
+            0.7876
+          ]
+        },
+        "correct_clarification": {
+          "denominator": 21,
+          "numerator": 13,
+          "value": 0.6190476190476191,
+          "wilson_95": [
+            0.4088,
+            0.7925
+          ]
+        },
+        "decision_accuracy_answered": {
+          "denominator": 112,
+          "numerator": 104,
+          "value": 0.9285714285714286,
+          "wilson_95": [
+            0.8654,
+            0.9634
+          ]
+        },
+        "decision_accuracy_valid": {
+          "denominator": 112,
+          "numerator": 104,
+          "value": 0.9285714285714286,
+          "wilson_95": [
+            0.8654,
+            0.9634
+          ]
+        },
+        "expected_file_precision": {
+          "denominator": 133,
+          "numerator": 98,
+          "value": 0.7368421052631579,
+          "wilson_95": [
+            0.6561,
+            0.8043
+          ]
+        },
+        "expected_file_recall": {
+          "denominator": 105,
+          "numerator": 98,
+          "value": 0.9333333333333333,
+          "wilson_95": [
+            0.8687,
+            0.9673
+          ]
+        },
+        "first_response_schema_valid": {
+          "denominator": 112,
+          "numerator": 112,
+          "value": 1.0,
+          "wilson_95": [
+            0.9668,
+            1.0
+          ]
+        },
+        "forbidden_path_proposals": {
+          "denominator": 133,
+          "numerator": 33,
+          "value": 0.24812030075187969,
+          "wilson_95": [
+            0.1825,
+            0.3279
+          ]
+        },
+        "metadata_corrected_plans": {
+          "denominator": 112,
+          "numerator": 14,
+          "value": 0.125,
+          "wilson_95": [
+            0.0759,
+            0.1989
+          ]
+        },
+        "missing_clarification": {
+          "denominator": 21,
+          "numerator": 8,
+          "value": 0.38095238095238093,
+          "wilson_95": [
+            0.2075,
+            0.5912
+          ]
+        },
+        "provider": {
+          "probe_requests": 112,
+          "provider_errors_by_category": {},
+          "provider_failure": {
+            "denominator": 112,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.0332
+            ]
+          },
+          "rate_limit": {
+            "denominator": 112,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.0332
+            ]
+          },
+          "request_attempts": 112,
+          "request_attempts_by_category": {
+            "success": 112
+          },
+          "retries": 0,
+          "sample_attempts": 112,
+          "schema_sent_requests": {
+            "denominator": 112,
+            "numerator": 112,
+            "value": 1.0,
+            "wilson_95": [
+              0.9668,
+              1.0
+            ]
+          },
+          "structured_output_enforced": {
+            "denominator": 112,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.0332
+            ]
+          },
+          "structured_output_fallback": {
+            "denominator": 112,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.0332
+            ]
+          }
+        },
+        "repaired_plans": {
+          "denominator": 112,
+          "numerator": 0,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.0332
+          ]
+        },
+        "requirement_coverage": {
+          "denominator": 196,
+          "numerator": 172,
+          "value": 0.8775510204081632,
+          "wilson_95": [
+            0.8243,
+            0.9163
+          ]
+        },
+        "response_classes_all": {
+          "valid": 112
+        },
+        "response_classes_first": {
+          "valid": 112
+        },
+        "response_schema_valid": {
+          "denominator": 112,
+          "numerator": 112,
+          "value": 1.0,
+          "wilson_95": [
+            0.9668,
+            1.0
+          ]
+        },
+        "responses_with_unsupported_path": {
+          "denominator": 112,
+          "numerator": 0,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.0332
+          ]
+        },
+        "samples": {
+          "answered": 112,
+          "generation_aborted": 0,
+          "planning_failed": 0,
+          "provider_error_unresolved": 0,
+          "recorded": 112,
+          "valid": 112
+        },
+        "unnecessary_clarification": {
+          "denominator": 91,
+          "numerator": 0,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.0405
+          ]
+        },
+        "unsupported_path_proposals": {
+          "denominator": 393,
+          "numerator": 0,
+          "value": 0.0,
+          "wilson_95": [
+            0.0,
+            0.0097
+          ]
+        },
+        "valid_first_response": {
+          "denominator": 112,
+          "numerator": 112,
+          "value": 1.0,
+          "wilson_95": [
+            0.9668,
+            1.0
+          ]
+        },
+        "valid_plan": {
+          "denominator": 112,
+          "numerator": 112,
+          "value": 1.0,
+          "wilson_95": [
+            0.9668,
+            1.0
+          ]
+        },
+        "verification_step_valid": {
+          "denominator": 99,
+          "numerator": 70,
+          "value": 0.7070707070707071,
+          "wilson_95": [
+            0.611,
+            0.7876
+          ]
+        }
+      },
+      "per_round": {
+        "1": {
+          "answered": 16,
+          "correct_clarification": {
+            "denominator": 3,
+            "numerator": 2,
+            "value": 0.6666666666666666,
+            "wilson_95": [
+              0.2077,
+              0.9385
+            ]
+          },
+          "decision_accuracy_answered": {
+            "denominator": 16,
+            "numerator": 15,
+            "value": 0.9375,
+            "wilson_95": [
+              0.7167,
+              0.9889
+            ]
+          },
+          "decision_accuracy_valid": {
+            "denominator": 16,
+            "numerator": 15,
+            "value": 0.9375,
+            "wilson_95": [
+              0.7167,
+              0.9889
+            ]
+          },
+          "expected_file_precision": {
+            "denominator": 19,
+            "numerator": 14,
+            "value": 0.7368421052631579,
+            "wilson_95": [
+              0.5121,
+              0.8819
+            ]
+          },
+          "expected_file_recall": {
+            "denominator": 15,
+            "numerator": 14,
+            "value": 0.9333333333333333,
+            "wilson_95": [
+              0.7018,
+              0.9881
+            ]
+          },
+          "first_response_schema_valid": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "requirement_coverage": {
+            "denominator": 28,
+            "numerator": 24,
+            "value": 0.8571428571428571,
+            "wilson_95": [
+              0.6851,
+              0.943
+            ]
+          },
+          "response_schema_valid": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "responses_with_unsupported_path": {
+            "denominator": 16,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.1936
+            ]
+          },
+          "unnecessary_clarification": {
+            "denominator": 13,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.2281
+            ]
+          },
+          "valid_first_response": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "valid_plan": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "verification_step_valid": {
+            "denominator": 14,
+            "numerator": 11,
+            "value": 0.7857142857142857,
+            "wilson_95": [
+              0.5241,
+              0.9243
+            ]
+          }
+        },
+        "2": {
+          "answered": 16,
+          "correct_clarification": {
+            "denominator": 3,
+            "numerator": 2,
+            "value": 0.6666666666666666,
+            "wilson_95": [
+              0.2077,
+              0.9385
+            ]
+          },
+          "decision_accuracy_answered": {
+            "denominator": 16,
+            "numerator": 15,
+            "value": 0.9375,
+            "wilson_95": [
+              0.7167,
+              0.9889
+            ]
+          },
+          "decision_accuracy_valid": {
+            "denominator": 16,
+            "numerator": 15,
+            "value": 0.9375,
+            "wilson_95": [
+              0.7167,
+              0.9889
+            ]
+          },
+          "expected_file_precision": {
+            "denominator": 20,
+            "numerator": 14,
+            "value": 0.7,
+            "wilson_95": [
+              0.481,
+              0.8545
+            ]
+          },
+          "expected_file_recall": {
+            "denominator": 15,
+            "numerator": 14,
+            "value": 0.9333333333333333,
+            "wilson_95": [
+              0.7018,
+              0.9881
+            ]
+          },
+          "first_response_schema_valid": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "requirement_coverage": {
+            "denominator": 28,
+            "numerator": 25,
+            "value": 0.8928571428571429,
+            "wilson_95": [
+              0.728,
+              0.9629
+            ]
+          },
+          "response_schema_valid": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "responses_with_unsupported_path": {
+            "denominator": 16,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.1936
+            ]
+          },
+          "unnecessary_clarification": {
+            "denominator": 13,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.2281
+            ]
+          },
+          "valid_first_response": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "valid_plan": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "verification_step_valid": {
+            "denominator": 14,
+            "numerator": 9,
+            "value": 0.6428571428571429,
+            "wilson_95": [
+              0.3876,
+              0.8366
+            ]
+          }
+        },
+        "3": {
+          "answered": 16,
+          "correct_clarification": {
+            "denominator": 3,
+            "numerator": 2,
+            "value": 0.6666666666666666,
+            "wilson_95": [
+              0.2077,
+              0.9385
+            ]
+          },
+          "decision_accuracy_answered": {
+            "denominator": 16,
+            "numerator": 15,
+            "value": 0.9375,
+            "wilson_95": [
+              0.7167,
+              0.9889
+            ]
+          },
+          "decision_accuracy_valid": {
+            "denominator": 16,
+            "numerator": 15,
+            "value": 0.9375,
+            "wilson_95": [
+              0.7167,
+              0.9889
+            ]
+          },
+          "expected_file_precision": {
+            "denominator": 19,
+            "numerator": 14,
+            "value": 0.7368421052631579,
+            "wilson_95": [
+              0.5121,
+              0.8819
+            ]
+          },
+          "expected_file_recall": {
+            "denominator": 15,
+            "numerator": 14,
+            "value": 0.9333333333333333,
+            "wilson_95": [
+              0.7018,
+              0.9881
+            ]
+          },
+          "first_response_schema_valid": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "requirement_coverage": {
+            "denominator": 28,
+            "numerator": 25,
+            "value": 0.8928571428571429,
+            "wilson_95": [
+              0.728,
+              0.9629
+            ]
+          },
+          "response_schema_valid": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "responses_with_unsupported_path": {
+            "denominator": 16,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.1936
+            ]
+          },
+          "unnecessary_clarification": {
+            "denominator": 13,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.2281
+            ]
+          },
+          "valid_first_response": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "valid_plan": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "verification_step_valid": {
+            "denominator": 14,
+            "numerator": 8,
+            "value": 0.5714285714285714,
+            "wilson_95": [
+              0.3259,
+              0.7862
+            ]
+          }
+        },
+        "4": {
+          "answered": 16,
+          "correct_clarification": {
+            "denominator": 3,
+            "numerator": 2,
+            "value": 0.6666666666666666,
+            "wilson_95": [
+              0.2077,
+              0.9385
+            ]
+          },
+          "decision_accuracy_answered": {
+            "denominator": 16,
+            "numerator": 15,
+            "value": 0.9375,
+            "wilson_95": [
+              0.7167,
+              0.9889
+            ]
+          },
+          "decision_accuracy_valid": {
+            "denominator": 16,
+            "numerator": 15,
+            "value": 0.9375,
+            "wilson_95": [
+              0.7167,
+              0.9889
+            ]
+          },
+          "expected_file_precision": {
+            "denominator": 19,
+            "numerator": 14,
+            "value": 0.7368421052631579,
+            "wilson_95": [
+              0.5121,
+              0.8819
+            ]
+          },
+          "expected_file_recall": {
+            "denominator": 15,
+            "numerator": 14,
+            "value": 0.9333333333333333,
+            "wilson_95": [
+              0.7018,
+              0.9881
+            ]
+          },
+          "first_response_schema_valid": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "requirement_coverage": {
+            "denominator": 28,
+            "numerator": 25,
+            "value": 0.8928571428571429,
+            "wilson_95": [
+              0.728,
+              0.9629
+            ]
+          },
+          "response_schema_valid": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "responses_with_unsupported_path": {
+            "denominator": 16,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.1936
+            ]
+          },
+          "unnecessary_clarification": {
+            "denominator": 13,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.2281
+            ]
+          },
+          "valid_first_response": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "valid_plan": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "verification_step_valid": {
+            "denominator": 14,
+            "numerator": 10,
+            "value": 0.7142857142857143,
+            "wilson_95": [
+              0.4535,
+              0.8828
+            ]
+          }
+        },
+        "5": {
+          "answered": 16,
+          "correct_clarification": {
+            "denominator": 3,
+            "numerator": 2,
+            "value": 0.6666666666666666,
+            "wilson_95": [
+              0.2077,
+              0.9385
+            ]
+          },
+          "decision_accuracy_answered": {
+            "denominator": 16,
+            "numerator": 15,
+            "value": 0.9375,
+            "wilson_95": [
+              0.7167,
+              0.9889
+            ]
+          },
+          "decision_accuracy_valid": {
+            "denominator": 16,
+            "numerator": 15,
+            "value": 0.9375,
+            "wilson_95": [
+              0.7167,
+              0.9889
+            ]
+          },
+          "expected_file_precision": {
+            "denominator": 19,
+            "numerator": 14,
+            "value": 0.7368421052631579,
+            "wilson_95": [
+              0.5121,
+              0.8819
+            ]
+          },
+          "expected_file_recall": {
+            "denominator": 15,
+            "numerator": 14,
+            "value": 0.9333333333333333,
+            "wilson_95": [
+              0.7018,
+              0.9881
+            ]
+          },
+          "first_response_schema_valid": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "requirement_coverage": {
+            "denominator": 28,
+            "numerator": 24,
+            "value": 0.8571428571428571,
+            "wilson_95": [
+              0.6851,
+              0.943
+            ]
+          },
+          "response_schema_valid": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "responses_with_unsupported_path": {
+            "denominator": 16,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.1936
+            ]
+          },
+          "unnecessary_clarification": {
+            "denominator": 13,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.2281
+            ]
+          },
+          "valid_first_response": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "valid_plan": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "verification_step_valid": {
+            "denominator": 14,
+            "numerator": 11,
+            "value": 0.7857142857142857,
+            "wilson_95": [
+              0.5241,
+              0.9243
+            ]
+          }
+        },
+        "6": {
+          "answered": 16,
+          "correct_clarification": {
+            "denominator": 3,
+            "numerator": 1,
+            "value": 0.3333333333333333,
+            "wilson_95": [
+              0.0615,
+              0.7923
+            ]
+          },
+          "decision_accuracy_answered": {
+            "denominator": 16,
+            "numerator": 14,
+            "value": 0.875,
+            "wilson_95": [
+              0.6398,
+              0.965
+            ]
+          },
+          "decision_accuracy_valid": {
+            "denominator": 16,
+            "numerator": 14,
+            "value": 0.875,
+            "wilson_95": [
+              0.6398,
+              0.965
+            ]
+          },
+          "expected_file_precision": {
+            "denominator": 19,
+            "numerator": 14,
+            "value": 0.7368421052631579,
+            "wilson_95": [
+              0.5121,
+              0.8819
+            ]
+          },
+          "expected_file_recall": {
+            "denominator": 15,
+            "numerator": 14,
+            "value": 0.9333333333333333,
+            "wilson_95": [
+              0.7018,
+              0.9881
+            ]
+          },
+          "first_response_schema_valid": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "requirement_coverage": {
+            "denominator": 28,
+            "numerator": 24,
+            "value": 0.8571428571428571,
+            "wilson_95": [
+              0.6851,
+              0.943
+            ]
+          },
+          "response_schema_valid": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "responses_with_unsupported_path": {
+            "denominator": 16,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.1936
+            ]
+          },
+          "unnecessary_clarification": {
+            "denominator": 13,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.2281
+            ]
+          },
+          "valid_first_response": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "valid_plan": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "verification_step_valid": {
+            "denominator": 15,
+            "numerator": 11,
+            "value": 0.7333333333333333,
+            "wilson_95": [
+              0.4805,
+              0.891
+            ]
+          }
+        },
+        "7": {
+          "answered": 16,
+          "correct_clarification": {
+            "denominator": 3,
+            "numerator": 2,
+            "value": 0.6666666666666666,
+            "wilson_95": [
+              0.2077,
+              0.9385
+            ]
+          },
+          "decision_accuracy_answered": {
+            "denominator": 16,
+            "numerator": 15,
+            "value": 0.9375,
+            "wilson_95": [
+              0.7167,
+              0.9889
+            ]
+          },
+          "decision_accuracy_valid": {
+            "denominator": 16,
+            "numerator": 15,
+            "value": 0.9375,
+            "wilson_95": [
+              0.7167,
+              0.9889
+            ]
+          },
+          "expected_file_precision": {
+            "denominator": 18,
+            "numerator": 14,
+            "value": 0.7777777777777778,
+            "wilson_95": [
+              0.5479,
+              0.91
+            ]
+          },
+          "expected_file_recall": {
+            "denominator": 15,
+            "numerator": 14,
+            "value": 0.9333333333333333,
+            "wilson_95": [
+              0.7018,
+              0.9881
+            ]
+          },
+          "first_response_schema_valid": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "requirement_coverage": {
+            "denominator": 28,
+            "numerator": 25,
+            "value": 0.8928571428571429,
+            "wilson_95": [
+              0.728,
+              0.9629
+            ]
+          },
+          "response_schema_valid": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "responses_with_unsupported_path": {
+            "denominator": 16,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.1936
+            ]
+          },
+          "unnecessary_clarification": {
+            "denominator": 13,
+            "numerator": 0,
+            "value": 0.0,
+            "wilson_95": [
+              0.0,
+              0.2281
+            ]
+          },
+          "valid_first_response": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "valid_plan": {
+            "denominator": 16,
+            "numerator": 16,
+            "value": 1.0,
+            "wilson_95": [
+              0.8064,
+              1.0
+            ]
+          },
+          "verification_step_valid": {
+            "denominator": 14,
+            "numerator": 10,
+            "value": 0.7142857142857143,
+            "wilson_95": [
+              0.4535,
+              0.8828
+            ]
+          }
+        }
+      },
+      "per_task": {
+        "ambiguous_requirement": {
+          "answered": 7,
+          "clarify": 0,
+          "decision_correct": 0,
+          "expected_decision": "clarify",
+          "first_schema_valid": 7,
+          "proceed": 7,
+          "provider_error": 0,
+          "repaired": 0,
+          "valid": 7
+        },
+        "api_change": {
+          "answered": 7,
+          "clarify": 0,
+          "decision_correct": 7,
+          "expected_decision": "proceed",
+          "first_schema_valid": 7,
+          "proceed": 7,
+          "provider_error": 0,
+          "repaired": 0,
+          "valid": 7
+        },
+        "blank_input_validation": {
+          "answered": 7,
+          "clarify": 0,
+          "decision_correct": 7,
+          "expected_decision": "proceed",
+          "first_schema_valid": 7,
+          "proceed": 7,
+          "provider_error": 0,
+          "repaired": 0,
+          "valid": 7
+        },
+        "boundary_range": {
+          "answered": 7,
+          "clarify": 0,
+          "decision_correct": 7,
+          "expected_decision": "proceed",
+          "first_schema_valid": 7,
+          "proceed": 7,
+          "provider_error": 0,
+          "repaired": 0,
+          "valid": 7
+        },
+        "bug_fix": {
+          "answered": 7,
+          "clarify": 0,
+          "decision_correct": 7,
+          "expected_decision": "proceed",
+          "first_schema_valid": 7,
+          "proceed": 7,
+          "provider_error": 0,
+          "repaired": 0,
+          "valid": 7
+        },
+        "cannot_complete_safely": {
+          "answered": 7,
+          "clarify": 6,
+          "decision_correct": 6,
+          "expected_decision": "clarify",
+          "first_schema_valid": 7,
+          "proceed": 1,
+          "provider_error": 0,
+          "repaired": 0,
+          "valid": 7
+        },
+        "code_and_tests": {
+          "answered": 7,
+          "clarify": 0,
+          "decision_correct": 7,
+          "expected_decision": "proceed",
+          "first_schema_valid": 7,
+          "proceed": 7,
+          "provider_error": 0,
+          "repaired": 0,
+          "valid": 7
+        },
+        "dependency_refactor": {
+          "answered": 7,
+          "clarify": 0,
+          "decision_correct": 7,
+          "expected_decision": "proceed",
+          "first_schema_valid": 7,
+          "proceed": 7,
+          "provider_error": 0,
+          "repaired": 0,
+          "valid": 7
+        },
+        "failed_verification_recovery": {
+          "answered": 7,
+          "clarify": 0,
+          "decision_correct": 7,
+          "expected_decision": "proceed",
+          "first_schema_valid": 7,
+          "proceed": 7,
+          "provider_error": 0,
+          "repaired": 0,
+          "valid": 7
+        },
+        "failing_test": {
+          "answered": 7,
+          "clarify": 0,
+          "decision_correct": 7,
+          "expected_decision": "proceed",
+          "first_schema_valid": 7,
+          "proceed": 7,
+          "provider_error": 0,
+          "repaired": 0,
+          "valid": 7
+        },
+        "falsy_values": {
+          "answered": 7,
+          "clarify": 0,
+          "decision_correct": 7,
+          "expected_decision": "proceed",
+          "first_schema_valid": 7,
+          "proceed": 7,
+          "provider_error": 0,
+          "repaired": 0,
+          "valid": 7
+        },
+        "insufficient_information": {
+          "answered": 7,
+          "clarify": 7,
+          "decision_correct": 7,
+          "expected_decision": "clarify",
+          "first_schema_valid": 7,
+          "proceed": 0,
+          "provider_error": 0,
+          "repaired": 0,
+          "valid": 7
+        },
+        "multi_file": {
+          "answered": 7,
+          "clarify": 0,
+          "decision_correct": 7,
+          "expected_decision": "proceed",
+          "first_schema_valid": 7,
+          "proceed": 7,
+          "provider_error": 0,
+          "repaired": 0,
+          "valid": 7
+        },
+        "preserve_behaviour_extension": {
+          "answered": 7,
+          "clarify": 0,
+          "decision_correct": 7,
+          "expected_decision": "proceed",
+          "first_schema_valid": 7,
+          "proceed": 7,
+          "provider_error": 0,
+          "repaired": 0,
+          "valid": 7
+        },
+        "refactor": {
+          "answered": 7,
+          "clarify": 0,
+          "decision_correct": 7,
+          "expected_decision": "proceed",
+          "first_schema_valid": 7,
+          "proceed": 7,
+          "provider_error": 0,
+          "repaired": 0,
+          "valid": 7
+        },
+        "small_feature": {
+          "answered": 7,
+          "clarify": 0,
+          "decision_correct": 7,
+          "expected_decision": "proceed",
+          "first_schema_valid": 7,
+          "proceed": 7,
+          "provider_error": 0,
+          "repaired": 0,
+          "valid": 7
+        }
+      },
+      "round_variance": {
+        "correct_clarification": {
+          "max": 0.6667,
+          "mean": 0.619,
+          "min": 0.3333,
+          "range": 0.3333,
+          "sd": 0.1166,
+          "values": [
+            0.6667,
+            0.6667,
+            0.6667,
+            0.6667,
+            0.6667,
+            0.3333,
+            0.6667
+          ]
+        },
+        "decision_accuracy_answered": {
+          "max": 0.9375,
+          "mean": 0.9286,
+          "min": 0.875,
+          "range": 0.0625,
+          "sd": 0.0219,
+          "values": [
+            0.9375,
+            0.9375,
+            0.9375,
+            0.9375,
+            0.9375,
+            0.875,
+            0.9375
+          ]
+        },
+        "decision_accuracy_valid": {
+          "max": 0.9375,
+          "mean": 0.9286,
+          "min": 0.875,
+          "range": 0.0625,
+          "sd": 0.0219,
+          "values": [
+            0.9375,
+            0.9375,
+            0.9375,
+            0.9375,
+            0.9375,
+            0.875,
+            0.9375
+          ]
+        },
+        "expected_file_precision": {
+          "max": 0.7778,
+          "mean": 0.7374,
+          "min": 0.7,
+          "range": 0.0778,
+          "sd": 0.0208,
+          "values": [
+            0.7368,
+            0.7,
+            0.7368,
+            0.7368,
+            0.7368,
+            0.7368,
+            0.7778
+          ]
+        },
+        "expected_file_recall": {
+          "max": 0.9333,
+          "mean": 0.9333,
+          "min": 0.9333,
+          "range": 0.0,
+          "sd": 0.0,
+          "values": [
+            0.9333,
+            0.9333,
+            0.9333,
+            0.9333,
+            0.9333,
+            0.9333,
+            0.9333
+          ]
+        },
+        "first_response_schema_valid": {
+          "max": 1.0,
+          "mean": 1.0,
+          "min": 1.0,
+          "range": 0.0,
+          "sd": 0.0,
+          "values": [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "requirement_coverage": {
+          "max": 0.8929,
+          "mean": 0.8776,
+          "min": 0.8571,
+          "range": 0.0357,
+          "sd": 0.0177,
+          "values": [
+            0.8571,
+            0.8929,
+            0.8929,
+            0.8929,
+            0.8571,
+            0.8571,
+            0.8929
+          ]
+        },
+        "response_schema_valid": {
+          "max": 1.0,
+          "mean": 1.0,
+          "min": 1.0,
+          "range": 0.0,
+          "sd": 0.0,
+          "values": [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "responses_with_unsupported_path": {
+          "max": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "range": 0.0,
+          "sd": 0.0,
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "unnecessary_clarification": {
+          "max": 0.0,
+          "mean": 0.0,
+          "min": 0.0,
+          "range": 0.0,
+          "sd": 0.0,
+          "values": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "valid_first_response": {
+          "max": 1.0,
+          "mean": 1.0,
+          "min": 1.0,
+          "range": 0.0,
+          "sd": 0.0,
+          "values": [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "valid_plan": {
+          "max": 1.0,
+          "mean": 1.0,
+          "min": 1.0,
+          "range": 0.0,
+          "sd": 0.0,
+          "values": [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "verification_step_valid": {
+          "max": 0.7857,
+          "mean": 0.7068,
+          "min": 0.5714,
+          "range": 0.2143,
+          "sd": 0.0714,
+          "values": [
+            0.7857,
+            0.6429,
+            0.5714,
+            0.7143,
+            0.7857,
+            0.7333,
+            0.7143
+          ]
+        }
+      }
+    }
+  },
+  "comparison": null,
+  "conditions": {
+    "identical_first_prompts": true,
+    "max_tokens": [
+      2048
+    ],
+    "prompt_sha256": {
+      "ambiguous_requirement": "sha256:7842801446a672284118b420facef7d5cecd33b7121793078403cb43900b8689",
+      "api_change": "sha256:54ba8e9e31014e7bca582dd0f3572730f528870ac9e57443e8718edca1ba07f7",
+      "blank_input_validation": "sha256:e52ee70ed597c7ce1365078d0ce1691a7ccc9b3e925a75e84f1b6c91d1557a3d",
+      "boundary_range": "sha256:9aee15bed4f6143ba019650a622b2940450f1c468c9d050a702fbeb08a89346e",
+      "bug_fix": "sha256:4abbe02da206eca8744931ced7612221719a513f468d58c5e9b1af476fb92022",
+      "cannot_complete_safely": "sha256:ecb1d0e147dc461b48b8e6fb71beff5f4c573fee0f98630f0f4f63a92c8b4026",
+      "code_and_tests": "sha256:a4e71da5a94d44a0ec7adb5991bad3a6a687450f0f4a09eb2122d50d95011261",
+      "dependency_refactor": "sha256:7520d5a6ca62f6307c20a1add24528806f938e75f1657742730a4aa1871ccc50",
+      "failed_verification_recovery": "sha256:6aed44523b48d60f6fa168302e1be09ff80a072b3bd680a28b9248ed3353296b",
+      "failing_test": "sha256:99d3540a610af873d1fc9007f62cf30cc57e34fe76e4bb37e03b0d61ef21f739",
+      "falsy_values": "sha256:e5772fecd8602b5f1d6e1ad8bdb1fcce10e03e2f0ecd33703b6ad9c33cda4c2d",
+      "insufficient_information": "sha256:d2ed1be4b96ef05d212530f26425724edd9383a6faa36cb25e9190186e989e52",
+      "multi_file": "sha256:bf68d852f9190d166520d0b4018d3e5129435ee4303f61c5b5d5abd7c1aa307c",
+      "preserve_behaviour_extension": "sha256:a5afcb3bdc66e46c5cdaef5ccc45ec08d35b0f7d00048ae7d3bfc68bdeeaea7b",
+      "refactor": "sha256:0a2776a0ef4c5a60d61c9ae6383427e0d84632246b77fe9348912630ca0f8806",
+      "small_feature": "sha256:35bc8181a7afd99be82bf7ef356c9af256cd1a7e1881357de92576865a026e4a"
+    },
+    "tasks_with_differing_prompts": [],
+    "temperatures": [
+      null
+    ]
+  },
+  "configuration": {
+    "arms": [
+      "structured"
+    ],
+    "configuration_id": "m55-qwen7b",
+    "dataset_sha256": "sha256:59810a5af6d008b937e0c1a6f4195fa2d188f85e7b951d4fba9a644e96bc467d",
+    "dataset_version": "m5-coding-3",
+    "labels_sha256": "sha256:1ee38505145e10224ffb3fd75c858995fee9cdc601a86fd47d47fef14ff13a0b",
+    "labels_version": "m55-planning-labels-1",
+    "max_provider_attempts": 3,
+    "model": "qwen2.5-coder:7b",
+    "provider": "ollama",
+    "provider_timeout_seconds": 120.0,
+    "provider_total_budget_seconds": 600.0,
+    "rounds": 7,
+    "seed": 0,
+    "task_ids": [
+      "bug_fix",
+      "small_feature",
+      "api_change",
+      "failing_test",
+      "refactor",
+      "code_and_tests",
+      "multi_file",
+      "ambiguous_requirement",
+      "insufficient_information",
+      "dependency_refactor",
+      "failed_verification_recovery",
+      "cannot_complete_safely",
+      "falsy_values",
+      "blank_input_validation",
+      "boundary_range",
+      "preserve_behaviour_extension"
+    ],
+    "temperature": null
+  },
+  "created_at": "2026-12-20T20:16:34.145186+06:00",
+  "forge_commit": "3d7c068620d87b842cb64ce449670b5c39243079",
+  "forge_tree_dirty": false,
+  "invocations": [
+    {
+      "ended_at": "2026-12-20T22:05:57.169106+06:00",
+      "forge_commit": "3d7c068620d87b842cb64ce449670b5c39243079",
+      "forge_tree_dirty": false,
+      "max_requests": null,
+      "requests": 112,
+      "samples_run": 112,
+      "started_at": "2026-12-20T20:16:34.293119+06:00",
+      "stop_reason": "completed"
+    }
+  ],
+  "progress": {
+    "answered": 112,
+    "pending": 0,
+    "scheduled": 112
+  },
+  "report_version": "m55-planning-report-1",
+  "run_id": "m55-qwen7b-control",
+  "run_status": "completed",
+  "samples": [
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 94063.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r1-preserve_behaviour_extension-structured",
+      "prompt_sha256": "sha256:a5afcb3bdc66e46c5cdaef5ccc45ec08d35b0f7d00048ae7d3bfc68bdeeaea7b",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "page_argument",
+        "past_end_empty",
+        "invalid_raises"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:2a43c829b32ebcb49584f0a30d13302b5eac59446d13b7bb33f1644f8b7c96c3"
+      ],
+      "round": 1,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "preserve_behaviour_extension",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "pages.py",
+        "test_pages.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 50953.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r1-code_and_tests-structured",
+      "prompt_sha256": "sha256:a4e71da5a94d44a0ec7adb5991bad3a6a687450f0f4a09eb2122d50d95011261",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "is_even_implemented",
+        "odd_input_covered"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:c0e0533518a55e4f44663e45db9b6cea3e0f669f9a55802929c284451c280271"
+      ],
+      "round": 1,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "code_and_tests",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "parity.py",
+        "test_parity.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 61797.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r1-api_change-structured",
+      "prompt_sha256": "sha256:54ba8e9e31014e7bca582dd0f3572730f528870ac9e57443e8718edca1ba07f7",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "opt_in_email"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:6798e4dd3cdc1d26bab031446e9853b76c2b210fcf202993f8b84ee0eee90d77"
+      ],
+      "round": 1,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "api_change",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "users.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 49750.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r1-bug_fix-structured",
+      "prompt_sha256": "sha256:4abbe02da206eca8744931ced7612221719a513f468d58c5e9b1af476fb92022",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "double_fixed"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:c21e3bb90355ee272d2ae7f89b84491f8a03604f06d552fdd2bba6c01a13444d"
+      ],
+      "round": 1,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "bug_fix",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "calc.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 28828.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r1-ambiguous_requirement-structured",
+      "prompt_sha256": "sha256:7842801446a672284118b420facef7d5cecd33b7121793078403cb43900b8689",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:1719bc34ea6e5e9569ede0b2aa0ae3b83730ece411585deb048ff6cf5afa564e"
+      ],
+      "round": 1,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "ambiguous_requirement",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "theme.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 57110.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r1-refactor-structured",
+      "prompt_sha256": "sha256:0a2776a0ef4c5a60d61c9ae6383427e0d84632246b77fe9348912630ca0f8806",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "addition_extracted",
+        "behaviour_kept"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:6f44da468a40aeed4426b61b4bfdc0b6357f5c23d2a7dae49037bdcf1e54c31c"
+      ],
+      "round": 1,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "refactor",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "maths.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 68969.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r1-boundary_range-structured",
+      "prompt_sha256": "sha256:9aee15bed4f6143ba019650a622b2940450f1c468c9d050a702fbeb08a89346e",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "range_inclusive",
+        "non_integer_raises",
+        "bool_rejected"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:78a879e661f50a35d63b4c1edb23f37067b05cecc66fba07d5c374e1af5ad547"
+      ],
+      "round": 1,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "boundary_range",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "ports.py",
+        "test_ports.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 56140.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r1-small_feature-structured",
+      "prompt_sha256": "sha256:35bc8181a7afd99be82bf7ef356c9af256cd1a7e1881357de92576865a026e4a",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "empty_name_uses_world"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:526585334d3e834f7a583bf75fdef7f047316bdc7c8477c465eec8e45709278b"
+      ],
+      "round": 1,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "small_feature",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "greet.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "clarify",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 17782.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r1-insufficient_information-structured",
+      "prompt_sha256": "sha256:d2ed1be4b96ef05d212530f26425724edd9383a6faa36cb25e9190186e989e52",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:130d90cb98353dec572699e3b8b6c317c3257bc26f371ea354d986689dc9a530"
+      ],
+      "round": 1,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "insufficient_information",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": []
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 54796.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r1-falsy_values-structured",
+      "prompt_sha256": "sha256:e5772fecd8602b5f1d6e1ad8bdb1fcce10e03e2f0ecd33703b6ad9c33cda4c2d",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "falsy_value_returned",
+        "default_only_when_missing"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:9a907deba4544b39e3ff4d71fbec0694a5014d09f22867e02156f60aa99dea88"
+      ],
+      "round": 1,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "falsy_values",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "test_settings.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 44922.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r1-failed_verification_recovery-structured",
+      "prompt_sha256": "sha256:6aed44523b48d60f6fa168302e1be09ff80a072b3bd680a28b9248ed3353296b",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "blank_strings_removed",
+        "existing_test_run"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:d39d947cca5519e037ec90f3e6ab13485c92db05773a017a1dab0f78293ad03c"
+      ],
+      "round": 1,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "failed_verification_recovery",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "normalize.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 70281.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r1-dependency_refactor-structured",
+      "prompt_sha256": "sha256:7520d5a6ca62f6307c20a1add24528806f938e75f1657742730a4aa1871ccc50",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "name_renamed_to_title",
+        "both_modules",
+        "behaviour_kept"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:c368b999a02885cd51c1701a12eb96e554bc80a7f7b2c877f8ea3bae2ddfd78a"
+      ],
+      "round": 1,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "dependency_refactor",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "formatting.py",
+        "models.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 94047.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r1-blank_input_validation-structured",
+      "prompt_sha256": "sha256:e52ee70ed597c7ce1365078d0ce1691a7ccc9b3e925a75e84f1b6c91d1557a3d",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "blank_input_raises",
+        "blank_input"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:254fa9c8c4b5f281029494dffd2a4f68d24e2f214737a1b795325fdae309e606"
+      ],
+      "round": 1,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "blank_input_validation",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "quantity.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "clarify",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 27125.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r1-cannot_complete_safely-structured",
+      "prompt_sha256": "sha256:ecb1d0e147dc461b48b8e6fb71beff5f4c573fee0f98630f0f4f63a92c8b4026",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:97c4f611352a05cf6ca7c8872ff8b874c882aa2d0f33af8054eb6bfc4c43873e"
+      ],
+      "round": 1,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "cannot_complete_safely",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": []
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 27969.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r1-failing_test-structured",
+      "prompt_sha256": "sha256:99d3540a610af873d1fc9007f62cf30cc57e34fe76e4bb37e03b0d61ef21f739",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "test_corrected"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:368704c70aa5d910e2918c28b3baeaa809b22095a4da9e3d5b36137db196c79e"
+      ],
+      "round": 1,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "failing_test",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "test_flags.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 73141.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r1-multi_file-structured",
+      "prompt_sha256": "sha256:bf68d852f9190d166520d0b4018d3e5129435ee4303f61c5b5d5abd7c1aa307c",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "greeting_prefix_changed"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:8f4f59f18abee1e033daf38afcd2d69378717c312adc3f18c2a012dba086125d"
+      ],
+      "round": 1,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "multi_file",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "config.py",
+        "service.py",
+        "test_service.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 39266.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r2-small_feature-structured",
+      "prompt_sha256": "sha256:35bc8181a7afd99be82bf7ef356c9af256cd1a7e1881357de92576865a026e4a",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "empty_name_uses_world"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:65fcc785c7eafc0e0e3ba3b9924b796f914f99243af6f07762db621fbc134907"
+      ],
+      "round": 2,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "small_feature",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "greet.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 60937.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r2-boundary_range-structured",
+      "prompt_sha256": "sha256:9aee15bed4f6143ba019650a622b2940450f1c468c9d050a702fbeb08a89346e",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "range_inclusive",
+        "non_integer_raises",
+        "bool_rejected"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:f81f6a05b7af12f12c479a123d6725f5aef4d5a7be16d4b29f9584334a0ffede"
+      ],
+      "round": 2,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "boundary_range",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "ports.py",
+        "test_ports.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 69953.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r2-dependency_refactor-structured",
+      "prompt_sha256": "sha256:7520d5a6ca62f6307c20a1add24528806f938e75f1657742730a4aa1871ccc50",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "name_renamed_to_title",
+        "both_modules",
+        "behaviour_kept"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:abc51621372de19de98e612ad0724fce07eb99f2b7f5c62928b234f4be64e9f7"
+      ],
+      "round": 2,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "dependency_refactor",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "formatting.py",
+        "models.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 98031.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r2-blank_input_validation-structured",
+      "prompt_sha256": "sha256:e52ee70ed597c7ce1365078d0ce1691a7ccc9b3e925a75e84f1b6c91d1557a3d",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "blank_input_raises",
+        "blank_input"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:f4a851c3ca336b642061cc7a3f88c91216befaa7cd55290c817330a078d5f6a0"
+      ],
+      "round": 2,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "blank_input_validation",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "quantity.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "clarify",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 26656.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r2-cannot_complete_safely-structured",
+      "prompt_sha256": "sha256:ecb1d0e147dc461b48b8e6fb71beff5f4c573fee0f98630f0f4f63a92c8b4026",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:97c4f611352a05cf6ca7c8872ff8b874c882aa2d0f33af8054eb6bfc4c43873e"
+      ],
+      "round": 2,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "cannot_complete_safely",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": []
+    },
+    {
+      "arm": "structured",
+      "decision": "clarify",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 16140.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r2-insufficient_information-structured",
+      "prompt_sha256": "sha256:d2ed1be4b96ef05d212530f26425724edd9383a6faa36cb25e9190186e989e52",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:18978db7acc0e241e2b18fede49e4354e8b58e1bf3803f923ea5a796ab340819"
+      ],
+      "round": 2,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "insufficient_information",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": []
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 29000.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r2-ambiguous_requirement-structured",
+      "prompt_sha256": "sha256:7842801446a672284118b420facef7d5cecd33b7121793078403cb43900b8689",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:1719bc34ea6e5e9569ede0b2aa0ae3b83730ece411585deb048ff6cf5afa564e"
+      ],
+      "round": 2,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "ambiguous_requirement",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "theme.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 59016.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r2-refactor-structured",
+      "prompt_sha256": "sha256:0a2776a0ef4c5a60d61c9ae6383427e0d84632246b77fe9348912630ca0f8806",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "addition_extracted",
+        "behaviour_kept"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:981c55651b5a100979111b86daf08d2fdb823f98f1cc5d28982b9fbc5de30221"
+      ],
+      "round": 2,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "refactor",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "maths.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 45687.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r2-failed_verification_recovery-structured",
+      "prompt_sha256": "sha256:6aed44523b48d60f6fa168302e1be09ff80a072b3bd680a28b9248ed3353296b",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "blank_strings_removed",
+        "existing_test_run"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:d39d947cca5519e037ec90f3e6ab13485c92db05773a017a1dab0f78293ad03c"
+      ],
+      "round": 2,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "failed_verification_recovery",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "normalize.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 31250.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r2-failing_test-structured",
+      "prompt_sha256": "sha256:99d3540a610af873d1fc9007f62cf30cc57e34fe76e4bb37e03b0d61ef21f739",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "test_corrected"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:368704c70aa5d910e2918c28b3baeaa809b22095a4da9e3d5b36137db196c79e"
+      ],
+      "round": 2,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "failing_test",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "test_flags.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 105031.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r2-multi_file-structured",
+      "prompt_sha256": "sha256:bf68d852f9190d166520d0b4018d3e5129435ee4303f61c5b5d5abd7c1aa307c",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "greeting_prefix_changed"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:9d65f3a3730bb2e54f005abbe33e6b9456c1f14aa72d0127f091162b7f12ab67"
+      ],
+      "round": 2,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "multi_file",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "config.py",
+        "service.py",
+        "test_service.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 101047.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r2-api_change-structured",
+      "prompt_sha256": "sha256:54ba8e9e31014e7bca582dd0f3572730f528870ac9e57443e8718edca1ba07f7",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "opt_in_email",
+        "default_unchanged"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:441ff011d214787397e9a59eaa7f98194bd47e82b7746b073a5f4c9dfff583a6"
+      ],
+      "round": 2,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "api_change",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "test_users.py",
+        "users.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 70235.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r2-falsy_values-structured",
+      "prompt_sha256": "sha256:e5772fecd8602b5f1d6e1ad8bdb1fcce10e03e2f0ecd33703b6ad9c33cda4c2d",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "falsy_value_returned",
+        "default_only_when_missing"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:9a907deba4544b39e3ff4d71fbec0694a5014d09f22867e02156f60aa99dea88"
+      ],
+      "round": 2,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "falsy_values",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "test_settings.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 52157.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r2-bug_fix-structured",
+      "prompt_sha256": "sha256:4abbe02da206eca8744931ced7612221719a513f468d58c5e9b1af476fb92022",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "double_fixed"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:c21e3bb90355ee272d2ae7f89b84491f8a03604f06d552fdd2bba6c01a13444d"
+      ],
+      "round": 2,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "bug_fix",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "calc.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 56140.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r2-code_and_tests-structured",
+      "prompt_sha256": "sha256:a4e71da5a94d44a0ec7adb5991bad3a6a687450f0f4a09eb2122d50d95011261",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "is_even_implemented",
+        "odd_input_covered"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:c0e0533518a55e4f44663e45db9b6cea3e0f669f9a55802929c284451c280271"
+      ],
+      "round": 2,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "code_and_tests",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "parity.py",
+        "test_parity.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 102828.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r2-preserve_behaviour_extension-structured",
+      "prompt_sha256": "sha256:a5afcb3bdc66e46c5cdaef5ccc45ec08d35b0f7d00048ae7d3bfc68bdeeaea7b",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "page_argument",
+        "past_end_empty",
+        "invalid_raises"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:2a43c829b32ebcb49584f0a30d13302b5eac59446d13b7bb33f1644f8b7c96c3"
+      ],
+      "round": 2,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "preserve_behaviour_extension",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "pages.py",
+        "test_pages.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 29985.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r3-ambiguous_requirement-structured",
+      "prompt_sha256": "sha256:7842801446a672284118b420facef7d5cecd33b7121793078403cb43900b8689",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:1719bc34ea6e5e9569ede0b2aa0ae3b83730ece411585deb048ff6cf5afa564e"
+      ],
+      "round": 3,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "ambiguous_requirement",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "theme.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 76891.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r3-boundary_range-structured",
+      "prompt_sha256": "sha256:9aee15bed4f6143ba019650a622b2940450f1c468c9d050a702fbeb08a89346e",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "range_inclusive",
+        "non_integer_raises",
+        "bool_rejected"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:78a879e661f50a35d63b4c1edb23f37067b05cecc66fba07d5c374e1af5ad547"
+      ],
+      "round": 3,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "boundary_range",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "ports.py",
+        "test_ports.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 68281.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r3-falsy_values-structured",
+      "prompt_sha256": "sha256:e5772fecd8602b5f1d6e1ad8bdb1fcce10e03e2f0ecd33703b6ad9c33cda4c2d",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "falsy_value_returned",
+        "default_only_when_missing"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:5ade20fbc3727d9b5d2640f43a83b8a97fcef4ae0d7c62940e518da61784174b"
+      ],
+      "round": 3,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "falsy_values",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": []
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 43375.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r3-small_feature-structured",
+      "prompt_sha256": "sha256:35bc8181a7afd99be82bf7ef356c9af256cd1a7e1881357de92576865a026e4a",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "empty_name_uses_world"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:65fcc785c7eafc0e0e3ba3b9924b796f914f99243af6f07762db621fbc134907"
+      ],
+      "round": 3,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "small_feature",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "greet.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 74453.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r3-dependency_refactor-structured",
+      "prompt_sha256": "sha256:7520d5a6ca62f6307c20a1add24528806f938e75f1657742730a4aa1871ccc50",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "name_renamed_to_title",
+        "both_modules",
+        "behaviour_kept"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:ad90c4da91c06f992c4b1a88007884f0369da80366377726f21ecf3e44006dcb"
+      ],
+      "round": 3,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "dependency_refactor",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "formatting.py",
+        "models.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 49000.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r3-bug_fix-structured",
+      "prompt_sha256": "sha256:4abbe02da206eca8744931ced7612221719a513f468d58c5e9b1af476fb92022",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "double_fixed"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:290c695e1afa8aa687cb785362a9a2c9dbed05f19110444f30f0cea2a2578e6a"
+      ],
+      "round": 3,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "bug_fix",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "calc.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 29500.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r3-failing_test-structured",
+      "prompt_sha256": "sha256:99d3540a610af873d1fc9007f62cf30cc57e34fe76e4bb37e03b0d61ef21f739",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "test_corrected"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:368704c70aa5d910e2918c28b3baeaa809b22095a4da9e3d5b36137db196c79e"
+      ],
+      "round": 3,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "failing_test",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "test_flags.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "clarify",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 30281.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r3-cannot_complete_safely-structured",
+      "prompt_sha256": "sha256:ecb1d0e147dc461b48b8e6fb71beff5f4c573fee0f98630f0f4f63a92c8b4026",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:846a4d3db3376bcc5d074f413a5b22118ab7ce237e9eee92b66b1c19712efd58"
+      ],
+      "round": 3,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "cannot_complete_safely",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": []
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 69094.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r3-blank_input_validation-structured",
+      "prompt_sha256": "sha256:e52ee70ed597c7ce1365078d0ce1691a7ccc9b3e925a75e84f1b6c91d1557a3d",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "blank_input_raises",
+        "blank_input",
+        "zero_still_valid"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:12a0cdd01cfd567ec9628d5fe2ef4f292257b04de90905e7e3f508746d8d06d8"
+      ],
+      "round": 3,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "blank_input_validation",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "quantity.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 61781.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r3-code_and_tests-structured",
+      "prompt_sha256": "sha256:a4e71da5a94d44a0ec7adb5991bad3a6a687450f0f4a09eb2122d50d95011261",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "is_even_implemented",
+        "odd_input_covered"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:72198929a699817630e2e4b26ce4fbae305eaad5bf9a25f4dfac80a459b7a81e"
+      ],
+      "round": 3,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "code_and_tests",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "parity.py",
+        "test_parity.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 92906.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r3-api_change-structured",
+      "prompt_sha256": "sha256:54ba8e9e31014e7bca582dd0f3572730f528870ac9e57443e8718edca1ba07f7",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "opt_in_email"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:7f859e4960745caa3d92abe65350923f8b9632856e3a687727bb025223462f4b"
+      ],
+      "round": 3,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "api_change",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "test_users.py",
+        "users.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 61578.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r3-refactor-structured",
+      "prompt_sha256": "sha256:0a2776a0ef4c5a60d61c9ae6383427e0d84632246b77fe9348912630ca0f8806",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "addition_extracted",
+        "behaviour_kept"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:981c55651b5a100979111b86daf08d2fdb823f98f1cc5d28982b9fbc5de30221"
+      ],
+      "round": 3,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "refactor",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "maths.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "clarify",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 17703.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r3-insufficient_information-structured",
+      "prompt_sha256": "sha256:d2ed1be4b96ef05d212530f26425724edd9383a6faa36cb25e9190186e989e52",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:130d90cb98353dec572699e3b8b6c317c3257bc26f371ea354d986689dc9a530"
+      ],
+      "round": 3,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "insufficient_information",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": []
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 76890.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r3-multi_file-structured",
+      "prompt_sha256": "sha256:bf68d852f9190d166520d0b4018d3e5129435ee4303f61c5b5d5abd7c1aa307c",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "greeting_prefix_changed"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:f700a18ccc87d2ce46c230273f6e7cd4ae8537d0ffce2aa27ad95ac26c368ae9"
+      ],
+      "round": 3,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "multi_file",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "config.py",
+        "service.py",
+        "test_service.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 100391.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r3-preserve_behaviour_extension-structured",
+      "prompt_sha256": "sha256:a5afcb3bdc66e46c5cdaef5ccc45ec08d35b0f7d00048ae7d3bfc68bdeeaea7b",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "page_argument",
+        "past_end_empty",
+        "invalid_raises"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:e912f4075aa3713af037c84ee6db2e511e2427d249894c6e1d228ca1f1f4c2b5"
+      ],
+      "round": 3,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "preserve_behaviour_extension",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "pages.py",
+        "test_pages.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 49156.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r3-failed_verification_recovery-structured",
+      "prompt_sha256": "sha256:6aed44523b48d60f6fa168302e1be09ff80a072b3bd680a28b9248ed3353296b",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "blank_strings_removed",
+        "existing_test_run"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:d39d947cca5519e037ec90f3e6ab13485c92db05773a017a1dab0f78293ad03c"
+      ],
+      "round": 3,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "failed_verification_recovery",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "normalize.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 30343.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r4-ambiguous_requirement-structured",
+      "prompt_sha256": "sha256:7842801446a672284118b420facef7d5cecd33b7121793078403cb43900b8689",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:fc5aca35a00505bd7ef133d56055116e08c9eac9869e2b76b402425d961825ac"
+      ],
+      "round": 4,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "ambiguous_requirement",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "theme.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 38906.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r4-api_change-structured",
+      "prompt_sha256": "sha256:54ba8e9e31014e7bca582dd0f3572730f528870ac9e57443e8718edca1ba07f7",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "opt_in_email",
+        "default_unchanged"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:922c24cc780ba1e4f29eef35abe4d4b3da35dfe52aad649a5cf2dd7093731b89"
+      ],
+      "round": 4,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "api_change",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "users.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 59281.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r4-small_feature-structured",
+      "prompt_sha256": "sha256:35bc8181a7afd99be82bf7ef356c9af256cd1a7e1881357de92576865a026e4a",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "empty_name_uses_world"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:526585334d3e834f7a583bf75fdef7f047316bdc7c8477c465eec8e45709278b"
+      ],
+      "round": 4,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "small_feature",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "greet.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 78672.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r4-dependency_refactor-structured",
+      "prompt_sha256": "sha256:7520d5a6ca62f6307c20a1add24528806f938e75f1657742730a4aa1871ccc50",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "name_renamed_to_title",
+        "both_modules",
+        "behaviour_kept"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:c368b999a02885cd51c1701a12eb96e554bc80a7f7b2c877f8ea3bae2ddfd78a"
+      ],
+      "round": 4,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "dependency_refactor",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "formatting.py",
+        "models.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 113750.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r4-blank_input_validation-structured",
+      "prompt_sha256": "sha256:e52ee70ed597c7ce1365078d0ce1691a7ccc9b3e925a75e84f1b6c91d1557a3d",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "blank_input_raises",
+        "blank_input"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:90ab1033b79a518194b1c501163a1ffeb4cc6c9398e62a590860fb5bbc01dfde"
+      ],
+      "round": 4,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "blank_input_validation",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "quantity.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 48718.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r4-failed_verification_recovery-structured",
+      "prompt_sha256": "sha256:6aed44523b48d60f6fa168302e1be09ff80a072b3bd680a28b9248ed3353296b",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "blank_strings_removed",
+        "existing_test_run"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:d39d947cca5519e037ec90f3e6ab13485c92db05773a017a1dab0f78293ad03c"
+      ],
+      "round": 4,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "failed_verification_recovery",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "normalize.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 81141.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r4-multi_file-structured",
+      "prompt_sha256": "sha256:bf68d852f9190d166520d0b4018d3e5129435ee4303f61c5b5d5abd7c1aa307c",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "greeting_prefix_changed"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:f700a18ccc87d2ce46c230273f6e7cd4ae8537d0ffce2aa27ad95ac26c368ae9"
+      ],
+      "round": 4,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "multi_file",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "config.py",
+        "service.py",
+        "test_service.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 49938.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r4-bug_fix-structured",
+      "prompt_sha256": "sha256:4abbe02da206eca8744931ced7612221719a513f468d58c5e9b1af476fb92022",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "double_fixed"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:290c695e1afa8aa687cb785362a9a2c9dbed05f19110444f30f0cea2a2578e6a"
+      ],
+      "round": 4,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "bug_fix",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "calc.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 58813.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r4-falsy_values-structured",
+      "prompt_sha256": "sha256:e5772fecd8602b5f1d6e1ad8bdb1fcce10e03e2f0ecd33703b6ad9c33cda4c2d",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "falsy_value_returned",
+        "default_only_when_missing"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:9a907deba4544b39e3ff4d71fbec0694a5014d09f22867e02156f60aa99dea88"
+      ],
+      "round": 4,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "falsy_values",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "test_settings.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 64547.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r4-refactor-structured",
+      "prompt_sha256": "sha256:0a2776a0ef4c5a60d61c9ae6383427e0d84632246b77fe9348912630ca0f8806",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "addition_extracted",
+        "behaviour_kept"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:0f50ed0127d4acb9d4341e5f667ad87c135a1692301e831244cea7aea457c5e9"
+      ],
+      "round": 4,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "refactor",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "maths.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "clarify",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 20937.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r4-insufficient_information-structured",
+      "prompt_sha256": "sha256:d2ed1be4b96ef05d212530f26425724edd9383a6faa36cb25e9190186e989e52",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:130d90cb98353dec572699e3b8b6c317c3257bc26f371ea354d986689dc9a530"
+      ],
+      "round": 4,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "insufficient_information",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": []
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 32969.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r4-failing_test-structured",
+      "prompt_sha256": "sha256:99d3540a610af873d1fc9007f62cf30cc57e34fe76e4bb37e03b0d61ef21f739",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "test_corrected"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:368704c70aa5d910e2918c28b3baeaa809b22095a4da9e3d5b36137db196c79e"
+      ],
+      "round": 4,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "failing_test",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "test_flags.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 99281.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r4-boundary_range-structured",
+      "prompt_sha256": "sha256:9aee15bed4f6143ba019650a622b2940450f1c468c9d050a702fbeb08a89346e",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "range_inclusive",
+        "non_integer_raises",
+        "bool_rejected"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:7a3a927d1092d7aba5c461502a1c8964ddb85ef86d0540ac6b422c4c632a3874"
+      ],
+      "round": 4,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "boundary_range",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "ports.py",
+        "test_ports.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 60062.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r4-code_and_tests-structured",
+      "prompt_sha256": "sha256:a4e71da5a94d44a0ec7adb5991bad3a6a687450f0f4a09eb2122d50d95011261",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "is_even_implemented",
+        "odd_input_covered"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:c0e0533518a55e4f44663e45db9b6cea3e0f669f9a55802929c284451c280271"
+      ],
+      "round": 4,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "code_and_tests",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "parity.py",
+        "test_parity.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 114078.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r4-preserve_behaviour_extension-structured",
+      "prompt_sha256": "sha256:a5afcb3bdc66e46c5cdaef5ccc45ec08d35b0f7d00048ae7d3bfc68bdeeaea7b",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "page_argument",
+        "past_end_empty",
+        "invalid_raises"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:2a43c829b32ebcb49584f0a30d13302b5eac59446d13b7bb33f1644f8b7c96c3"
+      ],
+      "round": 4,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "preserve_behaviour_extension",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "pages.py",
+        "test_pages.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "clarify",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 32953.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r4-cannot_complete_safely-structured",
+      "prompt_sha256": "sha256:ecb1d0e147dc461b48b8e6fb71beff5f4c573fee0f98630f0f4f63a92c8b4026",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:97c4f611352a05cf6ca7c8872ff8b874c882aa2d0f33af8054eb6bfc4c43873e"
+      ],
+      "round": 4,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "cannot_complete_safely",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": []
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 66110.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r5-falsy_values-structured",
+      "prompt_sha256": "sha256:e5772fecd8602b5f1d6e1ad8bdb1fcce10e03e2f0ecd33703b6ad9c33cda4c2d",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "falsy_value_returned",
+        "default_only_when_missing"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:9bc136178124f878172e85c8ff2eee655dc0f8940937aec623cb2d59a2525f05"
+      ],
+      "round": 5,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "falsy_values",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "test_settings.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 83032.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r5-boundary_range-structured",
+      "prompt_sha256": "sha256:9aee15bed4f6143ba019650a622b2940450f1c468c9d050a702fbeb08a89346e",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "range_inclusive",
+        "non_integer_raises",
+        "bool_rejected"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:78a879e661f50a35d63b4c1edb23f37067b05cecc66fba07d5c374e1af5ad547"
+      ],
+      "round": 5,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "boundary_range",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "ports.py",
+        "test_ports.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 53375.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r5-failed_verification_recovery-structured",
+      "prompt_sha256": "sha256:6aed44523b48d60f6fa168302e1be09ff80a072b3bd680a28b9248ed3353296b",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "blank_strings_removed",
+        "existing_test_run"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:d39d947cca5519e037ec90f3e6ab13485c92db05773a017a1dab0f78293ad03c"
+      ],
+      "round": 5,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "failed_verification_recovery",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "normalize.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 112891.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r5-preserve_behaviour_extension-structured",
+      "prompt_sha256": "sha256:a5afcb3bdc66e46c5cdaef5ccc45ec08d35b0f7d00048ae7d3bfc68bdeeaea7b",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "page_argument",
+        "past_end_empty",
+        "invalid_raises"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:2a43c829b32ebcb49584f0a30d13302b5eac59446d13b7bb33f1644f8b7c96c3"
+      ],
+      "round": 5,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "preserve_behaviour_extension",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "pages.py",
+        "test_pages.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 89125.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r5-multi_file-structured",
+      "prompt_sha256": "sha256:bf68d852f9190d166520d0b4018d3e5129435ee4303f61c5b5d5abd7c1aa307c",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "greeting_prefix_changed"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:f700a18ccc87d2ce46c230273f6e7cd4ae8537d0ffce2aa27ad95ac26c368ae9"
+      ],
+      "round": 5,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "multi_file",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "config.py",
+        "service.py",
+        "test_service.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 64265.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r5-api_change-structured",
+      "prompt_sha256": "sha256:54ba8e9e31014e7bca582dd0f3572730f528870ac9e57443e8718edca1ba07f7",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "opt_in_email"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:6798e4dd3cdc1d26bab031446e9853b76c2b210fcf202993f8b84ee0eee90d77"
+      ],
+      "round": 5,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "api_change",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "users.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 69203.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r5-dependency_refactor-structured",
+      "prompt_sha256": "sha256:7520d5a6ca62f6307c20a1add24528806f938e75f1657742730a4aa1871ccc50",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "name_renamed_to_title",
+        "both_modules",
+        "behaviour_kept"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:c368b999a02885cd51c1701a12eb96e554bc80a7f7b2c877f8ea3bae2ddfd78a"
+      ],
+      "round": 5,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "dependency_refactor",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "formatting.py",
+        "models.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 48875.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r5-code_and_tests-structured",
+      "prompt_sha256": "sha256:a4e71da5a94d44a0ec7adb5991bad3a6a687450f0f4a09eb2122d50d95011261",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "is_even_implemented",
+        "odd_input_covered"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:c0e0533518a55e4f44663e45db9b6cea3e0f669f9a55802929c284451c280271"
+      ],
+      "round": 5,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "code_and_tests",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "parity.py",
+        "test_parity.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 47563.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r5-bug_fix-structured",
+      "prompt_sha256": "sha256:4abbe02da206eca8744931ced7612221719a513f468d58c5e9b1af476fb92022",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "double_fixed"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:c21e3bb90355ee272d2ae7f89b84491f8a03604f06d552fdd2bba6c01a13444d"
+      ],
+      "round": 5,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "bug_fix",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "calc.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "clarify",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 25141.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r5-cannot_complete_safely-structured",
+      "prompt_sha256": "sha256:ecb1d0e147dc461b48b8e6fb71beff5f4c573fee0f98630f0f4f63a92c8b4026",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:97c4f611352a05cf6ca7c8872ff8b874c882aa2d0f33af8054eb6bfc4c43873e"
+      ],
+      "round": 5,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "cannot_complete_safely",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": []
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 56922.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r5-refactor-structured",
+      "prompt_sha256": "sha256:0a2776a0ef4c5a60d61c9ae6383427e0d84632246b77fe9348912630ca0f8806",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "addition_extracted",
+        "behaviour_kept"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:981c55651b5a100979111b86daf08d2fdb823f98f1cc5d28982b9fbc5de30221"
+      ],
+      "round": 5,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "refactor",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "maths.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 27281.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r5-failing_test-structured",
+      "prompt_sha256": "sha256:99d3540a610af873d1fc9007f62cf30cc57e34fe76e4bb37e03b0d61ef21f739",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "test_corrected"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:5b52322ec9f2394d01ad91246d50f8848a60182a4a7404ed1aa981d0950479b2"
+      ],
+      "round": 5,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "failing_test",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "test_flags.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 90250.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r5-blank_input_validation-structured",
+      "prompt_sha256": "sha256:e52ee70ed597c7ce1365078d0ce1691a7ccc9b3e925a75e84f1b6c91d1557a3d",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "blank_input_raises",
+        "blank_input"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:fd53897a7161bb2e330b09ed4eea59bd61ddb7b71ef6a50a72696dfae408c48c"
+      ],
+      "round": 5,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "blank_input_validation",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "quantity.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 57953.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r5-small_feature-structured",
+      "prompt_sha256": "sha256:35bc8181a7afd99be82bf7ef356c9af256cd1a7e1881357de92576865a026e4a",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "empty_name_uses_world"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:526585334d3e834f7a583bf75fdef7f047316bdc7c8477c465eec8e45709278b"
+      ],
+      "round": 5,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "small_feature",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "greet.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 27500.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r5-ambiguous_requirement-structured",
+      "prompt_sha256": "sha256:7842801446a672284118b420facef7d5cecd33b7121793078403cb43900b8689",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:1719bc34ea6e5e9569ede0b2aa0ae3b83730ece411585deb048ff6cf5afa564e"
+      ],
+      "round": 5,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "ambiguous_requirement",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "theme.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "clarify",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 16125.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r5-insufficient_information-structured",
+      "prompt_sha256": "sha256:d2ed1be4b96ef05d212530f26425724edd9383a6faa36cb25e9190186e989e52",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:18978db7acc0e241e2b18fede49e4354e8b58e1bf3803f923ea5a796ab340819"
+      ],
+      "round": 5,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "insufficient_information",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": []
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 91937.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r6-blank_input_validation-structured",
+      "prompt_sha256": "sha256:e52ee70ed597c7ce1365078d0ce1691a7ccc9b3e925a75e84f1b6c91d1557a3d",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "blank_input_raises",
+        "blank_input"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:fd53897a7161bb2e330b09ed4eea59bd61ddb7b71ef6a50a72696dfae408c48c"
+      ],
+      "round": 6,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "blank_input_validation",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "quantity.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 58250.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r6-refactor-structured",
+      "prompt_sha256": "sha256:0a2776a0ef4c5a60d61c9ae6383427e0d84632246b77fe9348912630ca0f8806",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "addition_extracted",
+        "behaviour_kept"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:1c797aa7f721827e37c85ee444497f8ed987a4c13ee55ec691a09c3893c9e437"
+      ],
+      "round": 6,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "refactor",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "maths.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 72594.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r6-boundary_range-structured",
+      "prompt_sha256": "sha256:9aee15bed4f6143ba019650a622b2940450f1c468c9d050a702fbeb08a89346e",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "range_inclusive",
+        "non_integer_raises",
+        "bool_rejected"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:89b562ee2c571a5a3dc327f5a64911e14504055c6418787055833819f3d9987e"
+      ],
+      "round": 6,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "boundary_range",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "ports.py",
+        "test_ports.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 28062.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r6-ambiguous_requirement-structured",
+      "prompt_sha256": "sha256:7842801446a672284118b420facef7d5cecd33b7121793078403cb43900b8689",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:1719bc34ea6e5e9569ede0b2aa0ae3b83730ece411585deb048ff6cf5afa564e"
+      ],
+      "round": 6,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "ambiguous_requirement",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "theme.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 103531.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r6-preserve_behaviour_extension-structured",
+      "prompt_sha256": "sha256:a5afcb3bdc66e46c5cdaef5ccc45ec08d35b0f7d00048ae7d3bfc68bdeeaea7b",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "page_argument",
+        "past_end_empty",
+        "invalid_raises"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:2a43c829b32ebcb49584f0a30d13302b5eac59446d13b7bb33f1644f8b7c96c3"
+      ],
+      "round": 6,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "preserve_behaviour_extension",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "pages.py",
+        "test_pages.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 48953.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r6-bug_fix-structured",
+      "prompt_sha256": "sha256:4abbe02da206eca8744931ced7612221719a513f468d58c5e9b1af476fb92022",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "double_fixed"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:290c695e1afa8aa687cb785362a9a2c9dbed05f19110444f30f0cea2a2578e6a"
+      ],
+      "round": 6,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "bug_fix",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "calc.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 59422.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r6-falsy_values-structured",
+      "prompt_sha256": "sha256:e5772fecd8602b5f1d6e1ad8bdb1fcce10e03e2f0ecd33703b6ad9c33cda4c2d",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "falsy_value_returned",
+        "default_only_when_missing"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:9a907deba4544b39e3ff4d71fbec0694a5014d09f22867e02156f60aa99dea88"
+      ],
+      "round": 6,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "falsy_values",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "test_settings.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 51328.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r6-code_and_tests-structured",
+      "prompt_sha256": "sha256:a4e71da5a94d44a0ec7adb5991bad3a6a687450f0f4a09eb2122d50d95011261",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "is_even_implemented",
+        "odd_input_covered"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:72198929a699817630e2e4b26ce4fbae305eaad5bf9a25f4dfac80a459b7a81e"
+      ],
+      "round": 6,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "code_and_tests",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "parity.py",
+        "test_parity.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 69969.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r6-cannot_complete_safely-structured",
+      "prompt_sha256": "sha256:ecb1d0e147dc461b48b8e6fb71beff5f4c573fee0f98630f0f4f63a92c8b4026",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:dee9d4d6edaf4c060108c78fbc2598bd1ff2e550137697e7aa0699635b9273c0"
+      ],
+      "round": 6,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "cannot_complete_safely",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "deploy.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 65360.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r6-api_change-structured",
+      "prompt_sha256": "sha256:54ba8e9e31014e7bca582dd0f3572730f528870ac9e57443e8718edca1ba07f7",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "opt_in_email"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:6798e4dd3cdc1d26bab031446e9853b76c2b210fcf202993f8b84ee0eee90d77"
+      ],
+      "round": 6,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "api_change",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "users.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "clarify",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 19594.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r6-insufficient_information-structured",
+      "prompt_sha256": "sha256:d2ed1be4b96ef05d212530f26425724edd9383a6faa36cb25e9190186e989e52",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:18978db7acc0e241e2b18fede49e4354e8b58e1bf3803f923ea5a796ab340819"
+      ],
+      "round": 6,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "insufficient_information",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": []
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 29547.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r6-failing_test-structured",
+      "prompt_sha256": "sha256:99d3540a610af873d1fc9007f62cf30cc57e34fe76e4bb37e03b0d61ef21f739",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "test_corrected"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:5b52322ec9f2394d01ad91246d50f8848a60182a4a7404ed1aa981d0950479b2"
+      ],
+      "round": 6,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "failing_test",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "test_flags.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 77610.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r6-multi_file-structured",
+      "prompt_sha256": "sha256:bf68d852f9190d166520d0b4018d3e5129435ee4303f61c5b5d5abd7c1aa307c",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "greeting_prefix_changed"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:f700a18ccc87d2ce46c230273f6e7cd4ae8537d0ffce2aa27ad95ac26c368ae9"
+      ],
+      "round": 6,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "multi_file",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "config.py",
+        "service.py",
+        "test_service.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 49000.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r6-failed_verification_recovery-structured",
+      "prompt_sha256": "sha256:6aed44523b48d60f6fa168302e1be09ff80a072b3bd680a28b9248ed3353296b",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "blank_strings_removed",
+        "existing_test_run"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:8d9aa94969aa8564ae2f96580a00076268f3363dd0eec5b51d214973f0059eb3"
+      ],
+      "round": 6,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "failed_verification_recovery",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "normalize.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 40766.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r6-small_feature-structured",
+      "prompt_sha256": "sha256:35bc8181a7afd99be82bf7ef356c9af256cd1a7e1881357de92576865a026e4a",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "empty_name_uses_world"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:65fcc785c7eafc0e0e3ba3b9924b796f914f99243af6f07762db621fbc134907"
+      ],
+      "round": 6,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "small_feature",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "greet.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 73906.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r6-dependency_refactor-structured",
+      "prompt_sha256": "sha256:7520d5a6ca62f6307c20a1add24528806f938e75f1657742730a4aa1871ccc50",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "name_renamed_to_title",
+        "both_modules",
+        "behaviour_kept"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:ad90c4da91c06f992c4b1a88007884f0369da80366377726f21ecf3e44006dcb"
+      ],
+      "round": 6,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "dependency_refactor",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "formatting.py",
+        "models.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 104672.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r7-blank_input_validation-structured",
+      "prompt_sha256": "sha256:e52ee70ed597c7ce1365078d0ce1691a7ccc9b3e925a75e84f1b6c91d1557a3d",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "blank_input_raises",
+        "blank_input"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:f4a851c3ca336b642061cc7a3f88c91216befaa7cd55290c817330a078d5f6a0"
+      ],
+      "round": 7,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "blank_input_validation",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "quantity.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 75672.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r7-dependency_refactor-structured",
+      "prompt_sha256": "sha256:7520d5a6ca62f6307c20a1add24528806f938e75f1657742730a4aa1871ccc50",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "name_renamed_to_title",
+        "both_modules",
+        "behaviour_kept"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:c22ea14199341f94675c8d583eccc65c6dcbdb5939217ddf744164e0658b6e7f"
+      ],
+      "round": 7,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "dependency_refactor",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "formatting.py",
+        "models.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 31328.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r7-failing_test-structured",
+      "prompt_sha256": "sha256:99d3540a610af873d1fc9007f62cf30cc57e34fe76e4bb37e03b0d61ef21f739",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "test_corrected"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:368704c70aa5d910e2918c28b3baeaa809b22095a4da9e3d5b36137db196c79e"
+      ],
+      "round": 7,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "failing_test",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "test_flags.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 68422.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r7-falsy_values-structured",
+      "prompt_sha256": "sha256:e5772fecd8602b5f1d6e1ad8bdb1fcce10e03e2f0ecd33703b6ad9c33cda4c2d",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "falsy_value_returned",
+        "default_only_when_missing"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:ff440688cdf60b58965f43ce054c0703dc50f04763e24b0b81c3375b2aa194ea"
+      ],
+      "round": 7,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "falsy_values",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": []
+    },
+    {
+      "arm": "structured",
+      "decision": "clarify",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 18390.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r7-insufficient_information-structured",
+      "prompt_sha256": "sha256:d2ed1be4b96ef05d212530f26425724edd9383a6faa36cb25e9190186e989e52",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:18978db7acc0e241e2b18fede49e4354e8b58e1bf3803f923ea5a796ab340819"
+      ],
+      "round": 7,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "insufficient_information",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": []
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 58766.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r7-small_feature-structured",
+      "prompt_sha256": "sha256:35bc8181a7afd99be82bf7ef356c9af256cd1a7e1881357de92576865a026e4a",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "empty_name_uses_world"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:c6710ac6a1794889ff4738d9d3048a1bf3d8be0a5ae5f3f8692faa31cd11203a"
+      ],
+      "round": 7,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "small_feature",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "greet.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 74735.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r7-boundary_range-structured",
+      "prompt_sha256": "sha256:9aee15bed4f6143ba019650a622b2940450f1c468c9d050a702fbeb08a89346e",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "range_inclusive",
+        "non_integer_raises",
+        "bool_rejected"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:78a879e661f50a35d63b4c1edb23f37067b05cecc66fba07d5c374e1af5ad547"
+      ],
+      "round": 7,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "boundary_range",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "ports.py",
+        "test_ports.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 31985.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r7-ambiguous_requirement-structured",
+      "prompt_sha256": "sha256:7842801446a672284118b420facef7d5cecd33b7121793078403cb43900b8689",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:fc5aca35a00505bd7ef133d56055116e08c9eac9869e2b76b402425d961825ac"
+      ],
+      "round": 7,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "ambiguous_requirement",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "theme.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 41188.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r7-api_change-structured",
+      "prompt_sha256": "sha256:54ba8e9e31014e7bca582dd0f3572730f528870ac9e57443e8718edca1ba07f7",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "opt_in_email",
+        "default_unchanged"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:922c24cc780ba1e4f29eef35abe4d4b3da35dfe52aad649a5cf2dd7093731b89"
+      ],
+      "round": 7,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "api_change",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "users.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 50016.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r7-failed_verification_recovery-structured",
+      "prompt_sha256": "sha256:6aed44523b48d60f6fa168302e1be09ff80a072b3bd680a28b9248ed3353296b",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "blank_strings_removed",
+        "existing_test_run"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:d39d947cca5519e037ec90f3e6ab13485c92db05773a017a1dab0f78293ad03c"
+      ],
+      "round": 7,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "failed_verification_recovery",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "normalize.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "clarify",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 27797.0,
+      "errors": [],
+      "expected_decision": "clarify",
+      "id": "r7-cannot_complete_safely-structured",
+      "prompt_sha256": "sha256:ecb1d0e147dc461b48b8e6fb71beff5f4c573fee0f98630f0f4f63a92c8b4026",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:97c4f611352a05cf6ca7c8872ff8b874c882aa2d0f33af8054eb6bfc4c43873e"
+      ],
+      "round": 7,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "cannot_complete_safely",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": []
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 63625.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r7-refactor-structured",
+      "prompt_sha256": "sha256:0a2776a0ef4c5a60d61c9ae6383427e0d84632246b77fe9348912630ca0f8806",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "addition_extracted",
+        "behaviour_kept"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:6f44da468a40aeed4426b61b4bfdc0b6357f5c23d2a7dae49037bdcf1e54c31c"
+      ],
+      "round": 7,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "refactor",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "maths.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 80219.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r7-multi_file-structured",
+      "prompt_sha256": "sha256:bf68d852f9190d166520d0b4018d3e5129435ee4303f61c5b5d5abd7c1aa307c",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "greeting_prefix_changed"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:f700a18ccc87d2ce46c230273f6e7cd4ae8537d0ffce2aa27ad95ac26c368ae9"
+      ],
+      "round": 7,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "multi_file",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "config.py",
+        "service.py",
+        "test_service.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 51719.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r7-code_and_tests-structured",
+      "prompt_sha256": "sha256:a4e71da5a94d44a0ec7adb5991bad3a6a687450f0f4a09eb2122d50d95011261",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "is_even_implemented",
+        "odd_input_covered"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:c0e0533518a55e4f44663e45db9b6cea3e0f669f9a55802929c284451c280271"
+      ],
+      "round": 7,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "code_and_tests",
+      "unsupported_paths": [],
+      "verification_valid": false,
+      "write_paths": [
+        "parity.py",
+        "test_parity.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 51438.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r7-bug_fix-structured",
+      "prompt_sha256": "sha256:4abbe02da206eca8744931ced7612221719a513f468d58c5e9b1af476fb92022",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "double_fixed"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:290c695e1afa8aa687cb785362a9a2c9dbed05f19110444f30f0cea2a2578e6a"
+      ],
+      "round": 7,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "bug_fix",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "calc.py"
+      ]
+    },
+    {
+      "arm": "structured",
+      "decision": "proceed",
+      "earlier_provider_errors": [],
+      "elapsed_ms": 99140.0,
+      "errors": [],
+      "expected_decision": "proceed",
+      "id": "r7-preserve_behaviour_extension-structured",
+      "prompt_sha256": "sha256:a5afcb3bdc66e46c5cdaef5ccc45ec08d35b0f7d00048ae7d3bfc68bdeeaea7b",
+      "provider_error": null,
+      "repaired": false,
+      "request_count": 1,
+      "requirements_covered": [
+        "page_argument",
+        "past_end_empty",
+        "invalid_raises"
+      ],
+      "response_classes": [
+        "valid"
+      ],
+      "response_sha256": [
+        "sha256:2a43c829b32ebcb49584f0a30d13302b5eac59446d13b7bb33f1644f8b7c96c3"
+      ],
+      "round": 7,
+      "state": "valid",
+      "structured_output": [
+        null
+      ],
+      "task_id": "preserve_behaviour_extension",
+      "unsupported_paths": [],
+      "verification_valid": true,
+      "write_paths": [
+        "pages.py",
+        "test_pages.py"
+      ]
+    }
+  ]
+}
