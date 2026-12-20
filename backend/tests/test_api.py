@@ -1199,11 +1199,21 @@ def test_distributed_observability_headers_and_instance_id(app: FastAPI, setting
     assert response.headers["traceparent"].endswith("-01")
 
 
-def test_metrics_endpoint_records_requests(app: FastAPI, settings: ForgeSettings):
+METRICS_TOKEN = "m" * 32
+
+
+@pytest.fixture
+def metrics_settings() -> ForgeSettings:
+    return ForgeSettings(_env_file=None, metrics_token=METRICS_TOKEN)
+
+
+def test_metrics_endpoint_records_requests(metrics_settings: ForgeSettings):
+    settings = metrics_settings
+    app = create_app(settings)
     # Perform a request so metrics has entries
     request(app, "GET", "/api/v1/health")
 
-    response = request(app, "GET", "/api/v1/metrics")
+    response = request(app, "GET", "/api/v1/metrics", headers={"Authorization": f"Bearer {METRICS_TOKEN}"})
     assert response.status_code == 200
     assert "text/plain" in response.headers["content-type"]
     body = response.text
@@ -1212,11 +1222,13 @@ def test_metrics_endpoint_records_requests(app: FastAPI, settings: ForgeSettings
     assert f'forge_http_requests_in_flight{{instance_id="{settings.instance_id}"}} 1' in body
 
 
-def test_metrics_collapse_unmatched_paths(app: FastAPI, settings: ForgeSettings):
+def test_metrics_collapse_unmatched_paths(metrics_settings: ForgeSettings):
+    settings = metrics_settings
+    app = create_app(settings)
     response = request(app, "GET", "/scanner/%22label%3D%22injected")
     assert response.status_code == 404
 
-    metrics = request(app, "GET", "/api/v1/metrics")
+    metrics = request(app, "GET", "/api/v1/metrics", headers={"Authorization": f"Bearer {METRICS_TOKEN}"})
     assert f'forge_http_requests_total{{method="GET",path="/unmatched",status="404",instance_id="{settings.instance_id}"}}' in metrics.text
     assert "injected" not in metrics.text
 

@@ -36,6 +36,7 @@ Backend environment variables:
 | `INSTANCE_ID` | auto-generated | Unique node identifier for distributed clusters |
 | `LOG_FORMAT` | `text` | Log format: `text` or `json` for structured log aggregators |
 | `METRICS_ENABLED` | `true` | Whether Prometheus metrics scraping is enabled at `GET /api/v1/metrics` |
+| `METRICS_TOKEN` | empty | Bearer token (at least 32 characters) that may read `/api/v1/metrics` and nothing else; without it the endpoint needs normal API authentication |
 | `RATE_LIMIT_REQUESTS` | `60` | Maximum requests from one direct client in each rate-limit window for authenticated generation, task, and session routes |
 | `RATE_LIMIT_WINDOW_SECONDS` | `60` | Positive length of the process-local rate-limit window in seconds |
 | `TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDR ranges of reverse proxies whose `X-Forwarded-For` header identifies the client for rate limiting; empty uses the direct address |
@@ -268,9 +269,12 @@ ruff is pinned in the dev extra so CI and local runs agree.
 
 ## Operations and metrics
 
-`GET /api/v1/metrics` is intended for a trusted Prometheus scraper. It is not
-an authentication or authorization surface, so restrict it at the reverse
-proxy or network layer when the API is reachable outside a private network.
+`GET /api/v1/metrics` is intended for a trusted Prometheus scraper and requires
+a bearer token: `METRICS_TOKEN` if it is set, or otherwise normal API
+authentication (`FORGE_API_KEY` or an OIDC token). Give the scraper
+`METRICS_TOKEN` (`authorization.credentials` in Prometheus) rather than the API
+key; it grants access to metrics only. Without any configured authentication
+the endpoint returns `503`.
 Metric paths are deliberately canonicalized: session and research IDs are not
 labels, and unmatched URLs are grouped as `/unmatched`. Alert on sustained
 `/unmatched` traffic through access logs or edge telemetry rather than relying

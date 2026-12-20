@@ -25,6 +25,9 @@ class ForgeSettings(BaseSettings):
     instance_id: str | None = None
     auth_mode: Literal["api_key", "oidc", "api_key_or_oidc"] = "api_key"
     forge_api_key: SecretStr | None = None
+    # Bearer token for scraping /metrics without the full API key. When unset,
+    # /metrics accepts the normal API authentication.
+    metrics_token: SecretStr | None = None
     oidc_issuer: str | None = None
     oidc_audience: str | None = None
     oidc_jwks_url: str | None = None
@@ -83,6 +86,7 @@ class ForgeSettings(BaseSettings):
 
     @field_validator(
         "forge_api_key",
+        "metrics_token",
         "gemini_api_key",
         "openrouter_api_key",
         "brave_search_api_key",
@@ -213,6 +217,8 @@ class ForgeSettings(BaseSettings):
                     raise ValueError(f"{name} must be a valid HTTP(S) URL")
                 if self.environment == "production" and parsed.scheme != "https":
                     raise ValueError(f"{name} must use HTTPS in production")
+        if self.metrics_token is not None and len(self.metrics_token.get_secret_value()) < 32:
+            raise ValueError("METRICS_TOKEN must contain at least 32 characters")
         if self.forge_api_key is not None:
             if len(self.forge_api_key.get_secret_value()) < 32:
                 raise ValueError("FORGE_API_KEY must contain at least 32 characters")

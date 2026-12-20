@@ -1,7 +1,6 @@
 import asyncio
 import logging
 import os
-import shutil
 import signal
 import subprocess
 import time
@@ -381,10 +380,10 @@ class CommandRunner:
             raise CommandPolicyError(
                 "Executable is not allowed by the workspace command policy"
             )
-        executable = shutil.which(name)
+        executable = find_on_path(name, exclude=(Path.cwd(), self.workspace_root))
         if executable is None:
             raise CommandExecutionError("Allowed executable was not found on PATH")
-        return str(Path(executable).resolve())
+        return str(executable.resolve())
 
     def _resolve_working_directory(self, cwd: str | Path) -> Path:
         path_text = str(cwd)
@@ -414,3 +413,42 @@ class CommandRunner:
                 "Working directory must remain inside the workspace"
             ) from exc
         return resolved
+
+
+def find_on_path(name: str, *, exclude: Sequence[Path] = ()) -> Path | None:
+    """Find an executable in the absolute directories on PATH.
+
+    shutil.which on Windows searches the current directory first, even with
+    an explicit path, and relative PATH entries such as "." resolve against
+    the current directory everywhere. Running the CLI inside an untrusted
+    repository could then start a planted git.bat or python.exe. Only
+    absolute PATH entries are searched, and the excluded directories (the
+    current folder and the workspace) are skipped.
+    """
+    excluded = {_normalized_directory(path) for path in exclude}
+    if os.name == "nt":
+        extensions = [ext for ext in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if ext]
+        has_extension = any(name.casefold().endswith(ext.casefold()) for ext in extensions)
+        candidates = [name] if has_extension else [name + ext for ext in extensions]
+    else:
+        candidates = [name]
+    for entry in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        entry = entry.strip().strip('"')
+        if not entry or not os.path.isabs(entry):
+            continue
+        directory = Path(entry)
+        if _normalized_directory(directory) in excluded:
+            continue
+        for candidate in candidates:
+            path = directory / candidate
+            if path.is_file() and os.access(path, os.X_OK):
+                return path
+    return None
+
+
+def _normalized_directory(path: Path) -> str:
+    try:
+        resolved = path.resolve()
+    except OSError:
+        resolved = path
+    return os.path.normcase(str(resolved))
