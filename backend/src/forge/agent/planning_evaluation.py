@@ -21,6 +21,7 @@ import json
 import math
 from pathlib import Path
 import random
+import re
 import statistics
 import time
 from typing import Any, Iterable
@@ -187,6 +188,18 @@ class PlanningProbe:
 # Classification and scoring
 
 
+_PYDANTIC_INPUT = re.compile(r"input_value=.*?(?=, input_type=|\]|$)", re.DOTALL)
+
+
+def safe_error(message: str) -> str:
+    """A Forge validation message without the model output pydantic quotes.
+
+    Pydantic errors repeat a fragment of the offending value
+    (``input_value='...'``); only the error type and location are kept.
+    """
+    return _PYDANTIC_INPUT.sub("input_value=<redacted>", message)[:MAX_STORED_ERROR_CHARS]
+
+
 def classify_response(content: str, *, tool_calls: int, accepted: bool) -> tuple[str, dict[str, Any] | None]:
     """Classify one provider response with the parser's own rules (§3.1)."""
     payload: dict[str, Any] | None = None
@@ -338,7 +351,7 @@ async def plan_sample(
             "proposed_paths": len(paths),
             "unsupported_paths": [path[:200] for path in unsupported[:MAX_STORED_PATHS]],
             "unsupported_path_count": len(unsupported),
-            "error": errors[index][:MAX_STORED_ERROR_CHARS] if index < len(errors) and index != accepted_index else None,
+            "error": safe_error(errors[index]) if index < len(errors) and index != accepted_index else None,
         })
     record: dict[str, Any] = {
         "task_id": case["id"],
@@ -350,7 +363,7 @@ async def plan_sample(
         "request_count": len(probe.requests),
         "provider_attempts": attempts,
         "responses": responses,
-        "errors": [item[:MAX_STORED_ERROR_CHARS] for item in errors],
+        "errors": [safe_error(item) for item in errors],
         "workspace_unchanged": True,
         "provider_error": None,
         "plan": None,

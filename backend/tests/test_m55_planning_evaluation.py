@@ -220,6 +220,18 @@ def test_a_plan_valid_after_the_repair_turn_is_classified_per_response():
     assert record["responses"][0]["error"].startswith("Plan is missing required fields")
 
 
+def test_validation_messages_do_not_quote_model_output():
+    as_string = {"steps": [{"id": "step-1", "summary": "s", "paths": ["calc.py"], "symbols": [], "depends_on": [],
+                            "criterion_ids": ["criterion-1"], "acceptance_criteria": [], "verification": f"Run {SECRET_MARKER}",
+                            "verification_commands": []}]}
+    record = _sample(Scripted(lambda n, r: plan_json(extra=as_string)))
+    assert record["state"] == "planning_failed"
+    assert "steps.0.verification" in record["errors"][0] and "input_value=<redacted>" in record["errors"][0]
+    assert SECRET_MARKER not in json.dumps(record)
+    assert pe.safe_error("x [type=list_type, input_value='abc', input_type=str]") == "x [type=list_type, input_value=<redacted>, input_type=str]"
+    assert pe.safe_error("cut input_value='abc") == "cut input_value=<redacted>"
+
+
 def test_two_rejected_responses_are_a_planning_failure_with_unsupported_paths():
     record = _sample(Scripted(lambda n, r: plan_json(paths=("secrets/invented.py",))))
     assert record["state"] == "planning_failed" and record["plan"] is None
