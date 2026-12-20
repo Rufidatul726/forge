@@ -189,15 +189,21 @@ class PlanningProbe:
 
 
 _PYDANTIC_INPUT = re.compile(r"input_value=.*?(?=, input_type=|\]|$)", re.DOTALL)
+# Forge's grounding check repeats the evidence excerpt the model claimed.
+_EVIDENCE_QUOTE = re.compile(r"(evidence was not found in .*?: ).*", re.DOTALL)
 
 
 def safe_error(message: str) -> str:
-    """A Forge validation message without the model output pydantic quotes.
+    """A Forge validation message without the model output it quotes.
 
     Pydantic errors repeat a fragment of the offending value
-    (``input_value='...'``); only the error type and location are kept.
+    (``input_value='...'``), and the evidence grounding check repeats the
+    claimed excerpt. Only the error type, location and path are kept. The
+    message the planner sends back to the model is not changed.
     """
-    return _PYDANTIC_INPUT.sub("input_value=<redacted>", message)[:MAX_STORED_ERROR_CHARS]
+    redacted = _PYDANTIC_INPUT.sub("input_value=<redacted>", message)
+    redacted = _EVIDENCE_QUOTE.sub(r"\1<redacted>", redacted)
+    return redacted[:MAX_STORED_ERROR_CHARS]
 
 
 def classify_response(content: str, *, tool_calls: int, accepted: bool) -> tuple[str, dict[str, Any] | None]:

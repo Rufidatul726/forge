@@ -230,6 +230,23 @@ def test_validation_messages_do_not_quote_model_output():
     assert SECRET_MARKER not in json.dumps(record)
     assert pe.safe_error("x [type=list_type, input_value='abc', input_type=str]") == "x [type=list_type, input_value=<redacted>, input_type=str]"
     assert pe.safe_error("cut input_value='abc") == "cut input_value=<redacted>"
+    assert pe.safe_error("Observed finding evidence was not found in pkg/a.py: 'x: y\\n'") == (
+        "Observed finding evidence was not found in pkg/a.py: <redacted>"
+    )
+
+
+def test_ungrounded_evidence_is_not_stored():
+    def respond(n, request):
+        if n == 1:
+            return plan_json(extra={"repository_findings": [{"path": "calc.py", "kind": "observed",
+                                                              "detail": "s", "symbol": None,
+                                                              "evidence": [f"{SECRET_MARKER} not in file"]}]})
+        return plan_json()
+
+    record = _sample(Scripted(respond))
+    assert record["responses"][0]["class"] == "invalid_plan"
+    assert "evidence was not found in calc.py: <redacted>" in record["responses"][0]["error"]
+    assert SECRET_MARKER not in json.dumps(record)
 
 
 def test_two_rejected_responses_are_a_planning_failure_with_unsupported_paths():
