@@ -1140,6 +1140,7 @@ def evaluate_planning_command(
     resume: str | None = typer.Option(None, "--resume", help="Resume the named run with its stored configuration."),
     max_requests: int | None = typer.Option(None, "--max-requests", min=1, help="Provider requests allowed in this invocation; a sample starts only if its worst case fits."),
     max_provider_attempts: int = typer.Option(3, "--max-provider-attempts", min=1, max=5, help="Forge's attempts per provider request, including retries."),
+    max_tokens: int | None = typer.Option(None, "--max-tokens", min=2048, max=8192, help="Output-token limit of every planning request, including any reasoning tokens (default 2048, the planner's floor). Stored with the run."),
     provider_timeout: float | None = typer.Option(None, "--provider-timeout", min=1.0, max=300.0, help="Bound each provider request."),
     provider_total_budget: float | None = typer.Option(None, "--provider-total-budget", min=1.0, max=3600.0, help="Bound the provider time of one sample, including retries."),
     output: Path | None = typer.Option(None, "--output", help="Write the machine-readable JSON report."),
@@ -1149,7 +1150,7 @@ def evaluate_planning_command(
     from forge.agent.evaluation import evaluate_plan_boundary_benchmark
 
     if not live:
-        if any(value not in (None, [], False) for value in (model, arm, task, run_id, resume, max_requests, output, human_output)):
+        if any(value not in (None, [], False) for value in (model, arm, task, run_id, resume, max_requests, max_tokens, output, human_output)):
             raise typer.BadParameter("These options require --live", param_hint="--live")
         console.print_json(json.dumps(evaluate_plan_boundary_benchmark()))
         return
@@ -1177,7 +1178,7 @@ def evaluate_planning_command(
             configuration_id=configuration_id, arms=list(arm) or ["structured"], rounds=rounds, seed=seed,
             task_ids=list(task) or None, dataset_version=dataset, max_provider_attempts=max_provider_attempts,
             provider_timeout_seconds=provider_timeout_seconds(settings.default_model, settings, provider_timeout),
-            provider_total_budget_seconds=provider_total_budget, max_requests=max_requests,
+            provider_total_budget_seconds=provider_total_budget, max_requests=max_requests, max_tokens=max_tokens,
         ))
     except (ProviderError, PlanningEvaluationError, PlanningHarnessError, ValueError) as error:
         console.print(f"[red]Could not run planning evaluation:[/] {getattr(error, 'public_message', str(error))}")

@@ -57,6 +57,13 @@ class ProviderResponse(BaseModel):
     # request was repeated without it). None: no schema, or not reported.
     # Internal metadata: excluded from serialized API responses.
     structured_output: Literal["enforced", "fallback_unconstrained"] | None = Field(default=None, exclude=True)
+    # Why generation ended, when a provider reports it: "stop" (the model
+    # finished) or "length" (the output-token limit cut it off). None: other
+    # or not reported. Internal metadata, like ``structured_output``.
+    finish_reason: Literal["stop", "length"] | None = Field(default=None, exclude=True)
+    # Output tokens the provider reports as spent on reasoning ("thinking")
+    # rather than the answer; they count against ``max_tokens``. None: not reported.
+    reasoning_tokens: int | None = Field(default=None, ge=0, exclude=True)
 
     def model_post_init(self, __context: Any) -> None:
         if self.message is None:

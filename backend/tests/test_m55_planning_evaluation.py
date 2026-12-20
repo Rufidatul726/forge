@@ -24,7 +24,7 @@ from forge.providers.errors import (
     ProviderRateLimitError,
     ProviderTimeoutError,
 )
-from forge.providers.models import ProviderResponse, ToolCall
+from forge.providers.models import ChatMessage, GenerationRequest, ProviderResponse, ToolCall
 
 SECRET_MARKER = "UNIQUE-RESPONSE-TEXT-7f3a"
 
@@ -185,6 +185,64 @@ def test_unconstrained_arm_sends_exactly_the_pre_structured_gemini_request():
     assert first["responses"][0]["structured_output"] == "enforced"
     assert second["responses"][0]["structured_output"] is None
     assert first["state"] == second["state"] == "valid"
+
+
+def test_gemini_reports_why_generation_ended_and_its_reasoning_tokens():
+    def endpoint(candidate_extra, usage):
+        def handler(request):
+            body = {"candidates": [{"content": {"role": "model", "parts": [{"text": "{}"}]}, **candidate_extra}]}
+            if usage is not None:
+                body["usageMetadata"] = usage
+            return httpx.Response(200, json=body)
+        return GeminiProvider("gemini-test-key", transport=httpx.MockTransport(handler))
+
+    def generate(provider):
+        return asyncio.run(provider.generate(GenerationRequest(model="g", messages=[ChatMessage(role="user", content="hi")])))
+
+    cut = generate(endpoint({"finishReason": "MAX_TOKENS"}, {"thoughtsTokenCount": 1966, "candidatesTokenCount": 78}))
+    assert (cut.finish_reason, cut.reasoning_tokens) == ("length", 1966)
+    done = generate(endpoint({"finishReason": "STOP"}, {"candidatesTokenCount": 9}))
+    assert (done.finish_reason, done.reasoning_tokens) == ("stop", None)
+    other = generate(endpoint({"finishReason": "SAFETY"}, {"thoughtsTokenCount": "many"}))
+    assert (other.finish_reason, other.reasoning_tokens) == (None, None)
+    assert generate(endpoint({}, None)).finish_reason is None
+    # Internal metadata, like structured_output: never serialized.
+    assert "finish_reason" not in cut.model_dump() and "reasoning_tokens" not in cut.model_dump()
+
+
+def test_a_response_cut_off_at_the_token_limit_is_truncated_not_malformed():
+    def respond(n, request):
+        if n == 1:
+            return ProviderResponse(model="m", content='{"task_summary": "cut', finish_reason="length", reasoning_tokens=1966)
+        return ProviderResponse(model="m", content=plan_json(), finish_reason="stop", reasoning_tokens=300)
+
+    record = _sample(Scripted(respond))
+    assert record["state"] == "valid" and record["plan"]["repaired"]
+    first, second = record["responses"]
+    assert (first["class"], first["finish_reason"], first["reasoning_tokens"]) == ("truncated", "length", 1966)
+    assert (second["class"], second["finish_reason"], second["reasoning_tokens"]) == ("valid", "stop", 300)
+    metrics = pe.planning_metrics([{**record, "id": "r1-bug_fix-structured", "round": 1, "earlier_attempts": []}],
+                                  {case["id"]: case for case in pe.load_coding_dataset("m5-coding-3")["cases"]},
+                                  pe.load_planning_labels()["tasks"])
+    assert metrics["truncated_responses"]["numerator"] == 1 and metrics["truncated_responses"]["denominator"] == 2
+    assert metrics["reasoning_tokens"] == {"reported": 2, "mean": 1133.0, "max": 1966}
+    assert metrics["first_response_schema_valid"]["numerator"] == 0
+    # A truncated response that still parses is classified by the cut-off, not its text.
+    assert pe.classify_response(plan_json(), tool_calls=0, accepted=False, truncated=True)[0] == "truncated"
+    assert pe.classify_response(plan_json(), tool_calls=0, accepted=True, truncated=True)[0] == "valid"
+
+
+def test_max_tokens_reaches_the_request_and_is_bound_to_the_run(tmp_path):
+    provider, payloads = _gemini_endpoint(plan_json())
+    report = _run(provider, tmp_path, task_ids=["bug_fix"], arms=["unconstrained"], max_tokens=8192)
+    assert payloads[0]["generationConfig"] == {"maxOutputTokens": 8192}
+    assert report["configuration"]["max_tokens"] == 8192 and report["conditions"]["max_tokens"] == [8192]
+    with pytest.raises(pe.PlanningEvaluationError, match="max tokens"):
+        _run(provider, tmp_path, resume=True, max_tokens=4096)
+    assert _run(provider, tmp_path, resume=True)["run_status"] == "completed"
+    default, default_payloads = _gemini_endpoint(plan_json())
+    assert _run(default, tmp_path / "d", task_ids=["bug_fix"])["configuration"]["max_tokens"] == 2048
+    assert default_payloads[0]["generationConfig"]["maxOutputTokens"] == 2048
 
 
 def test_prompt_hash_ignores_only_the_random_fixture_directory():
@@ -377,6 +435,8 @@ def test_a_corrupt_checkpoint_is_refused(tmp_path):
     ({"arms": ["free"]}, "distinct"),
     ({"task_ids": ["nope"]}, "Unknown task"),
     ({"rounds": 0}, "Rounds"),
+    ({"max_tokens": 1024}, "Max tokens"),
+    ({"max_tokens": 8193}, "Max tokens"),
 ])
 def test_invalid_configurations_are_refused(tmp_path, kwargs, message):
     with pytest.raises(pe.PlanningEvaluationError, match=message):
@@ -530,6 +590,8 @@ def test_offline_evaluate_planning_is_unchanged_and_live_options_require_live():
     # Rich may colour and box the usage error (as in CI): compare without them.
     compact = re.sub(r"[\s\u2502]+", "", plain(rejected.output))
     assert rejected.exit_code == 2 and "require--live" in compact and "m45-plan-boundary" not in compact
+    tokens = runner.invoke(app, ["evaluate-planning", "--max-tokens", "8192"])
+    assert tokens.exit_code == 2 and "require--live" in re.sub(r"[\s\u2502]+", "", plain(tokens.output))
 
 
 def test_live_cli_runs_resumes_and_writes_reports(tmp_path, monkeypatch):

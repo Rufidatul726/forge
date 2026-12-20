@@ -58,6 +58,8 @@ ARMS = ("structured", "unconstrained")
 # The planner makes one request and at most one repair request.
 PLANNING_TURNS = 2
 ANSWERED_STATES = frozenset({"valid", "planning_failed", "generation_aborted"})
+DEFAULT_MAX_TOKENS = 2048  # the planner's floor: max(task.max_tokens, 2048)
+MAX_TOKENS_LIMIT = 8192  # AgentTaskRequest.max_tokens upper bound
 SCHEMA_VALID_CLASSES = frozenset({"valid", "invalid_plan"})
 JSON_OBJECT_CLASSES = frozenset({"valid", "invalid_plan", "schema_invalid"})
 # Provider errors that will not go away by trying the next sample.
@@ -206,8 +208,13 @@ def safe_error(message: str) -> str:
     return redacted[:MAX_STORED_ERROR_CHARS]
 
 
-def classify_response(content: str, *, tool_calls: int, accepted: bool) -> tuple[str, dict[str, Any] | None]:
-    """Classify one provider response with the parser's own rules (§3.1)."""
+def classify_response(content: str, *, tool_calls: int, accepted: bool, truncated: bool = False) -> tuple[str, dict[str, Any] | None]:
+    """Classify one provider response with the parser's own rules (§3.1).
+
+    A rejected response the provider reports as cut off by the output-token
+    limit is ``truncated``, whatever its text looks like: it measures the
+    token budget, not the model's ability to produce a plan.
+    """
     payload: dict[str, Any] | None = None
     try:
         payload = extract_plan_payload(content)
@@ -217,6 +224,8 @@ def classify_response(content: str, *, tool_calls: int, accepted: bool) -> tuple
         return "valid", payload
     if tool_calls:
         return "tool_call", payload
+    if truncated:
+        return "truncated", payload
     if payload is None:
         return "malformed_json", None
     required = set(PLAN_REQUIRED_FIELDS) | set(PLAN_DECISION_FIELDS)
@@ -315,6 +324,7 @@ async def plan_sample(
     max_provider_attempts: int,
     provider_timeout_seconds: float | None,
     provider_total_budget_seconds: float | None,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> dict[str, Any]:
     """Plan one task in a fresh fixture and return its scored record."""
     probe = PlanningProbe(provider, withhold_schema=arm == "unconstrained")
@@ -333,7 +343,7 @@ async def plan_sample(
         )
         try:
             preparation = await service.prepare_implementation_plan(
-                AgentTaskRequest(model=model, messages=[ChatMessage(role="user", content=case["request"])])
+                AgentTaskRequest(model=model, messages=[ChatMessage(role="user", content=case["request"])], max_tokens=max_tokens)
             )
         except ProviderError as exc:
             error = exc
@@ -344,7 +354,10 @@ async def plan_sample(
     errors = list(preparation.errors) if preparation is not None else []
     responses = []
     for index, response in enumerate(probe.responses):
-        kind, payload = classify_response(response.content, tool_calls=len(response.tool_calls), accepted=index == accepted_index)
+        kind, payload = classify_response(
+            response.content, tool_calls=len(response.tool_calls), accepted=index == accepted_index,
+            truncated=response.finish_reason == "length",
+        )
         paths = proposed_paths(payload)
         unsupported = [path for path in paths if path not in case["files"]]
         responses.append({
@@ -354,6 +367,8 @@ async def plan_sample(
             "chars": len(response.content),
             "tool_calls": len(response.tool_calls),
             "structured_output": response.structured_output,
+            "finish_reason": response.finish_reason,
+            "reasoning_tokens": response.reasoning_tokens,
             "proposed_paths": len(paths),
             "unsupported_paths": [path[:200] for path in unsupported[:MAX_STORED_PATHS]],
             "unsupported_path_count": len(unsupported),
@@ -482,6 +497,7 @@ async def run_planning_evaluation(
     provider_timeout_seconds: float | None = None,
     provider_total_budget_seconds: float | None = None,
     max_requests: int | None = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Run (or resume) a planning-only evaluation and return its report."""
     with _planning_lock(checkpoint_path):
@@ -496,6 +512,9 @@ async def run_planning_evaluation(
                 )
             if store.state["forge_commit"] != _forge_commit():
                 raise PlanningEvaluationError("Resume must run on the Forge commit the run started on")
+            stored_tokens = configuration.get("max_tokens", DEFAULT_MAX_TOKENS)
+            if max_tokens is not None and max_tokens != stored_tokens:
+                raise PlanningEvaluationError(f"Resume must use the run's max tokens ({stored_tokens})")
         else:
             configuration = _new_configuration(
                 provider_name=provider_name, model=model, configuration_id=configuration_id,
@@ -503,6 +522,7 @@ async def run_planning_evaluation(
                 dataset_version=dataset_version, max_provider_attempts=max_provider_attempts,
                 provider_timeout_seconds=provider_timeout_seconds,
                 provider_total_budget_seconds=provider_total_budget_seconds,
+                max_tokens=DEFAULT_MAX_TOKENS if max_tokens is None else max_tokens,
             )
             now = datetime.now().astimezone().isoformat()
             store = PlanningRunStore.create(checkpoint_path, {
@@ -526,7 +546,8 @@ async def run_planning_evaluation(
 
 def _new_configuration(*, provider_name: str, model: str, configuration_id: str, arms: list[str], rounds: int, seed: int,
                        task_ids: list[str] | None, dataset_version: str, max_provider_attempts: int,
-                       provider_timeout_seconds: float | None, provider_total_budget_seconds: float | None) -> dict[str, Any]:
+                       provider_timeout_seconds: float | None, provider_total_budget_seconds: float | None,
+                       max_tokens: int = DEFAULT_MAX_TOKENS) -> dict[str, Any]:
     if not arms or len(set(arms)) != len(arms) or any(arm not in ARMS for arm in arms):
         raise PlanningEvaluationError(f"Arms must be distinct values from: {', '.join(ARMS)}")
     if provider_name == "ollama" and "unconstrained" in arms:
@@ -537,6 +558,10 @@ def _new_configuration(*, provider_name: str, model: str, configuration_id: str,
         raise PlanningEvaluationError(f"Rounds must be between 1 and {MAX_ROUNDS}")
     if not 1 <= max_provider_attempts <= 5:
         raise PlanningEvaluationError("Provider attempts must be between 1 and 5")
+    if not DEFAULT_MAX_TOKENS <= max_tokens <= MAX_TOKENS_LIMIT:
+        # The planner never asks for fewer than 2048 tokens, and a task
+        # allows at most 8192.
+        raise PlanningEvaluationError(f"Max tokens must be between {DEFAULT_MAX_TOKENS} and {MAX_TOKENS_LIMIT}")
     labels = load_planning_labels(dataset_version)
     dataset_ids = [case["id"] for case in load_coding_dataset(dataset_version)["cases"]]
     selected = [task for task in dataset_ids if task in set(task_ids)] if task_ids else dataset_ids
@@ -558,6 +583,7 @@ def _new_configuration(*, provider_name: str, model: str, configuration_id: str,
         "max_provider_attempts": max_provider_attempts,
         "provider_timeout_seconds": provider_timeout_seconds,
         "provider_total_budget_seconds": provider_total_budget_seconds,
+        "max_tokens": max_tokens,
         # The planner sets no temperature; providers apply their own default
         # (Ollama uses 0 whenever a schema is sent).
         "temperature": None,
@@ -598,6 +624,7 @@ async def _run_schedule(provider: Any, store: PlanningRunStore, *, max_requests:
                 max_provider_attempts=configuration["max_provider_attempts"],
                 provider_timeout_seconds=configuration["provider_timeout_seconds"],
                 provider_total_budget_seconds=configuration["provider_total_budget_seconds"],
+                max_tokens=configuration.get("max_tokens", DEFAULT_MAX_TOKENS),
             )
             record.update({"id": entry["id"], "round": entry["round"]})
             record["earlier_attempts"] = []
@@ -691,6 +718,16 @@ def _sample_attempts(samples: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return [attempt for sample in samples for attempt in [*sample.get("earlier_attempts", []), sample]]
 
 
+def _reasoning_token_summary(responses: list[dict[str, Any]]) -> dict[str, Any]:
+    """Reasoning tokens per response, over the responses that report them."""
+    values = [response["reasoning_tokens"] for response in responses if response.get("reasoning_tokens") is not None]
+    return {
+        "reported": len(values),
+        "mean": round(statistics.fmean(values), 1) if values else None,
+        "max": max(values) if values else None,
+    }
+
+
 def planning_metrics(samples: list[dict[str, Any]], cases: dict[str, dict[str, Any]], labels: dict[str, Any]) -> dict[str, Any]:
     """All §4 metrics, with explicit numerators and denominators, for one set of samples."""
     answered = [sample for sample in samples if sample["state"] in ANSWERED_STATES]
@@ -751,6 +788,8 @@ def planning_metrics(samples: list[dict[str, Any]], cases: dict[str, dict[str, A
         "acceptance_command_planned": ratio(sum(1 for sample in proceed_plans if sample["plan"]["acceptance_command_planned"]), len(proceed_plans)),
         "unsupported_path_proposals": ratio(sum(response["unsupported_path_count"] for response in json_responses), sum(response["proposed_paths"] for response in json_responses)),
         "responses_with_unsupported_path": ratio(sum(1 for response in json_responses if response["unsupported_path_count"]), len(json_responses)),
+        "truncated_responses": ratio(sum(1 for response in responses if response.get("finish_reason") == "length"), len(responses)),
+        "reasoning_tokens": _reasoning_token_summary(responses),
         "response_classes_first": dict(sorted(Counter(response["class"] for response in first).items())),
         "response_classes_all": dict(sorted(Counter(response["class"] for response in responses).items())),
         "provider": {
@@ -983,6 +1022,7 @@ METRIC_LABELS = {
     "responses_with_unsupported_path": "Responses with an unsupported path",
     "repaired_plans": "Plans that needed the repair turn",
     "metadata_corrected_plans": "Plans with Forge metadata corrections",
+    "truncated_responses": "Responses cut off at the token limit (all responses)",
 }
 
 
@@ -992,6 +1032,12 @@ def _cell(value: dict[str, Any]) -> str:
     interval = value.get("wilson_95")
     suffix = f" [{interval[0]:.2f}-{interval[1]:.2f}]" if interval else ""
     return f"{value['numerator']}/{value['denominator']} ({value['value']:.1%}){suffix}"
+
+
+def _reasoning_cell(value: dict[str, Any]) -> str:
+    if not value["reported"]:
+        return "- (not reported)"
+    return f"{value['mean']} / {value['max']} ({value['reported']} responses)"
 
 
 def render_planning_report(report: dict[str, Any]) -> str:
@@ -1017,6 +1063,8 @@ def render_planning_report(report: dict[str, Any]) -> str:
     ]
     for metric, label in METRIC_LABELS.items():
         lines.append(f"| {label} | " + " | ".join(_cell(report["arms"][arm]["metrics"][metric]) for arm in arms) + " |")
+    lines.append("| Reasoning tokens per response (mean / max, of reported) | " + " | ".join(
+        _reasoning_cell(report["arms"][arm]["metrics"]["reasoning_tokens"]) for arm in arms) + " |")
     lines += ["", "## Response classes", "", "| Arm | First responses | All responses |", "|---|---|---|"]
     for arm in arms:
         metrics = report["arms"][arm]["metrics"]

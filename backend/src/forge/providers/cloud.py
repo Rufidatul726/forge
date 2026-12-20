@@ -128,6 +128,17 @@ class _CloudProvider:
         return b"".join(chunks)
 
 
+_GEMINI_FINISH_REASONS = {"STOP": "stop", "MAX_TOKENS": "length"}
+
+
+def _gemini_reasoning_tokens(usage: Any) -> int | None:
+    """Gemini's thought-token count; thinking counts against maxOutputTokens."""
+    if not isinstance(usage, Mapping):
+        return None
+    value = usage.get("thoughtsTokenCount")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
 def _gemini_model_segment(model: str) -> str:
     """Encode a model name as exactly one URL path segment.
 
@@ -301,6 +312,8 @@ class GeminiProvider(_CloudProvider):
             tool_calls=tool_calls,
             done=True,
             structured_output=structured_output,
+            finish_reason=_GEMINI_FINISH_REASONS.get(candidate.get("finishReason")),
+            reasoning_tokens=_gemini_reasoning_tokens(response.get("usageMetadata")),
         )
 
     async def stream_generate(
