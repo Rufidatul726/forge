@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -190,6 +190,78 @@ describe('Forge dashboard and chat', () => {
     await user.click(await screen.findByRole('button', { name: 'Cancel' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Task cancelled.')
+  })
+
+  it('sends one task when the prompt is submitted twice', async () => {
+    const sessionId = 'e'.repeat(32)
+    const taskRequests: RequestInit[] = []
+    const sessionRequests: RequestInit[] = []
+    let finishTask: (() => void) | null = null
+    const summary = {
+      id: sessionId,
+      title: 'Double submit',
+      created_at: '2026-11-21T00:00:00Z',
+      updated_at: '2026-11-21T00:00:00Z',
+      turn_count: 0,
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const url = String(input)
+      const method = options?.method ?? 'GET'
+      if (url.endsWith('/health')) return jsonResponse({ status: 'ok', service: 'forge-api' })
+      if (url.endsWith('/providers')) return jsonResponse({ default_model: 'ollama', providers: [] })
+      if (url.endsWith('/sessions') && method === 'GET') return jsonResponse([])
+      if (url.endsWith('/sessions') && method === 'POST') {
+        sessionRequests.push(options ?? {})
+        return jsonResponse(summary)
+      }
+      if (url.endsWith(`/sessions/${sessionId}`) && method === 'GET') {
+        return jsonResponse({ ...summary, turns: [], outcomes: [] })
+      }
+      if (url.endsWith('/agent/tasks') && method === 'POST') {
+        taskRequests.push(options ?? {})
+        // Hold the task open so every later submit arrives while it runs.
+        return new Promise<Response>((resolve) => {
+          finishTask = () => resolve(jsonResponse({
+            generation: { model: 'qwen2.5-coder:7b', content: 'Done.', done: true },
+            workspace_root: '/workspace',
+            context_paths: [],
+            session_id: sessionId,
+            read_only: true,
+          }))
+        })
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`)
+    }))
+
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    await user.type(screen.getByLabelText('Forge API key'), 'b'.repeat(40))
+    await user.click(screen.getByRole('button', { name: 'Continue to workspace' }))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'New conversation' })).toBeInTheDocument())
+
+    const promptBox = screen.getByLabelText('Task prompt')
+    await user.type(promptBox, 'Explain main.py')
+    const form = promptBox.closest('form') as HTMLFormElement
+
+    // Two submits in the same tick, before React re-renders with running set:
+    // a fast double Enter or double click can deliver them like this.
+    act(() => {
+      form.requestSubmit()
+      form.requestSubmit()
+    })
+    // And a third once the UI shows the task as running.
+    await user.type(promptBox, '{Enter}')
+
+    await waitFor(() => expect(taskRequests).toHaveLength(1))
+    expect(sessionRequests).toHaveLength(1)
+
+    await act(async () => finishTask?.())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Ask Forge' })).toBeInTheDocument())
+    expect(taskRequests).toHaveLength(1)
+    expect(sessionRequests).toHaveLength(1)
   })
 
   it('can submit a streaming agent task and observe real-time output', async () => {

@@ -59,6 +59,9 @@ function App() {
   const [streamingContent, setStreamingContent] = useState('')
   const [streamResponse, setStreamResponse] = useState(false)
   const taskController = useRef<AbortController | null>(null)
+  // Set synchronously on submit: the running state only updates on the next
+  // render, so two submits in the same tick would both see it as false.
+  const submitting = useRef(false)
   const promptInput = useRef<HTMLTextAreaElement | null>(null)
 
   useEffect(() => {
@@ -205,7 +208,8 @@ function App() {
   async function submitPrompt(event: FormEvent) {
     event.preventDefault()
     const content = prompt.trim()
-    if (!content || running) return
+    if (!content || running || submitting.current) return
+    submitting.current = true
 
     setWorkspaceError(null)
     setRunning(true)
@@ -367,6 +371,7 @@ function App() {
     } finally {
       setRunning(false)
       taskController.current = null
+      submitting.current = false
     }
   }
 
