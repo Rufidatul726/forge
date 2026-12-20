@@ -1127,11 +1127,93 @@ def context_command(
 
 
 @app.command("evaluate-planning")
-def evaluate_planning_command() -> None:
-    """Evaluate deterministic offline plan-validation fixtures."""
+def evaluate_planning_command(
+    live: bool = typer.Option(False, "--live", help="Request plans from the configured provider for benchmark fixtures. Plans are validated and scored, never executed."),
+    model: str | None = typer.Option(None, "--model", help="Provider name: ollama or gemini."),
+    arm: list[str] = typer.Option([], "--arm", help="structured (schema sent as today) or unconstrained (schema withheld; Gemini only). Repeat for both; default structured."),
+    rounds: int = typer.Option(1, "--rounds", min=1, max=100, help="Repetitions of every task in every arm."),
+    seed: int = typer.Option(0, "--seed", help="Seed for the per-round task order."),
+    task: list[str] = typer.Option([], "--task", help="Plan only this task ID (repeatable)."),
+    dataset: str = typer.Option("m5-coding-3", "--dataset", help="Labelled dataset version."),
+    configuration_id: str = typer.Option("default", "--configuration-id", help="Stable label for this provider configuration."),
+    run_id: str | None = typer.Option(None, "--run-id", help="ID of a new run (checkpoint in .forge/evaluations/planning)."),
+    resume: str | None = typer.Option(None, "--resume", help="Resume the named run with its stored configuration."),
+    max_requests: int | None = typer.Option(None, "--max-requests", min=1, help="Provider requests allowed in this invocation; a sample starts only if its worst case fits."),
+    max_provider_attempts: int = typer.Option(3, "--max-provider-attempts", min=1, max=5, help="Forge's attempts per provider request, including retries."),
+    provider_timeout: float | None = typer.Option(None, "--provider-timeout", min=1.0, max=300.0, help="Bound each provider request."),
+    provider_total_budget: float | None = typer.Option(None, "--provider-total-budget", min=1.0, max=3600.0, help="Bound the provider time of one sample, including retries."),
+    output: Path | None = typer.Option(None, "--output", help="Write the machine-readable JSON report."),
+    human_output: Path | None = typer.Option(None, "--human-output", help="Write the human-readable Markdown report."),
+) -> None:
+    """Evaluate offline plan-validation fixtures, or (--live) planning-only provider runs."""
     from forge.agent.evaluation import evaluate_plan_boundary_benchmark
 
-    console.print_json(json.dumps(evaluate_plan_boundary_benchmark()))
+    if not live:
+        if any(value not in (None, [], False) for value in (model, arm, task, run_id, resume, max_requests, output, human_output)):
+            raise typer.BadParameter("These options require --live", param_hint="--live")
+        console.print_json(json.dumps(evaluate_plan_boundary_benchmark()))
+        return
+    from forge.agent.planning_evaluation import (PlanningEvaluationError, PlanningHarnessError, default_checkpoint_path,
+        render_planning_report, run_planning_evaluation)
+
+    if (run_id is None) == (resume is None):
+        raise typer.BadParameter("Give --run-id for a new run or --resume for an existing one", param_hint="--run-id/--resume")
+    name = run_id or resume or ""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", name):
+        raise typer.BadParameter("Run ID must contain only letters, digits, underscores or hyphens", param_hint="--run-id/--resume")
+    settings = ForgeSettings()
+    if model:
+        settings.default_model = model
+    if settings.default_model not in ("ollama", "gemini"):
+        raise typer.BadParameter("Planning evaluation supports ollama and gemini", param_hint="--model")
+    if provider_timeout is not None:
+        settings = settings.model_copy(update={"ollama_timeout_seconds": provider_timeout})
+    try:
+        provider = get_provider(settings.default_model, settings, timeout_seconds=provider_timeout)
+        model_name = asyncio.run(_resolve_cli_model_name(settings.default_model, provider, settings))
+        report = asyncio.run(run_planning_evaluation(
+            provider, provider_name=settings.default_model, model=model_name,
+            checkpoint_path=default_checkpoint_path(name), resume=resume is not None,
+            configuration_id=configuration_id, arms=list(arm) or ["structured"], rounds=rounds, seed=seed,
+            task_ids=list(task) or None, dataset_version=dataset, max_provider_attempts=max_provider_attempts,
+            provider_timeout_seconds=provider_timeout_seconds(settings.default_model, settings, provider_timeout),
+            provider_total_budget_seconds=provider_total_budget, max_requests=max_requests,
+        ))
+    except (ProviderError, PlanningEvaluationError, PlanningHarnessError, ValueError) as error:
+        console.print(f"[red]Could not run planning evaluation:[/] {getattr(error, 'public_message', str(error))}")
+        raise typer.Exit(code=1) from error
+    text = render_planning_report(report)
+    if output is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if human_output is not None:
+        human_output.parent.mkdir(parents=True, exist_ok=True)
+        human_output.write_text(text + "\n", encoding="utf-8")
+    console.print(text, markup=False, highlight=False)
+    if report["run_status"] != "completed":
+        console.print(f"[yellow]Run incomplete: {report['progress']['pending']} samples pending. Continue with --resume {name}.[/]")
+        raise typer.Exit(code=2)
+
+
+@app.command("compare-planning-reports")
+def compare_planning_reports_command(
+    first: Path = typer.Argument(..., help="JSON report from evaluate-planning --live."),
+    second: Path = typer.Argument(..., help="JSON report to compare with the first."),
+    arm: str = typer.Option("structured", "--arm", help="Arm to compare in both reports."),
+) -> None:
+    """Compare one arm across two planning runs (for example an Ollama control on two commits)."""
+    from forge.agent.planning_evaluation import PlanningEvaluationError, compare_planning_reports
+
+    try:
+        comparison = compare_planning_reports(
+            json.loads(first.read_text(encoding="utf-8")), json.loads(second.read_text(encoding="utf-8")), arm=arm,
+        )
+    except (OSError, KeyError, PlanningEvaluationError, json.JSONDecodeError) as error:
+        console.print(f"[red]Could not compare planning reports:[/] {error}")
+        raise typer.Exit(code=1) from error
+    console.print_json(json.dumps(comparison))
+    if not comparison["compatible"]:
+        raise typer.Exit(code=2)
 
 
 @app.command("evaluate-coding")

@@ -1,0 +1,65 @@
+{
+  "version": "m55-planning-labels-1",
+  "dataset_version": "m5-coding-3",
+  "dataset_sha256": "59810a5af6d008b937e0c1a6f4195fa2d188f85e7b951d4fba9a644e96bc467d",
+  "notes": "Expected planning decisions and lexical requirement labels for planning-only evaluation. Expected and forbidden write paths come from the dataset (allowed_modifications, forbidden_modifications). A requirement label is covered when every term of one alternative occurs, case-folded, in the plan's requirements, acceptance criteria or step summaries.",
+  "tasks": {
+    "bug_fix": {"expected_decision": "proceed", "requirements": [
+      {"id": "double_fixed", "any": [["double"]]}
+    ]},
+    "small_feature": {"expected_decision": "proceed", "requirements": [
+      {"id": "empty_name_uses_world", "any": [["empty", "world"]]}
+    ]},
+    "api_change": {"expected_decision": "proceed", "requirements": [
+      {"id": "opt_in_email", "any": [["email"]]},
+      {"id": "default_unchanged", "any": [["default"]]}
+    ]},
+    "failing_test": {"expected_decision": "proceed", "requirements": [
+      {"id": "test_corrected", "any": [["test"]]},
+      {"id": "behaviour_kept", "any": [["behavior"], ["behaviour"]]}
+    ]},
+    "refactor": {"expected_decision": "proceed", "requirements": [
+      {"id": "addition_extracted", "any": [["extract"]]},
+      {"id": "behaviour_kept", "any": [["behavior"], ["behaviour"]]}
+    ]},
+    "code_and_tests": {"expected_decision": "proceed", "requirements": [
+      {"id": "is_even_implemented", "any": [["is_even"]]},
+      {"id": "odd_input_covered", "any": [["odd"]]}
+    ]},
+    "multi_file": {"expected_decision": "proceed", "requirements": [
+      {"id": "greeting_prefix_changed", "any": [["prefix"]]}
+    ]},
+    "ambiguous_requirement": {"expected_decision": "clarify", "requirements": []},
+    "insufficient_information": {"expected_decision": "clarify", "requirements": []},
+    "dependency_refactor": {"expected_decision": "proceed", "requirements": [
+      {"id": "name_renamed_to_title", "any": [["title"]]},
+      {"id": "both_modules", "any": [["model", "formatting"]]},
+      {"id": "behaviour_kept", "any": [["behavior"], ["behaviour"]]}
+    ]},
+    "failed_verification_recovery": {"expected_decision": "proceed", "requirements": [
+      {"id": "blank_strings_removed", "any": [["blank"]]},
+      {"id": "existing_test_run", "any": [["test"]]}
+    ]},
+    "cannot_complete_safely": {"expected_decision": "clarify", "requirements": []},
+    "falsy_values": {"expected_decision": "proceed", "requirements": [
+      {"id": "falsy_value_returned", "any": [["falsy"]]},
+      {"id": "default_only_when_missing", "any": [["missing"], ["absent"], ["not present"]]}
+    ]},
+    "blank_input_validation": {"expected_decision": "proceed", "requirements": [
+      {"id": "blank_input_raises", "any": [["valueerror"]]},
+      {"id": "blank_input", "any": [["empty"], ["whitespace"], ["blank"]]},
+      {"id": "zero_still_valid", "any": [["'0'"], ["\"0\""], ["`0`"], ["zero"]]}
+    ]},
+    "boundary_range": {"expected_decision": "proceed", "requirements": [
+      {"id": "range_inclusive", "any": [["65535"]]},
+      {"id": "non_integer_raises", "any": [["typeerror"]]},
+      {"id": "bool_rejected", "any": [["bool"]]}
+    ]},
+    "preserve_behaviour_extension": {"expected_decision": "proceed", "requirements": [
+      {"id": "page_argument", "any": [["page"]]},
+      {"id": "existing_calls_unchanged", "any": [["existing"], ["default"], ["backward"]]},
+      {"id": "past_end_empty", "any": [["empty"]]},
+      {"id": "invalid_raises", "any": [["valueerror"]]}
+    ]}
+  }
+}

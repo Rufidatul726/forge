@@ -912,6 +912,29 @@ def parse_implementation_plan(
     explicitly.  Live planning requires it; replaying plans recorded before
     the decision existed keeps the ``proceed`` default and every other check.
     """
+    payload = extract_plan_payload(content)
+    required = set(PLAN_REQUIRED_FIELDS)
+    if require_decision:
+        required |= set(PLAN_DECISION_FIELDS)
+    missing = sorted(required - payload.keys())
+    if missing:
+        raise PlanValidationError("Plan is missing required fields: " + ", ".join(missing))
+    try:
+        return ImplementationPlan.model_validate(payload).validate_repository_facts(
+            observed_paths, observed_symbols
+        )
+    except PlanValidationError:
+        raise
+    except Exception as exc:
+        raise PlanValidationError(f"Plan schema is invalid: {exc}") from exc
+
+
+PLAN_REQUIRED_FIELDS = ("task_summary", "requirements", "acceptance_criteria", "repository_findings", "steps", "risks", "assumptions", "uncertainties")
+PLAN_DECISION_FIELDS = ("missing_information", "decision", "clarification_question")
+
+
+def extract_plan_payload(content: str) -> dict:
+    """Return the plan JSON object in a provider response, as the parser reads it."""
     candidate = content.strip()
     match = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", candidate, flags=re.DOTALL | re.IGNORECASE)
     if match:
@@ -931,20 +954,7 @@ def parse_implementation_plan(
             raise PlanValidationError("Plan response must be a JSON object.") from embedded_exc
     if not isinstance(payload, dict):
         raise PlanValidationError("Plan response must be a JSON object.")
-    required = {"task_summary", "requirements", "acceptance_criteria", "repository_findings", "steps", "risks", "assumptions", "uncertainties"}
-    if require_decision:
-        required |= {"missing_information", "decision", "clarification_question"}
-    missing = sorted(required - payload.keys())
-    if missing:
-        raise PlanValidationError("Plan is missing required fields: " + ", ".join(missing))
-    try:
-        return ImplementationPlan.model_validate(payload).validate_repository_facts(
-            observed_paths, observed_symbols
-        )
-    except PlanValidationError:
-        raise
-    except Exception as exc:
-        raise PlanValidationError(f"Plan schema is invalid: {exc}") from exc
+    return payload
 
 
 def _normalize_path(value: str) -> str:
