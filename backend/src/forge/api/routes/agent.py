@@ -15,6 +15,27 @@ from forge.sessions import SessionNotFoundError, SessionStore
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 
+# Upper bound on messages sent to the provider for one task. Matches the
+# AgentTaskRequest.messages limit, so a fresh request is never trimmed.
+MAX_TASK_MESSAGES = 32
+
+
+def _history_window(stored: list[ChatMessage], new_message_count: int) -> list[ChatMessage]:
+    """Return the most recent stored turns that fit beside the new messages.
+
+    Sessions grow without limit, so the provider sees a sliding window of the
+    latest turns instead of the request being rejected once the session is
+    long. The window never starts on an assistant turn, so the replayed
+    conversation always opens with the user's side of an exchange.
+    """
+    room = MAX_TASK_MESSAGES - new_message_count
+    if room <= 0:
+        return []
+    window = stored[-room:]
+    while window and window[0].role != "user":
+        window = window[1:]
+    return window
+
 
 @router.post(
     "/tasks",
@@ -36,9 +57,10 @@ async def run_task(
         store = SessionStore(settings.agent_workspace_root) if payload.session_id else None
         if store is not None:
             saved_session = store.get(payload.session_id)
-            history = [ChatMessage(role=turn.role, content=turn.content) for turn in saved_session.turns]
-            if len(history) + len(payload.messages) > 32:
-                raise HTTPException(status_code=422)
+            history = _history_window(
+                [ChatMessage(role=turn.role, content=turn.content) for turn in saved_session.turns],
+                len(payload.messages),
+            )
             payload = payload.model_copy(update={"messages": [*history, *payload.messages]})
         service = AgentService(
             settings.agent_workspace_root,
@@ -87,9 +109,10 @@ async def stream_task(
             saved_session = store.get(payload.session_id)
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404) from exc
-        history = [ChatMessage(role=turn.role, content=turn.content) for turn in saved_session.turns]
-        if len(history) + len(payload.messages) > 32:
-            raise HTTPException(status_code=422)
+        history = _history_window(
+            [ChatMessage(role=turn.role, content=turn.content) for turn in saved_session.turns],
+            len(payload.messages),
+        )
         payload = payload.model_copy(update={"messages": [*history, *payload.messages]})
 
     service = AgentService(

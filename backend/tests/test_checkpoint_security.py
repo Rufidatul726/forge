@@ -539,7 +539,7 @@ def test_execution_policy_all_combinations(tmp_path: Path):
     assert normal_cfg.requires_approval("write_file", read_only=False) is True
     assert normal_cfg.requires_approval("read_file", read_only=True) is False
 
-    # Case 5: Hierarchy - Project overrides Global, CLI overrides Project
+    # Case 5: Hierarchy - project config cannot loosen global policy, CLI overrides both
     global_cfg.write_text(
         json.dumps({
             "policy": "normal",
@@ -559,9 +559,11 @@ def test_execution_policy_all_combinations(tmp_path: Path):
         global_config_path=global_cfg,
         project_config_path=project_cfg,
     )
-    assert loaded.policy == ExecutionPolicy.AUTONOMOUS
+    # The project file ships with the repository, so it cannot escalate.
+    assert loaded.policy == ExecutionPolicy.NORMAL
     assert "tool1" in loaded.allowed_autonomous_tools
-    assert "tool2" in loaded.allowed_autonomous_tools
+    assert "tool2" not in loaded.allowed_autonomous_tools
+    assert len(loaded.notices) == 2
 
     # CLI policy override takes highest precedence
     cli_overridden = load_execution_policy_config(

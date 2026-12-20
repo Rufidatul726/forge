@@ -245,6 +245,20 @@ def main(
         cli_policy=exec_policy if (policy is not None or plan) else None,
         cli_allowed_tools=allow_tool,
     )
+    for notice in policy_config.notices:
+        console.print(Text(f"Warning: {notice}", style="yellow"))
+    unapproved_tools = policy_config.unapproved_mutating_tools
+    if agent and unapproved_tools:
+        console.print(
+            Panel(
+                Text(
+                    "Autonomous policy is active. These tools will run WITHOUT asking for approval: "
+                    + ", ".join(sorted(unapproved_tools))
+                ),
+                title="Approval disabled",
+                border_style="red",
+            )
+        )
 
     if planned and (not agent or policy_config.policy != ExecutionPolicy.NORMAL):
         raise typer.BadParameter("--planned requires --agent in normal policy mode")

@@ -222,14 +222,15 @@ def test_execution_policy_config_hierarchical_loading(tmp_path: Path):
         encoding="utf-8",
     )
 
-    # Loads and merges
+    # Loads global config; project config may not escalate or grant tools
     cfg = load_execution_policy_config(
         workspace_root=tmp_path,
         global_config_path=global_cfg,
     )
-    assert cfg.policy == ExecutionPolicy.AUTONOMOUS
+    assert cfg.policy == ExecutionPolicy.NORMAL
     assert "read_file" in cfg.allowed_autonomous_tools
-    assert "search_text" in cfg.allowed_autonomous_tools
+    assert "search_text" not in cfg.allowed_autonomous_tools
+    assert cfg.notices
 
     # CLI policy override
     cfg_cli = load_execution_policy_config(

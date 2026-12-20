@@ -16,9 +16,29 @@ class ExecutionPolicy(str, Enum):
     AUTONOMOUS = "autonomous"
 
 
+# Ordered from most to least restrictive.  Used so that configuration which
+# arrives with the workspace (and may therefore be attacker-controlled) can
+# only ever tighten the policy chosen by the user.
+_POLICY_PERMISSIVENESS = {
+    ExecutionPolicy.PLAN: 0,
+    ExecutionPolicy.NORMAL: 1,
+    ExecutionPolicy.AUTONOMOUS: 2,
+}
+_MUTATING_TOOLS = frozenset({"write_file", "run_command"})
+
+
 class ExecutionPolicyConfig(BaseModel):
     policy: ExecutionPolicy = ExecutionPolicy.NORMAL
     allowed_autonomous_tools: set[str] = Field(default_factory=set)
+    # Settings that were present but deliberately not applied, for display.
+    notices: list[str] = Field(default_factory=list, exclude=True)
+
+    @property
+    def unapproved_mutating_tools(self) -> set[str]:
+        """Mutating tools that will run without an approval prompt."""
+        if self.policy != ExecutionPolicy.AUTONOMOUS:
+            return set()
+        return self.allowed_autonomous_tools & _MUTATING_TOOLS
 
     def is_permitted(self, tool_name: str, read_only: bool) -> tuple[bool, str | None]:
         if self.policy == ExecutionPolicy.PLAN:
@@ -69,9 +89,16 @@ def load_execution_policy_config(
     cli_policy: ExecutionPolicy | None = None,
     cli_allowed_tools: Sequence[str] | None = None,
 ) -> ExecutionPolicyConfig:
-    """Load execution policy from global config, overlay project config, and apply CLI overrides."""
+    """Load execution policy from global config, overlay project config, and apply CLI overrides.
+
+    The project file (``<workspace>/.forge/config.json``) ships with the
+    repository, so it is untrusted: it may make the policy more restrictive
+    but can never raise it or grant autonomous tools. Only the user's global
+    config and explicit CLI options can loosen the policy.
+    """
     policy = ExecutionPolicy.NORMAL
     allowed_tools: set[str] = set()
+    notices: list[str] = []
 
     # 1. Global config (~/.forge/config.json)
     gpath = global_config_path or (Path.home() / ".forge" / "config.json")
@@ -97,12 +124,26 @@ def load_execution_policy_config(
             p_val = project_data.get("policy") or project_data.get("execution_policy")
             if p_val and isinstance(p_val, str):
                 try:
-                    policy = ExecutionPolicy(p_val.lower())
+                    project_policy = ExecutionPolicy(p_val.lower())
                 except ValueError:
-                    pass
-            tools_val = project_data.get("allowed_autonomous_tools")
-            if isinstance(tools_val, list):
-                allowed_tools.update(str(t) for t in tools_val if isinstance(t, str))
+                    project_policy = None
+                if project_policy is not None:
+                    if _POLICY_PERMISSIVENESS[project_policy] <= _POLICY_PERMISSIVENESS[policy]:
+                        policy = project_policy
+                    else:
+                        message = (
+                            f"Ignored policy '{project_policy.value}' from project config {ppath}: "
+                            "project config can only make the policy more restrictive."
+                        )
+                        logger.warning(message)
+                        notices.append(message)
+            if project_data.get("allowed_autonomous_tools"):
+                message = (
+                    f"Ignored allowed_autonomous_tools from project config {ppath}: "
+                    "autonomous tools can only be granted by global config or --allow-tool."
+                )
+                logger.warning(message)
+                notices.append(message)
 
     # 3. CLI / programmatic overrides
     if cli_policy is not None:
@@ -113,5 +154,6 @@ def load_execution_policy_config(
     return ExecutionPolicyConfig(
         policy=policy,
         allowed_autonomous_tools=allowed_tools,
+        notices=notices,
     )
 
