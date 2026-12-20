@@ -40,6 +40,9 @@ _IGNORED_DIRECTORIES = {
 _SENSITIVE_DIRECTORIES = {
     ".aws",
     ".azure",
+    # Claude Code settings: settings.local.json holds personal permissions
+    # and can hold tokens or environment values.
+    ".claude",
     ".gnupg",
     ".ssh",
     "secrets",

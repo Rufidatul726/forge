@@ -212,6 +212,9 @@ function App() {
     const controller = new AbortController()
     taskController.current = controller
 
+    // A session made for this prompt is removed again if the prompt fails
+    // before any turn is saved, so a failed first prompt leaves no empty chat.
+    let createdSessionId: string | null = null
     try {
       let sessionId = activeSession?.id
       if (!sessionId) {
@@ -221,6 +224,7 @@ function App() {
           signal: controller.signal,
         })) as SessionSummary
         sessionId = summary.id
+        createdSessionId = summary.id
       }
 
       const paths = contextPaths
@@ -303,15 +307,23 @@ function App() {
             }
           }
 
-          while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-            buffer += decoder.decode(value, { stream: true })
-            const blocks = buffer.split(/\r?\n\r?\n/)
-            buffer = blocks.pop() ?? ''
-            for (const block of blocks) {
-              processSseBlock(block)
+          let finished = false
+          try {
+            while (true) {
+              const { done, value } = await reader.read()
+              if (done) break
+              buffer += decoder.decode(value, { stream: true })
+              const blocks = buffer.split(/\r?\n\r?\n/)
+              buffer = blocks.pop() ?? ''
+              for (const block of blocks) {
+                processSseBlock(block)
+              }
             }
+            finished = true
+          } finally {
+            // An error event throws out of the loop; release the stream so the
+            // connection is not left open until the server closes it.
+            if (!finished) await reader.cancel().catch(() => undefined)
           }
           buffer += decoder.decode()
           if (buffer.trim()) {
@@ -346,6 +358,7 @@ function App() {
     } catch (requestError) {
       setStreaming(false)
       setStreamingContent('')
+      if (createdSessionId) await discardEmptySession(createdSessionId)
       if (controller.signal.aborted) {
         setWorkspaceError('Task cancelled.')
       } else {
@@ -354,6 +367,21 @@ function App() {
     } finally {
       setRunning(false)
       taskController.current = null
+    }
+  }
+
+  async function discardEmptySession(sessionId: string) {
+    try {
+      const detail = (await apiFetch(`/sessions/${sessionId}`)) as SessionDetail
+      if (detail.turns.length > 0) {
+        // The server saved the exchange even though the client saw a failure.
+        setActiveSession(detail)
+        void fetchSessions()
+        return
+      }
+      await apiFetch(`/sessions/${sessionId}`, { method: 'DELETE' })
+    } catch {
+      // Best effort: the session list still shows it, and it can be deleted.
     }
   }
 

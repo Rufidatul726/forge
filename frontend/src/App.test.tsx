@@ -411,6 +411,121 @@ describe('Forge dashboard and chat', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Provider rate limit reached.')
   })
 
+  it('cancels the stream reader when an SSE error event arrives', async () => {
+    const sessionId = 'c'.repeat(32)
+    const encoder = new TextEncoder()
+    const errorBlock = 'event: error\ndata: {"error": {"message": "Provider failed."}}\n\n'
+    const streamCancelled = vi.fn()
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const url = String(input)
+      const method = options?.method ?? 'GET'
+      const summary = {
+        id: sessionId,
+        title: 'Open stream test',
+        created_at: '2026-11-21T00:00:00Z',
+        updated_at: '2026-11-21T00:00:00Z',
+        turn_count: 0,
+      }
+
+      if (url.endsWith('/health')) return jsonResponse({ status: 'ok', service: 'forge-api' })
+      if (url.endsWith('/providers')) return jsonResponse({ default_model: 'gemini', providers: [] })
+      if (url.endsWith('/sessions') && method === 'GET') return jsonResponse([summary])
+      if (url.endsWith(`/sessions/${sessionId}`) && method === 'GET') {
+        return jsonResponse({ ...summary, turns: [], outcomes: [] })
+      }
+      if (url.endsWith('/agent/tasks/stream') && method === 'POST') {
+        // The server never closes this stream: only the client can release it.
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode(errorBlock))
+          },
+          cancel: streamCancelled,
+        })
+        return { ok: true, status: 200, body: stream } as unknown as Response
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`)
+    }))
+
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    await user.type(screen.getByLabelText('Forge API key'), 'b'.repeat(40))
+    await user.click(screen.getByRole('button', { name: 'Continue to workspace' }))
+
+    await user.click(await screen.findByRole('button', { name: /Open stream test/ }))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Open stream test' })).toBeInTheDocument())
+
+    await user.click(screen.getByText('Task options'))
+    await user.click(screen.getByLabelText('Stream response'))
+    await user.type(screen.getByLabelText('Task prompt'), 'Fail please')
+    await user.click(screen.getByRole('button', { name: 'Ask Forge' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Provider failed.')
+    expect(streamCancelled).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Ask Forge' })).toBeEnabled()
+  })
+
+  it('removes the session it created when the first prompt fails', async () => {
+    const sessionId = 'd'.repeat(32)
+    const deleted: string[] = []
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const url = String(input)
+      const method = options?.method ?? 'GET'
+
+      if (url.endsWith('/health')) return jsonResponse({ status: 'ok', service: 'forge-api' })
+      if (url.endsWith('/providers')) return jsonResponse({ default_model: 'ollama', providers: [] })
+      if (url.endsWith('/sessions') && method === 'GET') return jsonResponse([])
+      if (url.endsWith('/sessions') && method === 'POST') {
+        return jsonResponse({
+          id: sessionId,
+          title: 'Explain main.py',
+          created_at: '2026-11-21T00:00:00Z',
+          updated_at: '2026-11-21T00:00:00Z',
+          turn_count: 0,
+        })
+      }
+      if (url.endsWith(`/sessions/${sessionId}`) && method === 'GET') {
+        return jsonResponse({
+          id: sessionId,
+          title: 'Explain main.py',
+          created_at: '2026-11-21T00:00:00Z',
+          updated_at: '2026-11-21T00:00:00Z',
+          turn_count: 0,
+          turns: [],
+          outcomes: [],
+        })
+      }
+      if (url.endsWith(`/sessions/${sessionId}`) && method === 'DELETE') {
+        deleted.push(sessionId)
+        return { ok: true, status: 204, json: async () => null } as Response
+      }
+      if (url.endsWith('/agent/tasks') && method === 'POST') {
+        return jsonResponse({ error: { message: 'The model provider is unavailable.' } }, 503)
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    await user.type(screen.getByLabelText('Forge API key'), 'b'.repeat(40))
+    await user.click(screen.getByRole('button', { name: 'Continue to workspace' }))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'New conversation' })).toBeInTheDocument())
+
+    await user.type(screen.getByLabelText('Task prompt'), 'Explain main.py')
+    await user.click(screen.getByRole('button', { name: 'Ask Forge' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The model provider is unavailable.')
+    expect(deleted).toEqual([sessionId])
+    expect(screen.queryByRole('button', { name: /Explain main\.py/ })).not.toBeInTheDocument()
+    // The prompt is kept so the user can retry it.
+    expect(screen.getByLabelText('Task prompt')).toHaveValue('Explain main.py')
+  })
+
   it('can cancel a streaming task in progress', async () => {
     const sessionId = '1'.repeat(32)
 
