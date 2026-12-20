@@ -84,8 +84,9 @@ class ContextRetrievalEngine:
         repo_map = self.scanner.generate_repo_map(inventory)
 
         # 1. Project instructions
-        discovered_ctx = self.workspace.discover_context(file_limit=100)
-        instructions = discovered_ctx.instructions
+        # Only the instructions are used here; a full file listing would be
+        # wasted work on every request.
+        instructions = self.workspace.discover_combined_instructions()
 
         # 2. Check Git modified files (boost relevance)
         git_modified: list[str] = []

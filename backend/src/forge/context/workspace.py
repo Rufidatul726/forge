@@ -6,7 +6,7 @@ import os
 import re
 import stat
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import Any
@@ -568,6 +568,74 @@ class Workspace:
             proposed_sha256=proposed_sha256,
         )
 
+    def _matching_files(self, pattern: str) -> Iterator[Path]:
+        """Yield workspace-relative files matching a glob, in sorted depth-first order.
+
+        Unlike ``Path.glob``, this never materialises the whole tree: ignored,
+        sensitive and gitignored directories are pruned before descent, and
+        only files that pass the exclusion rules are yielded. Callers apply
+        ``max_files_scanned`` to what this yields, so excluded entries (such
+        as ``.git`` or ``.venv``) can no longer use up the scan budget.
+        Symbolic links to directories are not followed.
+        """
+        normalized = self._validate_pattern(pattern)
+        if os.name == "nt":
+            normalized = normalized.replace("\\", "/")
+        parts = [part for part in normalized.split("/") if part not in {"", "."}]
+        if not parts:
+            return
+        regex = re.compile(
+            _glob_to_regex("/".join(parts)),
+            re.IGNORECASE if os.name == "nt" else 0,
+        )
+
+        # Start below any literal leading directories, e.g. "src/**/*.py".
+        base_parts: list[str] = []
+        for part in parts[:-1]:
+            if any(char in part for char in "*?["):
+                break
+            base_parts.append(part)
+        start_relative = Path(*base_parts) if base_parts else Path(".")
+        start = self.root / start_relative
+        if base_parts:
+            if self._is_excluded(start_relative) or start.is_symlink() or not start.is_dir():
+                return
+            try:
+                if not self._is_inside_root(start.resolve(strict=True)):
+                    return
+            except (OSError, RuntimeError):
+                return
+
+        for relative in self._iter_tree_files(start):
+            if regex.fullmatch(relative.as_posix()) and not self._is_excluded(relative):
+                yield relative
+
+    def _iter_tree_files(self, start: Path) -> Iterator[Path]:
+        stack = [iter(self._sorted_entries(start))]
+        while stack:
+            entry = next(stack[-1], None)
+            if entry is None:
+                stack.pop()
+                continue
+            try:
+                is_directory = entry.is_dir(follow_symlinks=False)
+            except OSError:
+                continue
+            relative = Path(entry.path).relative_to(self.root)
+            if is_directory:
+                if not self._is_excluded(relative):
+                    stack.append(iter(self._sorted_entries(Path(entry.path))))
+            else:
+                yield relative
+
+    @staticmethod
+    def _sorted_entries(directory: Path) -> list[os.DirEntry[str]]:
+        try:
+            with os.scandir(directory) as entries:
+                return sorted(entries, key=lambda entry: entry.name)
+        except OSError:
+            return []
+
     def list_files(self, pattern: str = "**/*", *, limit: int = 200) -> FileList:
         if not 1 <= limit <= MAX_LIST_LIMIT:
             raise ValueError(f"File listing limit must be between 1 and {MAX_LIST_LIMIT}")
@@ -577,18 +645,12 @@ class Workspace:
         candidates_scanned = 0
 
         try:
-            candidates = sorted(self.root.glob(normalized_pattern))
-            for candidate in candidates:
+            for relative in self._matching_files(normalized_pattern):
                 if candidates_scanned >= self.max_files_scanned:
                     truncated = True
                     break
                 candidates_scanned += 1
-                try:
-                    relative = candidate.relative_to(self.root)
-                except ValueError:
-                    continue
-                if self._is_excluded(relative):
-                    continue
+                candidate = self.root / relative
                 try:
                     resolved = candidate.resolve(strict=True)
                 except (OSError, RuntimeError):
@@ -630,18 +692,12 @@ class Workspace:
         candidates_scanned = 0
 
         try:
-            candidates = sorted(self.root.glob(normalized_pattern))
-            for candidate in candidates:
+            for relative in self._matching_files(normalized_pattern):
                 if candidates_scanned >= self.max_files_scanned:
                     truncated = True
                     break
                 candidates_scanned += 1
-                try:
-                    relative = candidate.relative_to(self.root)
-                except ValueError:
-                    continue
-                if self._is_excluded(relative):
-                    continue
+                candidate = self.root / relative
                 try:
                     path = candidate.resolve(strict=True)
                     if (
@@ -700,14 +756,12 @@ class Workspace:
         target_names = {"forge.md", "agents.md"}
 
         try:
-            for path in sorted(self.root.rglob("*.md")):
-                if path.is_file() and path.name.lower() in target_names:
+            for relative in self._matching_files("**/*.md"):
+                if relative.name.lower() in target_names:
                     try:
-                        relative = path.relative_to(self.root)
-                        if not self._is_excluded(relative):
-                            text = self.read_text(relative)
-                            if text.strip():
-                                instructions_map[relative.as_posix()] = text
+                        text = self.read_text(relative)
+                        if text.strip():
+                            instructions_map[relative.as_posix()] = text
                     except Exception:
                         continue
         except Exception:
@@ -719,16 +773,22 @@ class Workspace:
         )
         return {k: instructions_map[k] for k in sorted_keys}
 
+    @staticmethod
+    def combine_instructions(all_inst: dict[str, str]) -> str | None:
+        """Merge discovered instruction files into one prompt section."""
+        if len(all_inst) == 1 and "FORGE.md" in all_inst:
+            return all_inst["FORGE.md"]
+        if all_inst:
+            return "\n\n".join(f"# Instructions ({path}):\n{text}" for path, text in all_inst.items())
+        return None
+
+    def discover_combined_instructions(self) -> str | None:
+        """Project instructions only, without the cost of a file listing."""
+        return self.combine_instructions(self.discover_instructions())
+
     def discover_context(self, *, file_limit: int = 200) -> WorkspaceContext:
         all_inst = self.discover_instructions()
-        combined_instructions: str | None = None
-        if len(all_inst) == 1 and "FORGE.md" in all_inst:
-            combined_instructions = all_inst["FORGE.md"]
-        elif all_inst:
-            sections = []
-            for path, text in all_inst.items():
-                sections.append(f"# Instructions ({path}):\n{text}")
-            combined_instructions = "\n\n".join(sections)
+        combined_instructions = self.combine_instructions(all_inst)
         return WorkspaceContext(
             root=self.root,
             instructions=combined_instructions,
@@ -767,16 +827,8 @@ class Workspace:
         needle = query.casefold()
 
         try:
-            for path in sorted(self.root.glob(pattern)):
-                if not path.is_file():
-                    continue
-                if path.suffix.lower() not in code_extensions:
-                    continue
-                try:
-                    relative = path.relative_to(self.root)
-                except ValueError:
-                    continue
-                if self._is_excluded(relative):
+            for relative in self._matching_files(pattern):
+                if relative.suffix.lower() not in code_extensions:
                     continue
 
                 try:

@@ -1,5 +1,7 @@
+import asyncio
 import json
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -37,6 +39,33 @@ def _history_window(stored: list[ChatMessage], new_message_count: int) -> list[C
     return window
 
 
+def _load_session_window(
+    workspace_root: Path, session_id: str, new_message_count: int
+) -> tuple[SessionStore, list[ChatMessage]]:
+    """Open the session store and return the replay window (blocking; run in a thread)."""
+    store = SessionStore(workspace_root)
+    saved_session = store.get(session_id)
+    history = _history_window(
+        [ChatMessage(role=turn.role, content=turn.content) for turn in saved_session.turns],
+        new_message_count,
+    )
+    return store, history
+
+
+def _persist_exchange(
+    store: SessionStore,
+    session_id: str,
+    new_messages: list[ChatMessage],
+    assistant_text: str,
+    model: str,
+    done: bool,
+) -> None:
+    """Save one user/assistant exchange (blocking; run in a thread)."""
+    store.append_turns(session_id, new_messages)
+    store.append_turns(session_id, [ChatMessage(role="assistant", content=assistant_text)])
+    store.append_outcome(session_id, "generation", {"model": model, "done": done})
+
+
 @router.post(
     "/tasks",
     response_model=AgentTaskResult,
@@ -53,31 +82,34 @@ async def run_task(
     if settings.agent_workspace_root is None:
         raise HTTPException(status_code=503)
 
+    # Filesystem scans and SQLite are synchronous: run them in worker threads
+    # so one task cannot stall every other request on the event loop.
     try:
-        store = SessionStore(settings.agent_workspace_root) if payload.session_id else None
-        if store is not None:
-            saved_session = store.get(payload.session_id)
-            history = _history_window(
-                [ChatMessage(role=turn.role, content=turn.content) for turn in saved_session.turns],
+        store: SessionStore | None = None
+        history: list[ChatMessage] = []
+        if payload.session_id:
+            store, history = await asyncio.to_thread(
+                _load_session_window,
+                settings.agent_workspace_root,
+                payload.session_id,
                 len(payload.messages),
             )
             payload = payload.model_copy(update={"messages": [*history, *payload.messages]})
-        service = AgentService(
+        service = await asyncio.to_thread(
+            AgentService,
             settings.agent_workspace_root,
             get_provider(settings.default_model, settings),
         )
         result = await service.run(payload)
-        if store is not None:
-            new_messages = payload.messages[len(history) :]
-            store.append_turns(payload.session_id, new_messages)
-            store.append_turns(
+        if store is not None and payload.session_id is not None:
+            await asyncio.to_thread(
+                _persist_exchange,
+                store,
                 payload.session_id,
-                [ChatMessage(role="assistant", content=result.generation.content)],
-            )
-            store.append_outcome(
-                payload.session_id,
-                "generation",
-                {"model": result.generation.model, "done": result.generation.done},
+                payload.messages[len(history) :],
+                result.generation.content,
+                result.generation.model,
+                result.generation.done,
             )
             return result.model_copy(update={"session_id": payload.session_id})
         return result
@@ -104,23 +136,24 @@ async def stream_task(
     store: SessionStore | None = None
     history: list[ChatMessage] = []
     if payload.session_id:
-        store = SessionStore(settings.agent_workspace_root)
         try:
-            saved_session = store.get(payload.session_id)
+            store, history = await asyncio.to_thread(
+                _load_session_window,
+                settings.agent_workspace_root,
+                payload.session_id,
+                len(payload.messages),
+            )
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404) from exc
-        history = _history_window(
-            [ChatMessage(role=turn.role, content=turn.content) for turn in saved_session.turns],
-            len(payload.messages),
-        )
         payload = payload.model_copy(update={"messages": [*history, *payload.messages]})
 
-    service = AgentService(
-        settings.agent_workspace_root,
-        get_provider(settings.default_model, settings),
-    )
     try:
-        built_context = service._build_context(payload.context_paths)
+        service = await asyncio.to_thread(
+            AgentService,
+            settings.agent_workspace_root,
+            get_provider(settings.default_model, settings),
+        )
+        built_context = await asyncio.to_thread(service._build_context, payload.context_paths)
     except WorkspaceError as exc:
         raise HTTPException(status_code=422, detail="Workspace context could not be read.") from exc
 
@@ -140,16 +173,14 @@ async def stream_task(
 
             completed_text = "".join(full_content)
             if store is not None and payload.session_id is not None:
-                new_messages = payload.messages[len(history):]
-                store.append_turns(payload.session_id, new_messages)
-                store.append_turns(
+                await asyncio.to_thread(
+                    _persist_exchange,
+                    store,
                     payload.session_id,
-                    [ChatMessage(role="assistant", content=completed_text)],
-                )
-                store.append_outcome(
-                    payload.session_id,
-                    "generation",
-                    {"model": last_model, "done": True},
+                    payload.messages[len(history) :],
+                    completed_text,
+                    last_model,
+                    True,
                 )
             final_data = json.dumps({
                 "content": "",

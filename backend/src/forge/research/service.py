@@ -64,7 +64,8 @@ class ResearchService:
 
     async def fetch_url(self, url: str, *, force_refresh: bool = False) -> RetrievedDocument:
         """Retrieve and extract a single document, consulting the persistent cache first."""
-        cached = None if self.refresh_cache or force_refresh else self.cache.get(url)
+        # Cache I/O and HTML extraction are blocking; run them in worker threads.
+        cached = None if self.refresh_cache or force_refresh else await asyncio.to_thread(self.cache.get, url)
         if cached is not None:
             logger.info("Research document cache hit")
             return cached.model_copy(update={"retrieval_origin": "cache"})
@@ -72,7 +73,7 @@ class ResearchService:
 
         final_url, content_type, raw_text = await self.fetcher.fetch(url)
         try:
-            extracted = extract_content(raw_text, content_type, base_url=final_url)
+            extracted = await asyncio.to_thread(extract_content, raw_text, content_type, base_url=final_url)
         except Exception as exc:
             logger.warning("Document extraction failed for retrieved content")
             raise FetcherError(
@@ -99,7 +100,7 @@ class ResearchService:
             extraction_warnings=extracted.warnings,
         )
 
-        self.cache.put(doc)
+        await asyncio.to_thread(self.cache.put, doc)
         return doc
 
     async def research(self, query: ResearchQuery) -> ResearchReport:
@@ -113,7 +114,7 @@ class ResearchService:
         except Exception:
             report.status = ResearchStatus.FAILED
             report.warnings.append("Search provider request failed.")
-            self.store.save_report(report)
+            await asyncio.to_thread(self.store.save_report, report)
             raise
 
         report.raw_result_count = len(search_results)
@@ -122,7 +123,7 @@ class ResearchService:
         if not search_results:
             report.status = ResearchStatus.COMPLETED
             report.summary = f"No search results found for query: {query.query!r}"
-            self.store.save_report(report)
+            await asyncio.to_thread(self.store.save_report, report)
             logger.info("Research provider=%s returned no results in %.2fs", self.search_provider.name, time.monotonic() - started)
             return report
 
@@ -263,7 +264,7 @@ class ResearchService:
             report.warnings.append("Research is partial because one or more documents could not be retrieved.")
         else:
             report.status = ResearchStatus.COMPLETED
-        self.store.save_report(report)
+        await asyncio.to_thread(self.store.save_report, report)
         logger.info("Research provider=%s retrieved=%d failed=%d duration=%.2fs", self.search_provider.name, successful_retrievals, len(raw_sources) - successful_retrievals, time.monotonic() - started)
         return report
 

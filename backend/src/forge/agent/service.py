@@ -1419,8 +1419,13 @@ class AgentService:
         task_text = self._extract_task_text(task)
         should_reserve = settings.agent_research_max_calls > 0 and task_requires_research(task_text)
         repository_budget = 6000 - settings.agent_research_context_max_tokens - 32 if should_reserve else 6000
-        built_context = self.build_context(
-            task.context_paths, max_token_budget=max(64, repository_budget), task_text=task_text
+        # Repository scanning and SQLite index reads are blocking; keep them
+        # off the event loop so concurrent API requests are not stalled.
+        built_context = await asyncio.to_thread(
+            self.build_context,
+            task.context_paths,
+            max_token_budget=max(64, repository_budget),
+            task_text=task_text,
         )
         if should_reserve:
             try:

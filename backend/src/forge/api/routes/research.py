@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -27,7 +28,8 @@ async def create_research(
     if workspace_root is None:
         raise HTTPException(status_code=503, detail="Workspace root not configured")
 
-    service = ResearchService(workspace_root, settings=settings)
+    # Opening the research stores touches SQLite; keep it off the event loop.
+    service = await asyncio.to_thread(ResearchService, workspace_root, settings=settings)
     try:
         report = await service.research(query)
         return report
@@ -40,7 +42,7 @@ async def create_research(
     response_model=ResearchReport,
     responses=ERROR_RESPONSES,
 )
-async def get_research(
+def get_research(
     research_id: str,
     settings: ForgeSettings = Depends(get_settings),
     _: None = Depends(require_generation_api_key),
@@ -61,7 +63,7 @@ async def get_research(
     response_model=list[ResearchSource],
     responses=ERROR_RESPONSES,
 )
-async def get_research_sources(
+def get_research_sources(
     research_id: str,
     settings: ForgeSettings = Depends(get_settings),
     _: None = Depends(require_generation_api_key),
