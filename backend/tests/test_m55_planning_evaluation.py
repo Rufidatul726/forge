@@ -8,6 +8,7 @@ and runs are bounded, deterministic and resumable.
 import asyncio
 from collections import Counter
 import json
+import re
 
 import httpx
 import pytest
@@ -487,12 +488,19 @@ def test_cross_run_comparison_checks_conditions(tmp_path):
 # --- CLI -------------------------------------------------------------------
 
 
+def plain(output):
+    """CLI output without the ANSI colour codes Rich adds on some terminals."""
+    return re.sub(r"\x1b\[[0-9;]*m", "", output)
+
+
 def test_offline_evaluate_planning_is_unchanged_and_live_options_require_live():
     runner = CliRunner()
     offline = runner.invoke(app, ["evaluate-planning"])
     assert offline.exit_code == 0 and '"m45-plan-boundary-2"' in offline.output
     rejected = runner.invoke(app, ["evaluate-planning", "--task", "bug_fix"])
-    assert rejected.exit_code != 0 and "--live" in rejected.output
+    # Rich may colour and box the usage error (as in CI): compare without them.
+    compact = re.sub(r"[\s\u2502]+", "", plain(rejected.output))
+    assert rejected.exit_code == 2 and "require--live" in compact and "m45-plan-boundary" not in compact
 
 
 def test_live_cli_runs_resumes_and_writes_reports(tmp_path, monkeypatch):
@@ -521,7 +529,7 @@ def test_live_cli_runs_resumes_and_writes_reports(tmp_path, monkeypatch):
     assert (tmp_path / ".forge" / "evaluations" / "planning" / "cli-run.json").exists()
     assert "# Planning evaluation cli-run" in (tmp_path / "out" / "report.md").read_text(encoding="utf-8")
     compared = runner.invoke(app, ["compare-planning-reports", "out/report.json", "out/report.json"])
-    assert compared.exit_code == 0 and '"compatible": true' in compared.output
+    assert compared.exit_code == 0 and '"compatible": true' in plain(compared.output)
 
 
 def test_live_cli_refuses_ollama_unconstrained_and_other_providers(tmp_path, monkeypatch):
@@ -530,6 +538,6 @@ def test_live_cli_refuses_ollama_unconstrained_and_other_providers(tmp_path, mon
     monkeypatch.setenv("OLLAMA_MODEL", "qwen-test")
     runner = CliRunner()
     refused = runner.invoke(app, ["evaluate-planning", "--live", "--model", "ollama", "--run-id", "o", "--arm", "unconstrained"])
-    assert refused.exit_code == 1 and "not comparable for Ollama" in " ".join(refused.output.split())
+    assert refused.exit_code == 1 and "not comparable for Ollama" in " ".join(plain(refused.output).split())
     other = runner.invoke(app, ["evaluate-planning", "--live", "--model", "openrouter", "--run-id", "o2"])
     assert other.exit_code != 0
