@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from forge.api.errors import ERROR_RESPONSES
@@ -68,7 +68,7 @@ def create_session(
 
 @router.get("", response_model=list[SessionSummaryResponse], responses=ERROR_RESPONSES)
 def list_sessions(
-    limit: int = 100,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
     store: SessionStore = Depends(get_session_store),
 ) -> list[SessionSummary]:
     return store.list(limit=limit)

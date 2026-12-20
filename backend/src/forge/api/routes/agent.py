@@ -5,6 +5,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
+from pydantic import field_validator
 
 from forge.agent import AgentService, AgentTaskRequest, AgentTaskResult
 from forge.api.errors import ERROR_RESPONSES
@@ -20,6 +21,25 @@ router = APIRouter(prefix="/agent", tags=["agent"])
 # Upper bound on messages sent to the provider for one task. Matches the
 # AgentTaskRequest.messages limit, so a fresh request is never trimmed.
 MAX_TASK_MESSAGES = 32
+
+
+class AgentTaskApiRequest(AgentTaskRequest):
+    """An agent task as HTTP clients may submit it: plain user messages only.
+
+    System, assistant and tool messages carry authority the model trusts, and
+    session tasks store the new messages and replay them on later turns. Only
+    the server writes those roles; the CLI builds AgentTaskRequest in-process.
+    """
+
+    @field_validator("messages")
+    @classmethod
+    def messages_must_be_plain_user_text(cls, messages: list[ChatMessage]) -> list[ChatMessage]:
+        for message in messages:
+            if message.role != "user":
+                raise ValueError("Agent task messages must have role 'user'")
+            if message.tool_calls or message.tool_call_id is not None or message.name is not None:
+                raise ValueError("Agent task messages must not carry tool calls, tool call IDs or names")
+        return messages
 
 
 def _history_window(stored: list[ChatMessage], new_message_count: int) -> list[ChatMessage]:
@@ -76,7 +96,7 @@ def _persist_exchange(
     responses=ERROR_RESPONSES,
 )
 async def run_task(
-    payload: AgentTaskRequest,
+    payload: AgentTaskApiRequest,
     settings: ForgeSettings = Depends(get_settings),
     owner: str = Depends(require_generation_api_key),
 ) -> AgentTaskResult:
@@ -128,7 +148,7 @@ async def run_task(
     responses=ERROR_RESPONSES,
 )
 async def stream_task(
-    payload: AgentTaskRequest,
+    payload: AgentTaskApiRequest,
     settings: ForgeSettings = Depends(get_settings),
     owner: str = Depends(require_generation_api_key),
 ) -> StreamingResponse:
