@@ -3,7 +3,6 @@ import httpx
 
 from forge.research.fetcher import (
     ContentTooLargeError,
-    FetcherError,
     SafeDocumentFetcher,
     SSRFSecurityError,
     TooManyRedirectsError,

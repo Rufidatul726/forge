@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from forge.research.models import ResearchQuery, ResearchSource, has_verified_content
@@ -312,7 +311,6 @@ def compute_ranking_signals(source: ResearchSource, query: ResearchQuery) -> dic
     keywords = extract_keywords(query.query)
 
     title_lower = source.page_title.lower()
-    url_lower = source.canonical_url.lower()
     text_lower = source.extracted_text.lower()
 
     # 1. Title keyword matches

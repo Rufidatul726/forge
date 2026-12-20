@@ -241,7 +241,7 @@ async def test_provider_request_and_sanitized_failures(provider_cls, kwargs, pay
         assert "site:example.com" in request.url.params["q"]
 
     for response in (httpx.Response(500, text="secret response"), httpx.Response(200, text="not json"), httpx.Response(200, json=[])):
-        failing_client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: response))
+        failing_client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _, response=response: response))
         failing_provider = provider_cls(client=failing_client, **kwargs)
         with pytest.raises(SearchError) as error:
             await failing_provider.search(ResearchQuery(query="test"))

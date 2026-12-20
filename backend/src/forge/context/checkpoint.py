@@ -82,7 +82,7 @@ class CheckpointManager:
         try:
             path.relative_to(self.checkpoints_dir)
         except ValueError:
-            raise ValueError(f"Task ID resolves outside checkpoints directory: {task_id!r}")
+            raise ValueError(f"Task ID resolves outside checkpoints directory: {task_id!r}") from None
         return path
 
     def _validate_safe_path(self, rel_path: str) -> Path:
@@ -106,7 +106,7 @@ class CheckpointManager:
             if not rel.parts:
                 raise WorkspacePathError("Target cannot be workspace root itself")
         except ValueError:
-            raise WorkspacePathError(f"Path escapes workspace root: {rel_path}")
+            raise WorkspacePathError(f"Path escapes workspace root: {rel_path}") from None
 
         # Reject symlinks in target and any existing ancestor components up to workspace root
         curr = self.workspace_root / p

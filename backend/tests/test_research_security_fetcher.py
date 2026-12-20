@@ -1,22 +1,17 @@
-import asyncio
 import gzip
-import io
 import pytest
 import httpx
 
 from forge.research.fetcher import (
     ContentTooLargeError,
     FetcherError,
-    RedirectLoopError,
     SafeDocumentFetcher,
     SafeNetworkBackend,
     SSRFSecurityError,
     TooManyRedirectsError,
-    UnsupportedContentTypeError,
     URLValidationError,
     is_prohibited_hostname,
     is_prohibited_ip,
-    safe_resolve_hostname,
     validate_url,
 )
 

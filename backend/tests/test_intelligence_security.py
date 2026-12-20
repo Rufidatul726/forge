@@ -1,20 +1,15 @@
 import concurrent.futures
-import hashlib
 from pathlib import Path
 
 import pytest
 
-from forge.agent import AgentService, AgentTaskRequest, ExecutionPolicy, ExecutionPolicyConfig
-from forge.context.workspace import Workspace, WorkspacePathError
-from forge.execution import CommandRunner
+from forge.agent import AgentService, AgentTaskRequest, ExecutionPolicy
 from forge.intelligence.context import TokenBudgetBuilder, estimate_tokens
-from forge.intelligence.indexer import RepositoryIndexer
 from forge.intelligence.parsers.javascript import JavaScriptTypeScriptParser
 from forge.intelligence.parsers.python import PythonParser
-from forge.intelligence.retrieval import ContextRetrievalEngine
 from forge.intelligence.scanner import RepoScanner
 from forge.intelligence.store import IndexStore
-from forge.providers.models import ChatMessage, GenerationResult, ToolCall
+from forge.providers.models import ChatMessage, GenerationResult
 
 
 def test_scanner_rejects_path_traversal_and_escapes(tmp_path: Path):

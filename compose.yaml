@@ -1,6 +1,8 @@
+# Images are pinned by version and digest so a pull cannot change them
+# silently. Update deliberately: docker buildx imagetools inspect ollama/ollama:<version>
 services:
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.25@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
     # Docker Desktop exposes the Windows NVIDIA GPU through WSL2.  Ollama will
     # fall back to CPU when no compatible GPU runtime is available.
     gpus: all
@@ -11,7 +13,7 @@ services:
     restart: unless-stopped
 
   ollama-model:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.25@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
     depends_on:
       - ollama
     environment:

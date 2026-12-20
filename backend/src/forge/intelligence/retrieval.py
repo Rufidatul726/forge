@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import logging
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
-from forge.context.workspace import Workspace
+from forge.context.workspace import Workspace, WorkspaceError
 from forge.intelligence.scanner import RepoScanner, is_test_file
 from forge.intelligence.store import IndexStore
+
+logger = logging.getLogger("forge.intelligence.retrieval")
 
 STOP_WORDS = {
     "a", "an", "the", "in", "on", "at", "to", "for", "with", "from",
@@ -186,7 +188,8 @@ class ContextRetrievalEngine:
                         is_test=is_test_file(path_str),
                     )
                 )
-            except Exception:
+            except (WorkspaceError, ValueError) as exc:
+                logger.debug("Skipping unreadable retrieval candidate %s: %s", path_str, type(exc).__name__)
                 continue
 
         repo_map_combined = f"{repo_map.summary_text}\n{repo_map.tree_text}" if repo_map.tree_text else repo_map.summary_text

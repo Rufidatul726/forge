@@ -885,7 +885,6 @@ def test_openrouter_streaming_structured_tool_calls():
 
 
 def test_provider_safe_handling_of_malformed_tool_call_payloads():
-    from forge.providers.models import ToolDefinition
 
     # OpenRouter with malformed JSON string in arguments should safely preserve raw arguments rather than crash
     def openrouter_malformed(request: httpx.Request) -> httpx.Response:

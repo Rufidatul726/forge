@@ -17,8 +17,20 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir uv==0.13.9 \
     && cd /app/backend \
-    && uv sync --locked --no-dev
+    && uv sync --locked --no-dev \
+    && groupadd --system --gid 10001 forge \
+    && useradd --system --uid 10001 --gid forge --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin forge
+
+# The API runs unprivileged. A mounted workspace must be writable by uid 10001
+# for Forge's .forge/ state (sessions, research, checkpoints). Snapshot
+# verification overrides the user (65534) and disables this health check.
+USER 10001:10001
 
 EXPOSE 8000
 
-CMD ["uv", "run", "--project", "/app/backend", "uvicorn", "forge.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["/app/backend/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+
+# Start uvicorn straight from the synced environment: `uv run` would re-check
+# the lock and may try to write a cache at startup.
+CMD ["/app/backend/.venv/bin/uvicorn", "forge.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

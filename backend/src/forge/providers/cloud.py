@@ -16,10 +16,8 @@ from forge.providers.errors import (
 )
 from forge.providers.models import (
     AssistantMessage,
-    ChatMessage,
     GenerationChunk,
     GenerationRequest,
-    GenerationResult,
     ProviderResponse,
     ToolCall,
 )

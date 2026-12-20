@@ -75,7 +75,7 @@ class OllamaProvider:
             raise ValueError("Timeout and response-size limits must be positive")
 
         try:
-            parsed.port
+            _ = parsed.port  # raises ValueError for an invalid port
         except ValueError as exc:
             raise ValueError("Ollama host contains an invalid port") from exc
 

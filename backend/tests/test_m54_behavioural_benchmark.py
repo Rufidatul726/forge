@@ -5,12 +5,15 @@ checks. With FORGE_M5_CONTAINER_TEST=1 (the ``docker-integration`` CI job, and
 the way M5.4 is developed locally) they run in the real verifier container;
 otherwise through the same harness in a local isolated interpreter.
 """
+import asyncio
+from dataclasses import asdict, replace
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import uuid
 
 import pytest
 
@@ -20,6 +23,10 @@ from forge.agent.behavioural import (HiddenCheckError, HiddenCheckFile, HiddenCh
     run_hidden_checks_in_container_batch, run_hidden_checks_locally, summarize_hidden_outcomes)
 from forge.agent.coding_benchmark import (CandidateAttempt, _attempt_passes_checks, _dataset_checksum,
     hidden_checks_for, load_coding_dataset)
+from forge.agent.coding_benchmark import (apply_behavioural_scoring, evaluate_coding_task, render_coding_report,
+    run_live_coding_benchmark, run_reference_coding_benchmark)
+from forge.agent.failure_analysis import classify_attempt
+from forge.providers.models import GenerationResult, ToolCall
 
 USE_DOCKER = os.environ.get("FORGE_M5_CONTAINER_TEST") == "1"
 docker = pytest.mark.skipif(not USE_DOCKER, reason="opt-in Docker integration")
@@ -302,7 +309,7 @@ def test_container_run_uses_the_m5_isolation_flags(monkeypatch):
     fake = FakeDocker(monkeypatch)
     outcomes, metadata = run_hidden_checks_in_container({"m.py": "X = 1\n"}, [_check()], owner_label="ab" * 8, run_label="run-1")
     run = next(call for call in fake.calls if call[:2] == ["docker", "run"])
-    for flag in ("--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pull=never"):
+    for flag in ("--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pull=never", "--no-healthcheck"):
         assert flag in run
     assert run[run.index("--user") + 1] == "65534:65534"
     assert "forge.m5.owner=" + "ab" * 8 in run and "forge.m5.run=run-1" in run
@@ -459,14 +466,6 @@ def test_docker_is_available_when_requested():
 
 # --- increment 2: live runs scored behaviourally -----------------------------
 
-import asyncio
-from dataclasses import asdict, replace
-import uuid
-
-from forge.agent.coding_benchmark import (apply_behavioural_scoring, evaluate_coding_task, render_coding_report,
-    run_live_coding_benchmark, run_reference_coding_benchmark)
-from forge.agent.failure_analysis import classify_attempt
-from forge.providers.models import GenerationResult, ToolCall
 
 ALTERNATIVE_GREET = "def greet(name):\n    if not name:\n        return 'Hello, world'\n    return 'Hello, ' + name\n"
 UNIT = ["python", "-m", "unittest", "-q"]

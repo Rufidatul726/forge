@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import asyncio
 import random
@@ -25,7 +26,7 @@ from forge.context import CheckpointManager, Workspace, WorkspaceError
 from forge.context.workspace import WriteProposal
 from forge.config import get_settings
 from forge.execution import CommandProposal, CommandRunner
-from forge.intelligence.context import BuiltContext, ContextManifest, TokenBudgetBuilder
+from forge.intelligence.context import BuiltContext, TokenBudgetBuilder
 from forge.intelligence.retrieval import (
     ContextRetrievalEngine,
     RetrievedContext,
@@ -48,6 +49,8 @@ from forge.providers.models import (
     ToolDefinition,
     ToolResult,
 )
+
+logger = logging.getLogger("forge.agent.service")
 
 MAX_CONTEXT_FILES = 10
 MAX_CONTEXT_FILE_CHARS = 12_000
@@ -458,7 +461,8 @@ class AgentService:
                             continue
                         try:
                             lines = self._workspace.read_text(finding.path).splitlines()
-                        except Exception:
+                        except (WorkspaceError, ValueError) as exc:
+                            logger.debug("Skipping unreadable plan finding path: %s", type(exc).__name__)
                             continue
                         # Offer only complete, bounded lines that were actually
                         # supplied in context; the normal validator still runs.
@@ -1372,7 +1376,8 @@ class AgentService:
         for path in paths:
             try:
                 content = self._workspace.read_text(path)
-            except Exception:
+            except (WorkspaceError, ValueError) as exc:
+                logger.debug("Skipping unreadable context path: %s", type(exc).__name__)
                 continue
             lines = []
             for line in content.splitlines():
@@ -1550,8 +1555,9 @@ class AgentService:
                 try:
                     symbols.update(symbol.name for symbol in parser.parse(path, content).symbols)
                     continue
-                except Exception:
-                    pass
+                except Exception as exc:
+                    # Fall back to the definition-shaped regex below.
+                    logger.debug("Parser failed for %s: %s", path, type(exc).__name__)
             definition = re.compile(
                 r"^\s*(?:async\s+def|def|class|function|interface|type)\s+([A-Za-z_$][\w$]*)"
                 r"|^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>",

@@ -1282,7 +1282,7 @@ def verify_attempt_in_container(
                 outcomes = []
                 for command in case[f"{kind}_commands"]:
                     name = "forge-m5-check-" + uuid4().hex
-                    argv = ["docker", "run", "--name", name, *label_args, "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user", "65534:65534", "--pids-limit", "64", "--memory", "256m", "--cpus", "1", "--env", "PYTHONDONTWRITEBYTECODE=1", "--entrypoint", "python", image_tag, *command[1:]]
+                    argv = ["docker", "run", "--name", name, *label_args, "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user", "65534:65534", "--pids-limit", "64", "--no-healthcheck", "--memory", "256m", "--cpus", "1", "--env", "PYTHONDONTWRITEBYTECODE=1", "--entrypoint", "python", image_tag, *command[1:]]
                     try:
                         code, timed_out, stdout, stderr = _bounded_process(argv, timeout=timeout_seconds)
                         status = "timed_out" if timed_out else "passed" if code == 0 else "failed"
@@ -1824,12 +1824,13 @@ async def run_live_coding_benchmark(
             )
             request = AgentTaskRequest(model=model, messages=[ChatMessage(role="user", content=case["request"])])
             started = time.monotonic()
+            # Called only within this iteration, so the loop variables are current.
             def record_interruption(exc: BaseException) -> None:
                 status = "cancelled" if isinstance(exc, asyncio.CancelledError) and not _TERMINATION_REQUESTED.is_set() else "interrupted"
                 store.state.setdefault("interrupted_attempts", []).append({
-                    "task_id": case["id"], "interrupted_at": datetime.now().astimezone().isoformat(),
+                    "task_id": case["id"], "interrupted_at": datetime.now().astimezone().isoformat(),  # noqa: B023
                     "state": status,
-                    "provider_attempts": [item.model_dump(mode="json") for item in provider_attempt_records(service)],
+                    "provider_attempts": [item.model_dump(mode="json") for item in provider_attempt_records(service)],  # noqa: B023
                     "snapshot": _benchmark_state(fixture.root),
                 })
                 store.state.pop("in_progress", None)

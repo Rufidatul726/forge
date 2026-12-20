@@ -633,7 +633,6 @@ def test_oidc_readiness_endpoint(tmp_path):
 
 def test_oidc_access_token_scope_and_role_authorization(monkeypatch):
     import jwt
-    from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
 
     from forge.api.auth import AuthenticationError, authenticate_bearer

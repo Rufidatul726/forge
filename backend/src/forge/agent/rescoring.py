@@ -245,7 +245,7 @@ def render_rescoring_report(report: dict[str, Any]) -> str:
             f"{group['provider']} / {group['model']} @ {group['forge_commit'][:7]} - {group['rounds']} round(s)",
             f"  Task success: m5-coding-2 method {v2['numerator']}/{v2['denominator']}; behavioural {v3['numerator']}/{v3['denominator']}"
             f"; unverified {group['v3_unverified']}",
-            f"  Per round (v2 -> v3): " + ", ".join(f"{entry['v2_successes']}->{entry['v3_successes']}" for entry in group["per_round"]),
+            "  Per round (v2 -> v3): " + ", ".join(f"{entry['v2_successes']}->{entry['v3_successes']}" for entry in group["per_round"]),
             "  Transitions: " + ", ".join(f"{key} {value}" for key, value in group["transitions"].items()),
         ]
         for task, row in group["per_task"].items():

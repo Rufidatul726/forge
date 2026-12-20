@@ -13,7 +13,6 @@ from forge.research.models import (
     ResearchQuery,
     ResearchReport,
     ResearchSource,
-    ResearchStatus,
 )
 from forge.research.ranking import rank_and_deduplicate_sources
 from forge.research.service import ResearchService

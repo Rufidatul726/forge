@@ -2,8 +2,6 @@ from forge.research.models import ResearchQuery, ResearchSource
 from forge.research.ranking import (
     classify_version,
     classify_source_type,
-    compute_ranking_signals,
-    extract_keywords,
     normalize_url,
     rank_and_deduplicate_sources,
 )

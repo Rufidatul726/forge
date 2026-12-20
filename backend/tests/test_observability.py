@@ -1,12 +1,10 @@
 import json
 import logging
-from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
 
 from forge.api.observability import (
-    DEFAULT_LATENCY_BUCKETS,
     JsonLogFormatter,
     MetricsRegistry,
     TraceContext,

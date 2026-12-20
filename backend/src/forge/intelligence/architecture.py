@@ -2,15 +2,13 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from forge.intelligence.models import (
     ExtractedFileSymbols,
     ProjectManifest,
     RepoInventory,
-    SymbolKind,
 )
 
 RE_API_ROUTE = re.compile(

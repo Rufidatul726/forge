@@ -381,7 +381,7 @@ def run_hidden_checks_in_container_batch(
                 if code != 0 or timed_out:
                     raise RuntimeError("Could not create the isolated snapshot image")
             argv = ["docker", "run", "--name", check_name, *label_args, "--pull=never", "--network=none", "--read-only",
-                    "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user", "65534:65534", "--pids-limit", "64",
+                    "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user", "65534:65534", "--pids-limit", "64", "--no-healthcheck",
                     "--memory", "256m", "--cpus", "1", "--entrypoint", "sh", image_tag, "-c", script]
             try:
                 outer_timed_out, stdout = _bounded_run(

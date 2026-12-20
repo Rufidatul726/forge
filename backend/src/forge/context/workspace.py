@@ -311,8 +311,9 @@ class Workspace:
                     r = _compile_gitignore_pattern(line, "")
                     if r is not None:
                         rules.append(r)
-            except Exception:
-                pass
+            except (OSError, UnicodeDecodeError) as exc:
+                # Files this .gitignore would hide may now reach model context.
+                logger.warning("Could not read .gitignore; its rules are not applied: %s", type(exc).__name__)
 
         try:
             for dirpath, dirnames, filenames in os.walk(self.root, followlinks=False):
@@ -338,10 +339,12 @@ class Workspace:
                             r = _compile_gitignore_pattern(line, base_str)
                             if r is not None:
                                 rules.append(r)
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+                    except (OSError, UnicodeDecodeError) as exc:
+                        logger.warning(
+                            "Could not read %s/.gitignore; its rules are not applied: %s", base_str, type(exc).__name__
+                        )
+        except OSError as exc:
+            logger.warning("Could not scan the workspace for nested .gitignore files: %s", type(exc).__name__)
 
         return rules
 
@@ -420,8 +423,8 @@ class Workspace:
                     line = line.strip()
                     if line and not line.startswith("#"):
                         patterns.append(line)
-            except Exception:
-                pass
+            except (OSError, UnicodeDecodeError) as exc:
+                logger.warning("Could not read .gitignore; its rules are not applied: %s", type(exc).__name__)
         return patterns
 
     def read_text(self, relative_path: str | Path) -> str:
@@ -760,12 +763,13 @@ class Workspace:
                 if relative.name.lower() in target_names:
                     try:
                         text = self.read_text(relative)
-                        if text.strip():
-                            instructions_map[relative.as_posix()] = text
-                    except Exception:
+                    except WorkspaceError as exc:
+                        logger.warning("Skipping unreadable instruction file %s: %s", relative.as_posix(), type(exc).__name__)
                         continue
-        except Exception:
-            pass
+                    if text.strip():
+                        instructions_map[relative.as_posix()] = text
+        except OSError as exc:
+            logger.warning("Could not scan the workspace for instruction files: %s", type(exc).__name__)
 
         sorted_keys = sorted(
             instructions_map.keys(),

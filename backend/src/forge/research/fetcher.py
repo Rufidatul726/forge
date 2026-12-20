@@ -6,7 +6,7 @@ import socket
 import ssl
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from contextlib import contextmanager
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit
 
 import anyio
 import httpcore
@@ -20,7 +20,7 @@ from httpcore import (
     ConnectTimeout,
 )
 
-from forge.research.models import RetrievedDocument, RetrievalFailureCategory
+from forge.research.models import RetrievalFailureCategory
 
 logger = logging.getLogger("forge.research.fetcher")
 
@@ -234,8 +234,8 @@ def _parse_numeric_or_unusual_ip(hostname: str) -> str | None:
             val = int(clean_host)
             if 0 <= val <= 0xFFFFFFFF:
                 return str(ipaddress.IPv4Address(val))
-        except (ValueError, OverflowError):
-            raise URLValidationError(f"Invalid integer IP representation: {hostname!r}")
+        except (ValueError, OverflowError) as exc:
+            raise URLValidationError(f"Invalid integer IP representation: {hostname!r}") from exc
 
     # Check for dotted notation with unusual parts or abbreviated notation (2, 3, 4 parts)
     parts = clean_host.split(".")
@@ -334,7 +334,7 @@ def safe_resolve_hostname(hostname: str, port: int = 80) -> list[str]:
         ) from exc
 
     resolved_ips: list[str] = []
-    for family, _, _, _, sockaddr in addr_infos:
+    for _family, _, _, _, sockaddr in addr_infos:
         ip_addr = sockaddr[0]
         if is_prohibited_ip(ip_addr):
             raise SSRFSecurityError("Destination address is prohibited (private, loopback, or reserved IP)")

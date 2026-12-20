@@ -15,8 +15,6 @@ from forge.config import LOCAL_OWNER, forge_directory
 from forge.research.models import (
     Citation,
     EvidenceExcerpt,
-    FindingKind,
-    ResearchFinding,
     ResearchQuery,
     ResearchReport,
     ResearchSource,

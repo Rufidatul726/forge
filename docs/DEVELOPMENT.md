@@ -249,6 +249,7 @@ Offline plan-reference and workflow-quality measurements live in `forge.agent.ev
 From the repository root:
 
 ```powershell
+uv run --project backend --extra dev ruff check backend\src backend\tests
 uv run --project backend --extra dev pytest backend\tests
 uv build --project backend
 ```
@@ -261,8 +262,9 @@ npm run lint
 npm run build
 ```
 
-The CI workflow runs the same backend tests/build and frontend tests/lint/build
-on pushes and pull requests.
+The CI workflow runs the same backend lint/tests/build and frontend tests/lint/build
+on pushes and pull requests. The ruff rules live in `backend/pyproject.toml`, and
+ruff is pinned in the dev extra so CI and local runs agree.
 
 ## Operations and metrics
 

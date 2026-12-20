@@ -48,7 +48,7 @@ def test_scripted_planner_requirement_coverage_includes_partial_and_rejected_pla
             def __init__(self):
                 self.calls = 0
 
-            async def generate(self, request):
+            async def generate(self, request, response=response):
                 self.calls += 1
                 assert "preserve existing API" in request.messages[1].content
                 return GenerationResult(model=request.model, content=response)

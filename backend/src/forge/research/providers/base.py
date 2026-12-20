@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from forge.research.models import ResearchQuery, SearchResult
-from forge.research.protocols import SearchProvider
+from forge.research.models import SearchResult
 
 
 class SearchError(Exception):
@@ -77,7 +76,7 @@ def normalize_results(
         try:
             parsed = urlsplit(raw_url.strip())
             hostname = parsed.hostname
-            parsed.port
+            _ = parsed.port  # raises ValueError for an invalid port
         except ValueError:
             continue
         if parsed.scheme not in {"http", "https"} or not hostname or parsed.username or parsed.password:

@@ -1,10 +1,7 @@
-import sqlite3
 from pathlib import Path
 
-import pytest
 
 from forge.intelligence.indexer import RepositoryIndexer
-from forge.intelligence.models import SymbolKind
 from forge.intelligence.store import IndexStore
 
 

@@ -20,7 +20,7 @@ from forge.providers.models import (
     GenerationResult,
     ToolCall,
 )
-from forge.research.models import ResearchQuery, RetrievedDocument, SearchResult
+from forge.research.models import RetrievedDocument, SearchResult
 from forge.research.fetcher import SafeDocumentFetcher
 from forge.research.providers import MockSearchProvider
 from forge.research.service import ResearchService

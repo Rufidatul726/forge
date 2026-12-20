@@ -1,7 +1,6 @@
 import asyncio
 import json
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -9,7 +8,6 @@ from forge.agent import (
     AgentService,
     AgentTaskRequest,
     ExecutionPolicy,
-    ExecutionPolicyConfig,
     load_execution_policy_config,
 )
 from forge.context import (

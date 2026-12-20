@@ -30,7 +30,6 @@ from forge.research import (
     escape_untrusted_content,
     format_evidence_for_prompt,
 )
-from forge.research.providers.base import SearchError
 from forge.agent.research import ResearchDiagnostics, record_report, query_key
 from forge.config import ForgeSettings
 
@@ -411,7 +410,7 @@ async def _handle_inspect_research(args: InspectResearchArgs, ctx: ToolExecution
 
         evidence_text = format_evidence_for_prompt(sources, excerpts)
         return ToolResult(name="inspect_research", ok=report.status.value != "failed", content=f"Status: {report.status.value}\n{evidence_text}")
-    except Exception as error:
+    except Exception:
         return ToolResult(
             name="inspect_research",
             ok=False,

@@ -1,9 +1,7 @@
 import json
 from pathlib import Path
 
-import pytest
 
-from forge.context.workspace import Workspace
 from forge.intelligence.scanner import RepoScanner, detect_language, is_test_file
 
 

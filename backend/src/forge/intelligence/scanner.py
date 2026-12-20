@@ -8,11 +8,11 @@ import re
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import Any
 
 from git import InvalidGitRepositoryError, Repo
+from git.exc import GitError
 
-from forge.context.workspace import Workspace, WorkspacePathError
+from forge.context.workspace import Workspace
 from forge.intelligence.models import (
     GitMetadata,
     ProjectManifest,
@@ -260,14 +260,14 @@ class RepoScanner:
             except (TypeError, ValueError):
                 try:
                     branch = repo.head.commit.hexsha[:7]
-                except Exception:
-                    pass
+                except (ValueError, GitError) as exc:
+                    logger.debug("No branch or commit for git metadata: %s", type(exc).__name__)
 
             commit_sha = None
             try:
                 commit_sha = repo.head.commit.hexsha
-            except Exception:
-                pass
+            except (ValueError, GitError) as exc:
+                logger.debug("No commit for git metadata: %s", type(exc).__name__)
 
             is_dirty = repo.is_dirty(untracked_files=False)
             modified_files: list[str] = []
@@ -276,8 +276,8 @@ class RepoScanner:
                 for item in diff_index:
                     if item.a_path:
                         modified_files.append(item.a_path.replace("\\", "/"))
-            except Exception:
-                pass
+            except (ValueError, GitError) as exc:
+                logger.debug("Could not list modified files for git metadata: %s", type(exc).__name__)
 
             return GitMetadata(
                 branch=branch,

@@ -576,7 +576,7 @@ def test_resume_retries_verification_without_rerunning_provider(tmp_path, monkey
 
 def test_interrupted_verification_is_counted_and_rendered_after_resume(tmp_path, monkeypatch):
     from dataclasses import replace
-    from forge.agent.coding_benchmark import LiveRunStore, render_coding_report, run_live_coding_benchmark
+    from forge.agent.coding_benchmark import render_coding_report, run_live_coding_benchmark
     from forge.providers.models import GenerationResult
     class Provider:
         calls = 0
@@ -1177,7 +1177,7 @@ def test_empty_checkpoint_left_by_a_crash_is_reclaimed_by_a_new_run(tmp_path):
 
 def test_resume_with_container_verification_reclaims_labelled_leftovers(tmp_path, monkeypatch):
     from dataclasses import replace
-    from forge.agent.coding_benchmark import LiveRunStore, run_live_coding_benchmark, verifier_owner_label
+    from forge.agent.coding_benchmark import run_live_coding_benchmark, verifier_owner_label
     from forge.providers.models import GenerationResult
     class Provider:
         async def generate(self, request):

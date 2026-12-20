@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import html
 import re
-from typing import Any
 
 from forge.research.models import Citation, EvidenceExcerpt, ResearchQuery, ResearchSource, has_verified_content
 from forge.research.ranking import extract_keywords
@@ -170,7 +169,7 @@ def extract_evidence_excerpts(
 
     scored_paragraphs.sort(key=lambda item: (-item[0], item[3]))
     excerpts: list[EvidenceExcerpt] = []
-    for rank, (score, p_text, heading, start, end) in enumerate(scored_paragraphs[:max_excerpts], start=1):
+    for score, p_text, heading, start, _end in scored_paragraphs[:max_excerpts]:
         # Bound excerpt text if too long
         exact_text = p_text[:1200]
 

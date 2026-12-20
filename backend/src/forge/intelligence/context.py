@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
 
-from forge.intelligence.retrieval import RetrievedContext, ScoredFileContext
+from forge.intelligence.retrieval import RetrievedContext
 
 logger = logging.getLogger("forge.intelligence.context")
 

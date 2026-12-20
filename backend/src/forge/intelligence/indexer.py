@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 import time
 from pathlib import Path
-from typing import Any
 
 from forge.context.workspace import Workspace
 from forge.intelligence.models import DependencyRecord, ExtractedFileSymbols, ScannedFile
@@ -71,7 +70,7 @@ class RepositoryIndexer:
                     len(inventory.files),
                 )
             else:
-                for rel_path, (f_id, prev_hash, prev_mtime) in existing_files.items():
+                for rel_path in existing_files:
                     if rel_path not in scanned_map:
                         removed_paths.append(rel_path)
 

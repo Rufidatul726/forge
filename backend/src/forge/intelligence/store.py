@@ -13,13 +13,9 @@ from forge.config import forge_directory
 from forge.intelligence.models import (
     DependencyRecord,
     ExtractedFileSymbols,
-    GitMetadata,
-    ImportRecord,
     ReferenceKind,
-    ReferenceRecord,
     ScannedFile,
     SymbolKind,
-    SymbolRecord,
 )
 
 logger = logging.getLogger("forge.intelligence.store")
@@ -288,7 +284,7 @@ class IndexStore:
         repo_id = self.get_repo_id()
         with self._session() as conn:
             # Upsert file record
-            cur = conn.execute(
+            conn.execute(
                 """
                 INSERT INTO files (repo_id, relative_path, language, size_bytes, content_sha256, mtime, is_test, is_deleted)
                 VALUES (?, ?, ?, ?, ?, ?, ?, 0)

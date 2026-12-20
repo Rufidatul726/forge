@@ -1,30 +1,24 @@
 import hashlib
 import json
-import os
 from pathlib import Path
 
 import pytest
 
 from forge.agent import (
-    AgentService,
-    AgentTaskRequest,
     ExecutionPolicy,
     ExecutionPolicyConfig,
     load_execution_policy_config,
 )
 from forge.agent.dispatcher import ToolDispatcher
 from forge.agent.registry import ToolExecutionContext, create_default_registry
-from forge.agent.schemas import RunCommandArgs, WriteFileArgs
 from forge.context import (
     CheckpointManager,
-    FileSnapshot,
-    TaskCheckpoint,
     Workspace,
     WorkspacePathError,
     WorkspacePermissionDeniedError,
 )
 from forge.execution import CommandRunner
-from forge.providers.models import ChatMessage, GenerationResult, ToolCall
+from forge.providers.models import ToolCall
 
 
 # ============================================================================

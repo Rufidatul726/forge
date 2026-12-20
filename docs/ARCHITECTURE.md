@@ -230,6 +230,8 @@ When `session_id` is provided, user turns, completed assistant text, and generat
 Forge is structured for single-tenant or isolated team environments:
 - **Standalone local container**: Docker Compose or single container running both backend and frontend, with the target workspace mounted into `/workspace` and `AGENT_WORKSPACE_ROOT=/workspace`.
 - **Single-tenant container service**: Backend container running behind a TLS reverse proxy (Caddy/Nginx) enforcing HTTPS, with volume-mounted storage for `.forge/sessions.sqlite3`.
+- **Backend image**: runs as uid/gid `10001`, so a mounted workspace must be writable by that user for `.forge/` state. It starts uvicorn from the synced virtual environment and reports health through `GET /api/v1/health` (Docker `HEALTHCHECK`). Snapshot verification runs its own containers as `65534` with the health check disabled.
+- **Frontend image**: nginx sends a Content-Security-Policy allowing only same-origin scripts, styles and images plus API calls to `FORGE_API_ORIGIN` (default `http://127.0.0.1:8000`; set it to the origin of `VITE_API_BASE_URL`), and forbids framing. Base images in both Dockerfiles and `compose.yaml` are pinned by digest.
 - **Secret management**: Secrets (`FORGE_API_KEY`, provider API keys) must be injected via runtime environment variables or container secret managers (e.g., Docker secrets, Kubernetes secrets), never committed in `.env.local` or built into container images.
 - **Rate limiting at edge**: For multi-instance deployments, process-local rate limiting should be complemented by a shared edge rate limiter (e.g. Cloudflare, Nginx `limit_req`, or Redis-backed API gateway).
 

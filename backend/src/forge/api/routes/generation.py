@@ -39,7 +39,7 @@ async def require_generation_api_key(
                 status_code=403,
                 detail=f"Token lacks required {code.replace('insufficient_', '')}",
             ) from exc
-        raise HTTPException(status_code=401)
+        raise HTTPException(status_code=401) from exc
 
 
 require_authentication = require_generation_api_key

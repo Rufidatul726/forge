@@ -5,6 +5,7 @@ not fetch URLs itself: all retrieval remains in :class:`ResearchService`.
 """
 from __future__ import annotations
 
+import logging
 import re
 from datetime import UTC, datetime, timedelta
 from dataclasses import dataclass, field
@@ -15,6 +16,8 @@ from forge.intelligence.context import estimate_tokens
 from forge.research import ResearchQuery, ResearchReport, has_verified_content, escape_metadata_field, escape_untrusted_content
 from forge.research.citations import CitationValidator, CitationValidationError
 from forge.research.ranking import classify_version
+
+logger = logging.getLogger("forge.agent.research")
 
 
 _EXTERNAL_CUES = re.compile(
@@ -287,8 +290,9 @@ async def prepare_research_context(task_text: str, service: Any, settings: Forge
                     if has_verified_content(source) and len(source.extracted_text.strip()) < 200:
                         try:
                             await service.fetch_url(source.original_url, force_refresh=True)
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            # Best effort: research below still runs on the cached copy.
+                            logger.debug("Refreshing an incomplete research source failed: %s", type(exc).__name__)
                         break
             report = await service.research(ResearchQuery(
                 query=query_text, package=package, version=version,

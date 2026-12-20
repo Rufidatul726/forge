@@ -8,7 +8,6 @@ from forge.research.models import ResearchQuery, SearchResult
 from forge.research.providers.base import (
     SearchError,
     SearchRateLimitError,
-    SearchResponseError,
     SearchTimeoutError,
     normalize_results,
     require_json_object,

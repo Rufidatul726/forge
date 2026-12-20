@@ -25,7 +25,6 @@ from forge.agent import (
     AgentService,
     AgentTaskRequest,
     ExecutionPolicy,
-    ExecutionPolicyConfig,
     ImplementationPlan,
     load_execution_policy_config,
 )
@@ -236,7 +235,7 @@ def main(
             console.print(f"[red]Invalid policy:[/] {policy}. Must be one of: plan, normal, autonomous")
             raise typer.BadParameter(
                 f"Invalid policy '{policy}'. Must be one of: plan, normal, autonomous"
-            )
+            ) from None
     elif plan:
         exec_policy = ExecutionPolicy.PLAN
 
@@ -717,7 +716,7 @@ def write_file(
             session_store.get(session_id)
         except SessionNotFoundError:
             console.print("[red]Workspace write was not applied:[/] Session was not found.")
-            raise typer.Exit(code=1)
+            raise typer.Exit(code=1) from None
 
     def request_approval(proposal: WriteProposal) -> bool:
         console.print(
@@ -849,7 +848,7 @@ def diff(workspace: Path = typer.Argument(Path("."), help="Repository to inspect
         repo = Repo(root, search_parent_directories=True)
     except InvalidGitRepositoryError:
         console.print(f"[red]Not a Git repository:[/] {root}")
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1) from None
 
     output = repo.git.diff()
     if output:

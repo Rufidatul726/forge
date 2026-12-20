@@ -5,10 +5,7 @@ import logging
 from forge.config import ForgeSettings
 from forge.research.protocols import SearchProvider
 from forge.research.providers.base import (
-    SearchError,
     SearchProviderNotConfiguredError,
-    SearchRateLimitError,
-    SearchTimeoutError,
 )
 from forge.research.providers.brave import BraveSearchProvider
 from forge.research.providers.mock import MockSearchProvider, UnconfiguredSearchProvider

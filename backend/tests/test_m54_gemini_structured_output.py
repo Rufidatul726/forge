@@ -229,7 +229,7 @@ def test_structured_output_metadata_is_not_part_of_serialized_responses():
 
 
 def test_live_report_counts_structured_output_modes():
-    from forge.agent.coding_benchmark import CodingAttemptRecord, live_evaluation_metrics, load_coding_dataset, render_coding_report
+    from forge.agent.coding_benchmark import CodingAttemptRecord, live_evaluation_metrics, load_coding_dataset
 
     case = next(item for item in load_coding_dataset()["cases"] if item["id"] == "bug_fix")
     base = {"attempt": 1, "category": "success", "provider": "gemini", "model": "m", "elapsed_ms": 1, "retry_count": 0, "success": True}

@@ -115,7 +115,7 @@ class ForgeSettings(BaseSettings):
         value = value.strip().rstrip("/")
         try:
             parsed = urlsplit(value)
-            port = parsed.port
+            _ = parsed.port  # raises ValueError for an invalid port
         except ValueError as exc:
             raise ValueError("SEARXNG_URL must be a valid HTTP(S) base URL") from exc
         if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
@@ -141,7 +141,7 @@ class ForgeSettings(BaseSettings):
         ):
             raise ValueError("OLLAMA_HOST must be an HTTP(S) origin without credentials or a path")
         try:
-            parsed.port
+            _ = parsed.port  # raises ValueError for an invalid port
         except ValueError as exc:
             raise ValueError("OLLAMA_HOST contains an invalid port") from exc
         return value
@@ -239,7 +239,7 @@ class ForgeSettings(BaseSettings):
                 raise ValueError(f"Invalid CORS origin: {origin!r}")
 
             try:
-                parsed.port
+                _ = parsed.port  # raises ValueError for an invalid port
             except ValueError as exc:
                 raise ValueError(f"Invalid CORS origin port: {origin!r}") from exc
 

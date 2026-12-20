@@ -6,7 +6,6 @@ from forge.agent import (
     AgentService,
     AgentTaskRequest,
     ExecutionPolicy,
-    ExecutionPolicyConfig,
 )
 from forge.providers.errors import ProviderTimeoutError
 from forge.providers.models import (
