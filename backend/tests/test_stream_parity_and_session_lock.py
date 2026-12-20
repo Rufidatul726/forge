@@ -240,16 +240,32 @@ def test_concurrent_requests_on_one_session_run_in_order(monkeypatch, tmp_path: 
 
 def test_requests_on_different_sessions_do_not_wait_for_each_other(monkeypatch, tmp_path: Path) -> None:
     (tmp_path / "main.py").write_text("print('hi')\n", encoding="utf-8")
-    provider = RecordingProvider(delay=0.5)
+
+    class OverlapProvider(RecordingProvider):
+        """Require both requests to reach the provider before either completes."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.entered = 0
+            self.both_entered = asyncio.Event()
+
+        async def generate(self, request):
+            self.requests.append(list(request.messages))
+            self.entered += 1
+            if self.entered == 2:
+                self.both_entered.set()
+            await asyncio.wait_for(self.both_entered.wait(), timeout=2)
+            return GenerationResult(model=request.model, content=self._answer(request))
+
+    provider = OverlapProvider()
     monkeypatch.setattr("forge.api.routes.agent.get_provider", lambda name, settings: provider)
     store = SessionStore(tmp_path)
     sessions = [store.create(f"chat {index}").id for index in range(2)]
     app = _app(tmp_path)
 
-    async def both() -> float:
+    async def both() -> list[httpx.Response]:
         async with _client(app) as client:
-            started = time.monotonic()
-            await asyncio.gather(*(
+            return await asyncio.gather(*(
                 _post(client, "/api/v1/agent/tasks", {
                     "model": MODEL,
                     "session_id": session_id,
@@ -257,9 +273,10 @@ def test_requests_on_different_sessions_do_not_wait_for_each_other(monkeypatch, 
                 })
                 for session_id in sessions
             ))
-            return time.monotonic() - started
 
-    assert asyncio.run(both()) < 0.95  # well under two back-to-back 0.5 s calls
+    responses = asyncio.run(both())
+    assert [response.status_code for response in responses] == [200, 200]
+    assert provider.entered == 2
 
 
 def test_session_locks_are_released_after_use(monkeypatch, tmp_path: Path) -> None:
