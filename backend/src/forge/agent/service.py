@@ -12,6 +12,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator
 
+from forge.model_names import validate_model_name
+
 from forge.agent.dispatcher import ToolDispatcher
 from forge.agent.policy import ExecutionPolicy, ExecutionPolicyConfig
 from forge.agent.registry import (
@@ -99,10 +101,9 @@ class AgentTaskRequest(BaseModel):
 
     @field_validator("model")
     @classmethod
-    def model_must_not_be_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("Model name must not be blank")
-        return value.strip()
+    def model_must_be_safe(cls, value: str) -> str:
+        # Clients choose the model per request and Gemini puts it in the URL path.
+        return validate_model_name(value)
 
 
 class AgentToolCall(ToolCall):

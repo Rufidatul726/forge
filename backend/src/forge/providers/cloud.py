@@ -1,6 +1,7 @@
 import json
 from collections.abc import AsyncIterator, Mapping
 from typing import Any
+from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
@@ -129,6 +130,16 @@ class _CloudProvider:
         return b"".join(chunks)
 
 
+def _gemini_model_segment(model: str) -> str:
+    """Encode a model name as exactly one URL path segment.
+
+    Names are validated on input; encoding here means that even an
+    unvalidated name cannot add path segments, a query or a fragment to a
+    request that carries the server's Gemini API key.
+    """
+    return quote(model, safe="")
+
+
 class GeminiProvider(_CloudProvider):
     name = "gemini"
 
@@ -224,7 +235,7 @@ class GeminiProvider(_CloudProvider):
             }}
             try:
                 response = await self._request_json(
-                    "POST", f"/v1beta/models/{request.model}:generateContent",
+                    "POST", f"/v1beta/models/{_gemini_model_segment(request.model)}:generateContent",
                     headers={"x-goog-api-key": self._api_key}, payload=constrained,
                 )
                 structured_output = "enforced"
@@ -238,7 +249,7 @@ class GeminiProvider(_CloudProvider):
         if response is None:
             response = await self._request_json(
                 "POST",
-                f"/v1beta/models/{request.model}:generateContent",
+                f"/v1beta/models/{_gemini_model_segment(request.model)}:generateContent",
                 headers={"x-goog-api-key": self._api_key},
                 payload=payload,
             )
@@ -315,7 +326,7 @@ class GeminiProvider(_CloudProvider):
             ) as client:
                 async with client.stream(
                     "POST",
-                    f"/v1beta/models/{request.model}:streamGenerateContent?alt=sse",
+                    f"/v1beta/models/{_gemini_model_segment(request.model)}:streamGenerateContent?alt=sse",
                     headers={"x-goog-api-key": self._api_key},
                     json=payload,
                 ) as response:

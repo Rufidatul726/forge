@@ -9,6 +9,8 @@ from uuid import uuid4
 from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from forge.model_names import validate_model_name
+
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
 # Owner of sessions and research reports created by the workspace's operator:
@@ -94,12 +96,7 @@ class ForgeSettings(BaseSettings):
     def validate_model_name(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        value = value.strip()
-        if not value or len(value) > 255:
-            raise ValueError("Cloud model name must contain 1-255 characters")
-        if not re.fullmatch(r"~?[A-Za-z0-9][A-Za-z0-9._:/-]*", value):
-            raise ValueError("Cloud model name contains unsupported characters")
-        return value
+        return validate_model_name(value)
 
     @field_validator("searxng_url")
     @classmethod
