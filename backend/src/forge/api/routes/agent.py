@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import field_validator
 
 from forge.agent import AgentService, AgentTaskRequest, AgentTaskResult
+from forge.agent.service import PreparedContext
 from forge.api.errors import ERROR_RESPONSES
 from forge.api.routes.generation import require_generation_api_key
 from forge.config import ForgeSettings, get_settings
@@ -104,11 +105,15 @@ def _persist_exchange(
 ) -> None:
     """Save one user/assistant exchange (blocking; run in a thread).
 
-    The user and assistant turns go in one transaction, so a concurrent
-    request on the same session can never land between them.
+    The complete exchange and outcome go in one transaction, so a concurrent
+    request cannot observe a partial saved generation.
     """
-    store.append_turns(session_id, [*new_messages, ChatMessage(role="assistant", content=assistant_text)])
-    store.append_outcome(session_id, "generation", {"model": model, "done": done})
+    store.append_exchange(
+        session_id,
+        [*new_messages, ChatMessage(role="assistant", content=assistant_text)],
+        "generation",
+        {"model": model, "done": done},
+    )
 
 
 @router.post(
@@ -187,20 +192,6 @@ async def stream_task(
         raise HTTPException(status_code=503)
 
     new_messages = payload.messages
-    context_payload = payload
-    if payload.session_id:
-        try:
-            _, history = await asyncio.to_thread(
-                _load_session_window,
-                settings.agent_workspace_root,
-                payload.session_id,
-                len(new_messages),
-                owner,
-            )
-        except SessionNotFoundError as exc:
-            raise HTTPException(status_code=404) from exc
-        context_payload = payload.model_copy(update={"messages": [*history, *new_messages]})
-
     try:
         service = await asyncio.to_thread(
             AgentService,
@@ -208,16 +199,30 @@ async def stream_task(
             get_provider(settings.default_model, settings),
             settings=settings,
         )
-        # Same context path as /tasks: retrieval keyed on the task text, plus
-        # research when the task needs it.
-        prepared = await service.prepare_context(context_payload)
+        # Keep malformed context paths as normal HTTP validation failures. The
+        # full context must still be prepared later under the session lock.
+        await asyncio.to_thread(service.validate_context_paths, payload.context_paths)
+        if payload.session_id:
+            # Confirm ownership/existence before committing to an SSE response.
+            # History is intentionally loaded again under the lock below.
+            await asyncio.to_thread(
+                _load_session_window,
+                settings.agent_workspace_root,
+                payload.session_id,
+                len(new_messages),
+                owner,
+            )
+    except SessionNotFoundError as exc:
+        raise HTTPException(status_code=404) from exc
     except WorkspaceError as exc:
         raise HTTPException(status_code=422, detail="Workspace context could not be read.") from exc
 
     def error_event(code: str, message: str) -> str:
         return f"event: error\ndata: {json.dumps({'error': {'code': code, 'message': message}})}\n\n"
 
-    async def answer(task: AgentTaskRequest, store: SessionStore | None) -> AsyncIterator[str]:
+    async def answer(
+        task: AgentTaskRequest, store: SessionStore | None, prepared: PreparedContext
+    ) -> AsyncIterator[str]:
         full_content: list[str] = []
         last_model = task.model
         try:
@@ -258,7 +263,12 @@ async def stream_task(
 
     async def event_generator() -> AsyncIterator[str]:
         if payload.session_id is None:
-            async for event in answer(payload, None):
+            try:
+                prepared = await service.prepare_context(payload)
+            except WorkspaceError:
+                yield error_event("workspace_error", "Workspace context could not be read.")
+                return
+            async for event in answer(payload, None, prepared):
                 yield event
             return
         # The lock is taken inside the generator, so it is only ever held
@@ -277,7 +287,14 @@ async def stream_task(
                 yield error_event("not_found", "The session no longer exists.")
                 return
             task = payload.model_copy(update={"messages": [*history, *new_messages]})
-            async for event in answer(task, store):
+            try:
+                # Context selection must use the same history protected by
+                # this lock as the generation request itself.
+                prepared = await service.prepare_context(task)
+            except WorkspaceError:
+                yield error_event("workspace_error", "Workspace context could not be read.")
+                return
+            async for event in answer(task, store, prepared):
                 yield event
 
     return StreamingResponse(

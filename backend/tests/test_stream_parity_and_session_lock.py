@@ -238,6 +238,39 @@ def test_concurrent_requests_on_one_session_run_in_order(monkeypatch, tmp_path: 
     assert [message.content for message in later[1:]] == [content for _, content in turns[:3]]
 
 
+def test_stream_context_is_prepared_after_the_session_lock(monkeypatch, tmp_path: Path) -> None:
+    (tmp_path / "main.py").write_text("print('hi')\n", encoding="utf-8")
+    provider = RecordingProvider(delay=0.1)
+    monkeypatch.setattr("forge.api.routes.agent.get_provider", lambda name, settings: provider)
+    prepared_message_sets: list[list[str]] = []
+    original_prepare_context = AgentService.prepare_context
+
+    async def record_prepared_context(self, task):
+        prepared_message_sets.append([message.content for message in task.messages])
+        return await original_prepare_context(self, task)
+
+    monkeypatch.setattr(AgentService, "prepare_context", record_prepared_context)
+    session_id = SessionStore(tmp_path).create("chat").id
+    app = _app(tmp_path)
+
+    async def both() -> None:
+        async with _client(app) as client:
+            responses = await asyncio.gather(*(
+                _post(client, "/api/v1/agent/tasks/stream", {
+                    "model": MODEL,
+                    "session_id": session_id,
+                    "messages": [{"role": "user", "content": question}],
+                })
+                for question in ("first question", "second question")
+            ))
+        assert [response.status_code for response in responses] == [200, 200]
+
+    asyncio.run(both())
+
+    assert len(prepared_message_sets) == 2
+    assert any(len(messages) > 1 for messages in prepared_message_sets)
+
+
 def test_requests_on_different_sessions_do_not_wait_for_each_other(monkeypatch, tmp_path: Path) -> None:
     (tmp_path / "main.py").write_text("print('hi')\n", encoding="utf-8")
 

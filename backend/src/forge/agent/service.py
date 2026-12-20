@@ -1459,9 +1459,7 @@ class AgentService:
         task_text: str | None = None,
     ) -> BuiltContext:
         """Assemble structured, token-budgeted repository context via ContextRetrievalEngine and TokenBudgetBuilder."""
-        # Validate all explicit context_paths upfront to reject outside paths
-        for p in context_paths:
-            self._workspace._resolve_file(p)
+        self.validate_context_paths(context_paths)
 
         try:
             retrieval = ContextRetrievalEngine(self._workspace.root, workspace=self._workspace)
@@ -1496,6 +1494,15 @@ class AgentService:
 
         builder = TokenBudgetBuilder(max_tokens=max_token_budget)
         return builder.build_context(retrieved)
+
+    def validate_context_paths(self, context_paths: list[str]) -> None:
+        """Validate explicit context files without performing retrieval.
+
+        HTTP streaming performs this inexpensive preflight before opening an
+        SSE response, while actual retrieval remains tied to the session lock.
+        """
+        for path in context_paths:
+            self._workspace._resolve_file(path)
 
     async def _build_context_with_research(
         self, task: AgentTaskRequest

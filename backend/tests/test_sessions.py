@@ -38,6 +38,26 @@ def test_session_store_persists_turns_outcomes_and_safe_deletion(tmp_path):
         store.get(created.id)
 
 
+def test_session_store_persists_an_exchange_and_outcome_together(tmp_path):
+    store = SessionStore(tmp_path)
+    created = store.create("Atomic exchange")
+
+    store.append_exchange(
+        created.id,
+        [
+            ChatMessage(role="user", content="Question"),
+            ChatMessage(role="assistant", content="Answer"),
+        ],
+        "generation",
+        {"model": "test", "done": True},
+    )
+
+    restored = store.get(created.id)
+
+    assert [turn.content for turn in restored.turns] == ["Question", "Answer"]
+    assert [outcome.payload for outcome in restored.outcomes] == [{"model": "test", "done": True}]
+
+
 def test_session_api_and_agent_resume_share_persisted_history(monkeypatch, tmp_path):
     captured_messages = []
 

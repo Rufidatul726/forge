@@ -7,10 +7,15 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock
 from uuid import uuid4
 
 from forge.config import LOCAL_OWNER, forge_directory
 from forge.providers.models import ChatMessage
+
+
+_INITIALIZATION_LOCK = Lock()
+_CURRENT_SCHEMA_VERSION = 2
 
 
 class SessionError(Exception):
@@ -150,6 +155,32 @@ class SessionStore:
             )
             self._touch(connection, session_id, now)
 
+    def append_exchange(
+        self,
+        session_id: str,
+        messages: list[ChatMessage],
+        kind: str,
+        payload: dict[str, object],
+    ) -> None:
+        """Atomically persist a conversation exchange and its outcome."""
+        if not messages:
+            raise ValueError("An exchange must contain at least one message")
+        if not kind or len(kind) > 80:
+            raise ValueError("Outcome kind must contain between 1 and 80 characters")
+        encoded_payload = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+        now = _timestamp()
+        with self._connect() as connection:
+            self._summary(connection, session_id)
+            connection.executemany(
+                "INSERT INTO turns (session_id, role, content, created_at) VALUES (?, ?, ?, ?)",
+                [(session_id, message.role, message.content, now) for message in messages],
+            )
+            connection.execute(
+                "INSERT INTO outcomes (session_id, kind, payload, created_at) VALUES (?, ?, ?, ?)",
+                (session_id, kind, encoded_payload, now),
+            )
+            self._touch(connection, session_id, now)
+
     def delete(self, session_id: str) -> None:
         with self._connect() as connection:
             result = connection.execute(
@@ -160,36 +191,63 @@ class SessionStore:
 
     def _initialize(self) -> None:
         self._database_path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as connection:
-            connection.execute("PRAGMA foreign_keys = ON")
-            connection.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY);
-                CREATE TABLE IF NOT EXISTS sessions (
-                    id TEXT PRIMARY KEY,
-                    owner TEXT NOT NULL DEFAULT 'local',
-                    title TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS turns (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-                    role TEXT NOT NULL,
-                    content TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS outcomes (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-                    kind TEXT NOT NULL,
-                    payload TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-                INSERT OR IGNORE INTO schema_migrations (version) VALUES (1);
-                """
+        if self._schema_is_current():
+            return
+        # Avoid request-path DDL after the first initialization in this
+        # process. Repeat the read-only check inside the lock so concurrent
+        # constructors do not all attempt migrations.
+        with _INITIALIZATION_LOCK:
+            if self._schema_is_current():
+                return
+            with self._connect() as connection:
+                connection.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY);
+                    CREATE TABLE IF NOT EXISTS sessions (
+                        id TEXT PRIMARY KEY,
+                        owner TEXT NOT NULL DEFAULT 'local',
+                        title TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS turns (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                        role TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS outcomes (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                        kind TEXT NOT NULL,
+                        payload TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    );
+                    INSERT OR IGNORE INTO schema_migrations (version) VALUES (1);
+                    """
+                )
+            self._migrate_to_owned_sessions()
+
+    def _schema_is_current(self) -> bool:
+        """Check schema readiness without taking a database write lock."""
+        if not self._database_path.is_file():
+            return False
+        try:
+            connection = sqlite3.connect(
+                f"{self._database_path.resolve().as_uri()}?mode=ro",
+                uri=True,
+                timeout=30.0,
             )
-        self._migrate_to_owned_sessions()
+            try:
+                row = connection.execute(
+                    "SELECT MAX(version) FROM schema_migrations"
+                ).fetchone()
+                return row is not None and row[0] is not None and row[0] >= _CURRENT_SCHEMA_VERSION
+            finally:
+                connection.close()
+        except sqlite3.DatabaseError:
+            return False
 
     def _migrate_to_owned_sessions(self) -> None:
         """Version 2: add per-owner scoping and the indexes its queries need.
@@ -231,10 +289,11 @@ class SessionStore:
         explicit close every call left a file handle open until the garbage
         collector ran.
         """
-        connection = sqlite3.connect(self._database_path)
+        connection = sqlite3.connect(self._database_path, timeout=30.0)
         try:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("PRAGMA busy_timeout = 30000")
             with connection:
                 yield connection
         finally:
