@@ -6,7 +6,7 @@ import httpx
 import jwt
 from jwt import InvalidTokenError
 
-from forge.config import ForgeSettings
+from forge.config import LOCAL_OWNER, ForgeSettings
 
 _JWKS_CACHE: dict[str, tuple[float, jwt.PyJWKSet]] = {}
 _JWKS_TTL_SECONDS = 300
@@ -33,7 +33,13 @@ def clear_jwks_cache() -> None:
 async def authenticate_bearer(
     token: str,
     settings: ForgeSettings,
-) -> None:
+) -> str:
+    """Authenticate a bearer token and return the caller's owner identity.
+
+    The API key identifies the workspace operator (``LOCAL_OWNER``, shared with
+    the CLI). An OIDC token identifies one user as ``oidc:<sub>``. The owner is
+    used to scope sessions and research reports to their creator.
+    """
     if settings.auth_mode == "api_key":
         configured_key = settings.forge_api_key
         if configured_key is None:
@@ -43,7 +49,7 @@ async def authenticate_bearer(
             configured_key.get_secret_value().encode("utf-8"),
         ):
             raise AuthenticationError("invalid_token")
-        return
+        return LOCAL_OWNER
 
     if settings.auth_mode == "api_key_or_oidc":
         configured_key = settings.forge_api_key
@@ -51,20 +57,19 @@ async def authenticate_bearer(
             token.encode("utf-8"),
             configured_key.get_secret_value().encode("utf-8"),
         ):
-            return
+            return LOCAL_OWNER
 
     oidc_error: AuthenticationError | None = None
     if settings.auth_mode in {"oidc", "api_key_or_oidc"}:
         try:
-            await _authenticate_oidc(token, settings)
-            return
+            return await _authenticate_oidc(token, settings)
         except AuthenticationError as exc:
             oidc_error = exc
 
     raise oidc_error or AuthenticationError("invalid_token")
 
 
-async def _authenticate_oidc(token: str, settings: ForgeSettings) -> None:
+async def _authenticate_oidc(token: str, settings: ForgeSettings) -> str:
     if not settings.oidc_issuer or not settings.oidc_audience:
         raise AuthenticationError("oidc_not_configured")
 
@@ -102,6 +107,11 @@ async def _authenticate_oidc(token: str, settings: ForgeSettings) -> None:
     except InvalidTokenError as exc:
         raise AuthenticationError("invalid_token") from exc
 
+    # Records are owned per user, so a token must name its subject.
+    subject = claims.get("sub")
+    if not isinstance(subject, str) or not subject.strip():
+        raise AuthenticationError("invalid_token")
+
     if settings.oidc_required_scope:
         granted: set[str] = set()
         raw_scope = claims.get("scope")
@@ -124,6 +134,7 @@ async def _authenticate_oidc(token: str, settings: ForgeSettings) -> None:
         roles = _extract_roles(claims)
         if settings.oidc_required_role not in roles:
             raise InsufficientRoleError("insufficient_role")
+    return f"oidc:{subject}"
 
 
 def _extract_roles(claims: dict[str, Any]) -> set[str]:

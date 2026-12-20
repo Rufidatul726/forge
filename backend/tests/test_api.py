@@ -659,6 +659,7 @@ def test_oidc_access_token_scope_and_role_authorization(monkeypatch):
     token = jwt.encode(
         {
             "iss": "https://issuer.example",
+            "sub": "user-1",
             "aud": "forge-api",
             "scope": "openid forge.read",
             "realm_access": {"roles": ["forge-user"]},
@@ -674,6 +675,7 @@ def test_oidc_access_token_scope_and_role_authorization(monkeypatch):
     insufficient = jwt.encode(
         {
             "iss": "https://issuer.example",
+            "sub": "user-1",
             "aud": "forge-api",
             "scope": "openid",
             "realm_access": {"roles": ["forge-user"]},
@@ -730,6 +732,7 @@ def test_oidc_generate_endpoint_flow(monkeypatch):
     valid_token = jwt.encode(
         {
             "iss": "https://issuer.example",
+            "sub": "user-1",
             "aud": "forge-api",
             "scope": "openid forge.read",
             "roles": ["forge-admin"],
@@ -753,6 +756,7 @@ def test_oidc_generate_endpoint_flow(monkeypatch):
     expired_token = jwt.encode(
         {
             "iss": "https://issuer.example",
+            "sub": "user-1",
             "aud": "forge-api",
             "scope": "openid forge.read",
             "roles": ["forge-admin"],
@@ -775,6 +779,7 @@ def test_oidc_generate_endpoint_flow(monkeypatch):
     no_scope = jwt.encode(
         {
             "iss": "https://issuer.example",
+            "sub": "user-1",
             "aud": "forge-api",
             "scope": "openid",
             "roles": ["forge-admin"],
@@ -798,6 +803,7 @@ def test_oidc_generate_endpoint_flow(monkeypatch):
     no_role = jwt.encode(
         {
             "iss": "https://issuer.example",
+            "sub": "user-1",
             "aud": "forge-api",
             "scope": "openid forge.read",
             "roles": ["forge-viewer"],
@@ -863,7 +869,7 @@ def test_api_key_or_oidc_mode(monkeypatch):
 
     # OIDC token works
     token = jwt.encode(
-        {"iss": "https://issuer.example", "aud": "forge-api", "exp": 4102444800},
+        {"iss": "https://issuer.example", "sub": "user-1", "aud": "forge-api", "exp": 4102444800},
         private_key,
         algorithm="RS256",
         headers={"kid": "key-1"},
@@ -920,7 +926,7 @@ def test_oidc_key_rotation_and_discovery_failure(monkeypatch):
     )
 
     token_rotated = jwt.encode(
-        {"iss": "https://issuer.example", "aud": "forge-api", "exp": 4102444800},
+        {"iss": "https://issuer.example", "sub": "user-1", "aud": "forge-api", "exp": 4102444800},
         key2,
         algorithm="RS256",
         headers={"kid": "kid-2"},

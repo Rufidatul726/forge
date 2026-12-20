@@ -11,7 +11,7 @@ from typing import Any, Iterator
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
-from forge.config import forge_directory
+from forge.config import LOCAL_OWNER, forge_directory
 from forge.research.models import (
     Citation,
     EvidenceExcerpt,
@@ -314,6 +314,16 @@ def init_store_schema(conn: sqlite3.Connection) -> None:
     ):
         if name not in columns:
             conn.execute(f"ALTER TABLE research_query_sources ADD COLUMN {name} {declaration}")
+    # Per-owner report scoping. Reports written before ownership existed belong
+    # to LOCAL_OWNER, the workspace operator who could already read them all.
+    report_columns = {row[1] for row in conn.execute("PRAGMA table_info(research_reports)")}
+    if "owner" not in report_columns:
+        conn.execute(
+            f"ALTER TABLE research_reports ADD COLUMN owner TEXT NOT NULL DEFAULT '{LOCAL_OWNER}'"
+        )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_research_reports_owner ON research_reports(owner, created_at)"
+    )
 
 
 def init_cache_schema(conn: sqlite3.Connection) -> None:
@@ -406,9 +416,15 @@ def quarantine_and_recover_database(
 
 
 class ResearchStore:
-    """SQLite-backed transactional persistence for research queries, sources, and reports."""
+    """SQLite-backed transactional persistence for research queries, sources, and reports.
 
-    def __init__(self, workspace_root: Path) -> None:
+    Reports are scoped to ``owner``: another owner's report reads as missing.
+    """
+
+    def __init__(self, workspace_root: Path, *, owner: str = LOCAL_OWNER) -> None:
+        if not owner or len(owner) > 512:
+            raise ValueError("Research owner must contain between 1 and 512 characters")
+        self.owner = owner
         self.workspace_root = workspace_root.resolve()
         forge_dir = forge_directory(self.workspace_root)
         forge_dir.mkdir(parents=True, exist_ok=True)
@@ -455,6 +471,12 @@ class ResearchStore:
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE;")
             try:
+                # Never let one owner overwrite another owner's report.
+                existing = conn.execute(
+                    "SELECT owner FROM research_reports WHERE id = ?;", (report.research_id,)
+                ).fetchone()
+                if existing is not None and existing[0] != self.owner:
+                    raise PermissionError("Research report belongs to another owner")
                 # 1. Save Query
                 q = report.query
                 query_id = f"qry_{report.research_id[:12]}"
@@ -540,12 +562,13 @@ class ResearchStore:
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO research_reports
-                    (id, query_id, status, summary, verified_facts, inferences, recommendations,
+                    (id, owner, query_id, status, summary, verified_facts, inferences, recommendations,
                      unverified_assumptions, unresolved_questions, conflicting_sources, warnings, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                     """,
                     (
                         report.research_id,
+                        self.owner,
                         query_id,
                         report.status.value if isinstance(report.status, ResearchStatus) else str(report.status),
                         report.summary,
@@ -625,9 +648,9 @@ class ResearchStore:
                 SELECT id, query_id, status, summary, verified_facts, inferences, recommendations,
                        unverified_assumptions, unresolved_questions, conflicting_sources, warnings, created_at
                 FROM research_reports
-                WHERE id = ?;
+                WHERE id = ? AND owner = ?;
                 """,
-                (report_id,),
+                (report_id, self.owner),
             )
             report_row = cursor.fetchone()
             if not report_row:
@@ -809,11 +832,12 @@ class ResearchStore:
                 FROM research_reports r
                 JOIN research_queries q ON r.query_id = q.id
                 LEFT JOIN citations c ON r.id = c.report_id
+                WHERE r.owner = ?
                 GROUP BY r.id
                 ORDER BY r.created_at DESC
                 LIMIT ?;
                 """,
-                (limit,),
+                (self.owner, limit),
             )
             return [
                 {

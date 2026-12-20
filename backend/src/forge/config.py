@@ -10,6 +10,11 @@ from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
+
+# Owner of sessions and research reports created by the workspace's operator:
+# the local CLI and holders of FORGE_API_KEY. OIDC users get their own
+# "oidc:<sub>" owner and never see these records.
+LOCAL_OWNER = "local"
 _INSTANCE_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_\-\.]{1,64}$")
 
 

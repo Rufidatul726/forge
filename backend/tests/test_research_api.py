@@ -19,8 +19,9 @@ def test_research_api_endpoints(tmp_path: Path, monkeypatch):
     headers = {"Authorization": f"Bearer {'a' * 32}"}
 
     class FakeResearchService:
-        def __init__(self, root, settings=None):
-            pass
+        def __init__(self, root, settings=None, owner=None):
+            # API-key callers act as the workspace's local owner.
+            assert owner == "local"
 
         async def research(self, query: ResearchQuery):
             src = ResearchSource(

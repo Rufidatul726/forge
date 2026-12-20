@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from forge.config import forge_directory
+from forge.config import LOCAL_OWNER, forge_directory
 from forge.providers.models import ChatMessage
 
 
@@ -50,12 +50,20 @@ class Session:
 
 
 class SessionStore:
-    """SQLite-backed sessions scoped to one explicit workspace."""
+    """SQLite-backed sessions scoped to one explicit workspace and one owner.
 
-    def __init__(self, workspace_root: Path) -> None:
+    Every read and write is limited to sessions belonging to ``owner``; another
+    owner's session behaves exactly like a missing one. The CLI and API-key
+    callers share ``LOCAL_OWNER``; each OIDC user has their own owner.
+    """
+
+    def __init__(self, workspace_root: Path, *, owner: str = LOCAL_OWNER) -> None:
+        if not owner or len(owner) > 512:
+            raise ValueError("Session owner must contain between 1 and 512 characters")
         self._workspace_root = workspace_root.expanduser().resolve(strict=True)
         if not self._workspace_root.is_dir():
             raise ValueError("Session workspace root must be a directory")
+        self._owner = owner
         self._database_path = forge_directory(self._workspace_root) / "sessions.sqlite3"
         self._initialize()
 
@@ -67,8 +75,8 @@ class SessionStore:
         now = _timestamp()
         with self._connect() as connection:
             connection.execute(
-                "INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                (session_id, normalized_title, now, now),
+                "INSERT INTO sessions (id, owner, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                (session_id, self._owner, normalized_title, now, now),
             )
         return SessionSummary(session_id, normalized_title, now, now, 0)
 
@@ -82,17 +90,19 @@ class SessionStore:
                        COUNT(turns.id) AS turn_count
                 FROM sessions
                 LEFT JOIN turns ON turns.session_id = sessions.id
+                WHERE sessions.owner = ?
                 GROUP BY sessions.id
                 ORDER BY sessions.updated_at DESC
                 LIMIT ?
                 """,
-                (limit,),
+                (self._owner, limit),
             ).fetchall()
         return [SessionSummary(**dict(row)) for row in rows]
 
     def get(self, session_id: str) -> Session:
         with self._connect() as connection:
             summary = self._summary(connection, session_id)
+            # _summary has verified ownership, so child rows can be read by session id.
             turns = [
                 StoredTurn(**dict(row))
                 for row in connection.execute(
@@ -140,7 +150,9 @@ class SessionStore:
 
     def delete(self, session_id: str) -> None:
         with self._connect() as connection:
-            result = connection.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+            result = connection.execute(
+                "DELETE FROM sessions WHERE id = ? AND owner = ?", (session_id, self._owner)
+            )
             if result.rowcount != 1:
                 raise SessionNotFoundError("Session does not exist")
 
@@ -153,6 +165,7 @@ class SessionStore:
                 CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS sessions (
                     id TEXT PRIMARY KEY,
+                    owner TEXT NOT NULL DEFAULT 'local',
                     title TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
@@ -174,6 +187,39 @@ class SessionStore:
                 INSERT OR IGNORE INTO schema_migrations (version) VALUES (1);
                 """
             )
+        self._migrate_to_owned_sessions()
+
+    def _migrate_to_owned_sessions(self) -> None:
+        """Version 2: add per-owner scoping and the indexes its queries need.
+
+        Sessions created before ownership existed belong to LOCAL_OWNER, the
+        workspace operator who could already see every session.
+        """
+        connection = sqlite3.connect(self._database_path, timeout=30.0, isolation_level=None)
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                columns = {row[1] for row in connection.execute("PRAGMA table_info(sessions)")}
+                if "owner" not in columns:
+                    connection.execute(
+                        "ALTER TABLE sessions ADD COLUMN owner TEXT NOT NULL DEFAULT "
+                        f"'{LOCAL_OWNER}'"
+                    )
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_sessions_owner_updated "
+                    "ON sessions(owner, updated_at)"
+                )
+                connection.execute("CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id)")
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_outcomes_session ON outcomes(session_id)"
+                )
+                connection.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (2)")
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+        finally:
+            connection.close()
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self._database_path)
@@ -181,26 +227,27 @@ class SessionStore:
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
-    @staticmethod
-    def _summary(connection: sqlite3.Connection, session_id: str) -> SessionSummary:
+    def _summary(self, connection: sqlite3.Connection, session_id: str) -> SessionSummary:
         row = connection.execute(
             """
             SELECT sessions.id, sessions.title, sessions.created_at, sessions.updated_at,
                    COUNT(turns.id) AS turn_count
             FROM sessions
             LEFT JOIN turns ON turns.session_id = sessions.id
-            WHERE sessions.id = ?
+            WHERE sessions.id = ? AND sessions.owner = ?
             GROUP BY sessions.id
             """,
-            (session_id,),
+            (session_id, self._owner),
         ).fetchone()
         if row is None:
             raise SessionNotFoundError("Session does not exist")
         return SessionSummary(**dict(row))
 
-    @staticmethod
-    def _touch(connection: sqlite3.Connection, session_id: str, timestamp: str) -> None:
-        connection.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (timestamp, session_id))
+    def _touch(self, connection: sqlite3.Connection, session_id: str, timestamp: str) -> None:
+        connection.execute(
+            "UPDATE sessions SET updated_at = ? WHERE id = ? AND owner = ?",
+            (timestamp, session_id, self._owner),
+        )
 
 
 def _timestamp() -> str:

@@ -40,10 +40,13 @@ def _history_window(stored: list[ChatMessage], new_message_count: int) -> list[C
 
 
 def _load_session_window(
-    workspace_root: Path, session_id: str, new_message_count: int
+    workspace_root: Path, session_id: str, new_message_count: int, owner: str
 ) -> tuple[SessionStore, list[ChatMessage]]:
-    """Open the session store and return the replay window (blocking; run in a thread)."""
-    store = SessionStore(workspace_root)
+    """Open the caller's session and return the replay window (blocking; run in a thread).
+
+    Another owner's session raises SessionNotFoundError, so it is reported as 404.
+    """
+    store = SessionStore(workspace_root, owner=owner)
     saved_session = store.get(session_id)
     history = _history_window(
         [ChatMessage(role=turn.role, content=turn.content) for turn in saved_session.turns],
@@ -75,7 +78,7 @@ def _persist_exchange(
 async def run_task(
     payload: AgentTaskRequest,
     settings: ForgeSettings = Depends(get_settings),
-    _: None = Depends(require_generation_api_key),
+    owner: str = Depends(require_generation_api_key),
 ) -> AgentTaskResult:
     if settings.default_model not in {"ollama", "gemini", "openrouter"}:
         raise HTTPException(status_code=501)
@@ -93,6 +96,7 @@ async def run_task(
                 settings.agent_workspace_root,
                 payload.session_id,
                 len(payload.messages),
+                owner,
             )
             payload = payload.model_copy(update={"messages": [*history, *payload.messages]})
         service = await asyncio.to_thread(
@@ -126,7 +130,7 @@ async def run_task(
 async def stream_task(
     payload: AgentTaskRequest,
     settings: ForgeSettings = Depends(get_settings),
-    _: None = Depends(require_generation_api_key),
+    owner: str = Depends(require_generation_api_key),
 ) -> StreamingResponse:
     if settings.default_model not in {"ollama", "gemini", "openrouter"}:
         raise HTTPException(status_code=501)
@@ -142,6 +146,7 @@ async def stream_task(
                 settings.agent_workspace_root,
                 payload.session_id,
                 len(payload.messages),
+                owner,
             )
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404) from exc

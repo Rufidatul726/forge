@@ -18,7 +18,8 @@ api_key_scheme = HTTPBearer(
 async def require_generation_api_key(
     credentials: HTTPAuthorizationCredentials | None = Depends(api_key_scheme),
     settings: ForgeSettings = Depends(get_settings),
-) -> None:
+) -> str:
+    """Require a valid bearer token and return the caller's owner identity."""
     configured_key = settings.forge_api_key
     if settings.auth_mode == "api_key" and configured_key is None:
         raise HTTPException(status_code=503)
@@ -30,7 +31,7 @@ async def require_generation_api_key(
     if credentials is None:
         raise HTTPException(status_code=401)
     try:
-        await authenticate_bearer(credentials.credentials, settings)
+        return await authenticate_bearer(credentials.credentials, settings)
     except AuthenticationError as exc:
         code = str(exc)
         if code in {"insufficient_scope", "insufficient_role"}:

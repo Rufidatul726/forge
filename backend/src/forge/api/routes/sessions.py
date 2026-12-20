@@ -49,12 +49,13 @@ SessionId = Annotated[str, Field(min_length=32, max_length=32, pattern=r"^[0-9a-
 
 
 def get_session_store(
-    _: None = Depends(require_generation_api_key),
+    owner: str = Depends(require_generation_api_key),
     settings: ForgeSettings = Depends(get_settings),
 ) -> SessionStore:
+    """A session store limited to the authenticated caller's own sessions."""
     if settings.agent_workspace_root is None:
         raise HTTPException(status_code=503)
-    return SessionStore(settings.agent_workspace_root)
+    return SessionStore(settings.agent_workspace_root, owner=owner)
 
 
 @router.post("", response_model=SessionSummaryResponse, responses=ERROR_RESPONSES)

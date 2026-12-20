@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from forge.config import ForgeSettings, get_settings
+from forge.config import LOCAL_OWNER, ForgeSettings, get_settings
 from forge.research.cache import ResearchCache
 from forge.research.citations import (
     CitationValidator,
@@ -48,13 +48,14 @@ class ResearchService:
         cache: ResearchCache | None = None,
         settings: ForgeSettings | None = None,
         refresh_cache: bool = False,
+        owner: str = LOCAL_OWNER,
     ) -> None:
         self.workspace_root = workspace_root.resolve()
         self.settings = settings or get_settings()
         self.refresh_cache = refresh_cache
         self.search_provider = search_provider or get_search_provider(self.settings)
         self.fetcher = fetcher or SafeDocumentFetcher()
-        self.store = store or ResearchStore(self.workspace_root)
+        self.store = store or ResearchStore(self.workspace_root, owner=owner)
         self.cache = cache or ResearchCache(
             self.workspace_root,
             ttl_days=self.settings.research_cache_ttl_days,
