@@ -38,6 +38,7 @@ Backend environment variables:
 | `METRICS_ENABLED` | `true` | Whether Prometheus metrics scraping is enabled at `GET /api/v1/metrics` |
 | `RATE_LIMIT_REQUESTS` | `60` | Maximum requests from one direct client in each rate-limit window for authenticated generation, task, and session routes |
 | `RATE_LIMIT_WINDOW_SECONDS` | `60` | Positive length of the process-local rate-limit window in seconds |
+| `TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDR ranges of reverse proxies whose `X-Forwarded-For` header identifies the client for rate limiting; empty uses the direct address |
 | `BRAVE_SEARCH_API_KEY` | empty | API key for the official Brave Search REST adapter (free tier 2,000 queries/month) |
 | `TAVILY_API_KEY` | empty | API key for the Tavily Search API adapter (free tier 1,000 queries/month) |
 | `SEARXNG_URL` | empty | Base URL of a separately deployed, self-hosted SearXNG instance (no API key required) |
@@ -46,6 +47,8 @@ Backend environment variables:
 | `RESEARCH_MAX_CACHE_DOCUMENTS` | `500` | Maximum number of documents retained in `.forge/research.sqlite3` |
 | `RESEARCH_MAX_CACHE_BYTES` | `52428800` | Maximum byte capacity (default 50 MiB) for the research cache before eviction |
 | `RESEARCH_SEARCH_TIMEOUT_SECONDS` | `10` | Bound for a provider search request (greater than 0 and at most 60) |
+| `RESEARCH_TOTAL_TIMEOUT_SECONDS` | `60` | Overall limit on one research request, search and all fetches (greater than 0 and at most 600); sources still loading are recorded as timed out |
+| `RESEARCH_MAX_CONCURRENT_FETCHES` | `4` | Documents fetched at once during research (1 to 10) |
 
 Frontend environment variables:
 

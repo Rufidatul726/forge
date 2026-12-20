@@ -40,6 +40,11 @@ class ForgeSettings(BaseSettings):
     research_max_cache_documents: int = 500
     research_max_cache_bytes: int = 50 * 1024 * 1024
     research_search_timeout_seconds: float = 10.0
+    # Overall limit on one research request (search plus every fetch), and how
+    # many documents are fetched at once. Per-read HTTP timeouts alone let a
+    # slow source hold a request for a long time.
+    research_total_timeout_seconds: float = 60.0
+    research_max_concurrent_fetches: int = 4
     # Agent-side limits are deliberately independent from fetcher security
     # limits. They bound how much external material can influence one task.
     agent_research_max_calls: int = 2
@@ -65,6 +70,10 @@ class ForgeSettings(BaseSettings):
     metrics_enabled: bool = True
     rate_limit_requests: int = 60
     rate_limit_window_seconds: int = 60
+    # Comma-separated IPs or CIDR ranges of reverse proxies whose
+    # X-Forwarded-For header is believed when identifying clients for rate
+    # limiting. Empty: always use the connecting address.
+    trusted_proxies: str = ""
 
     model_config = SettingsConfigDict(
         env_file=_BACKEND_ROOT / ".env.local",
@@ -137,6 +146,26 @@ class ForgeSettings(BaseSettings):
             raise ValueError("OLLAMA_HOST contains an invalid port") from exc
         return value
 
+    @field_validator("trusted_proxies")
+    @classmethod
+    def validate_trusted_proxies(cls, value: str) -> str:
+        for entry in (item.strip() for item in value.split(",")):
+            if not entry:
+                continue
+            try:
+                ipaddress.ip_network(entry, strict=False)
+            except ValueError as exc:
+                raise ValueError(f"Invalid TRUSTED_PROXIES entry: {entry!r}") from exc
+        return value
+
+    @property
+    def trusted_proxy_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        return tuple(
+            ipaddress.ip_network(entry, strict=False)
+            for entry in (item.strip() for item in self.trusted_proxies.split(","))
+            if entry
+        )
+
     @model_validator(mode="after")
     def validate_cors_origins(self) -> "ForgeSettings":
         if self.instance_id:
@@ -151,6 +180,10 @@ class ForgeSettings(BaseSettings):
             raise ValueError("RATE_LIMIT_WINDOW_SECONDS must be at least 1")
         if not 0 < self.research_search_timeout_seconds <= 60:
             raise ValueError("RESEARCH_SEARCH_TIMEOUT_SECONDS must be between 0 and 60")
+        if not 0 < self.research_total_timeout_seconds <= 600:
+            raise ValueError("RESEARCH_TOTAL_TIMEOUT_SECONDS must be between 0 and 600")
+        if not 1 <= self.research_max_concurrent_fetches <= 10:
+            raise ValueError("RESEARCH_MAX_CONCURRENT_FETCHES must be between 1 and 10")
         if not 0 < self.ollama_timeout_seconds <= 300:
             raise ValueError("OLLAMA_TIMEOUT_SECONDS must be between 0 and 300")
         if not 0 <= self.agent_research_max_calls <= 5:

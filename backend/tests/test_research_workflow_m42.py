@@ -5,7 +5,7 @@ import pytest
 
 from forge.research.models import ResearchQuery, ResearchStatus, RetrievedDocument, SearchResult
 from forge.research.providers.mock import MockSearchProvider
-from forge.research.service import ResearchService
+from forge.research.service import ResearchService, ResearchUnavailableError
 
 
 @pytest.mark.anyio
@@ -38,8 +38,10 @@ async def test_search_failure_is_saved_without_exception_details(tmp_path: Path)
             raise RuntimeError("secret diagnostic")
 
     service = ResearchService(tmp_path, search_provider=BrokenProvider())
-    with pytest.raises(RuntimeError):
+    with pytest.raises(ResearchUnavailableError) as raised:
         await service.research(ResearchQuery(query="keyword"))
+    # Clients get a fixed public message; the cause stays server-side.
+    assert "secret diagnostic" not in str(raised.value)
     records = service.list_reports()
     assert len(records) == 1
     report = service.get_report(records[0]["research_id"])

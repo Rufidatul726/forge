@@ -10,6 +10,16 @@ from forge.config import LOCAL_OWNER, ForgeSettings
 
 _JWKS_CACHE: dict[str, tuple[float, jwt.PyJWKSet]] = {}
 _JWKS_TTL_SECONDS = 300
+# The discovery document rarely changes; cache it rather than fetching it on
+# every authenticated request.
+_DISCOVERY_CACHE: dict[str, tuple[float, str]] = {}
+_DISCOVERY_TTL_SECONDS = 3600
+# A token with an unknown key ID forces a key-set refresh (to pick up key
+# rotation). Anyone can mint such a token, so allow at most one forced refresh
+# per key set in this interval.
+_FORCED_REFRESH_MIN_INTERVAL_SECONDS = 30
+# Claims every accepted token must carry. Without "exp" a token never expires.
+_REQUIRED_CLAIMS = ["exp", "iss", "aud", "sub"]
 
 
 class AuthenticationError(Exception):
@@ -28,6 +38,7 @@ class InsufficientRoleError(AuthenticationError):
 
 def clear_jwks_cache() -> None:
     _JWKS_CACHE.clear()
+    _DISCOVERY_CACHE.clear()
 
 
 async def authenticate_bearer(
@@ -103,6 +114,7 @@ async def _authenticate_oidc(token: str, settings: ForgeSettings) -> str:
             algorithms=["RS256", "RS384", "RS512", "ES256", "ES384", "ES512"],
             audience=settings.oidc_audience,
             issuer=settings.oidc_issuer,
+            options={"require": _REQUIRED_CLAIMS},
         )
     except InvalidTokenError as exc:
         raise AuthenticationError("invalid_token") from exc
@@ -167,24 +179,14 @@ async def _get_jwks(settings: ForgeSettings, *, force_refresh: bool = False) -> 
     if not settings.oidc_issuer:
         raise AuthenticationError("oidc_not_configured")
 
-    jwks_url = settings.oidc_jwks_url
-    if jwks_url is None:
-        discovery_url = f"{settings.oidc_issuer.rstrip('/')}/.well-known/openid-configuration"
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            try:
-                response = await client.get(discovery_url)
-                response.raise_for_status()
-                document = response.json()
-            except (httpx.HTTPError, ValueError) as exc:
-                raise AuthenticationError("oidc_discovery_failed") from exc
-        jwks_url = document.get("jwks_uri")
-        if not isinstance(jwks_url, str):
-            raise AuthenticationError("oidc_discovery_failed")
+    jwks_url = settings.oidc_jwks_url or await _discover_jwks_url(settings.oidc_issuer)
 
     now = time.monotonic()
     cached = _JWKS_CACHE.get(jwks_url)
-    if not force_refresh and cached is not None and now - cached[0] < _JWKS_TTL_SECONDS:
-        return cached[1]
+    if cached is not None:
+        age = now - cached[0]
+        if age < _JWKS_TTL_SECONDS and (not force_refresh or age < _FORCED_REFRESH_MIN_INTERVAL_SECONDS):
+            return cached[1]
 
     async with httpx.AsyncClient(timeout=10.0) as client:
         try:
@@ -199,3 +201,24 @@ async def _get_jwks(settings: ForgeSettings, *, force_refresh: bool = False) -> 
         raise AuthenticationError("oidc_discovery_failed") from exc
     _JWKS_CACHE[jwks_url] = (now, jwks)
     return jwks
+
+
+async def _discover_jwks_url(issuer: str) -> str:
+    """Return the issuer's ``jwks_uri``, cached for ``_DISCOVERY_TTL_SECONDS``."""
+    now = time.monotonic()
+    cached = _DISCOVERY_CACHE.get(issuer)
+    if cached is not None and now - cached[0] < _DISCOVERY_TTL_SECONDS:
+        return cached[1]
+    discovery_url = f"{issuer.rstrip('/')}/.well-known/openid-configuration"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        try:
+            response = await client.get(discovery_url)
+            response.raise_for_status()
+            document = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise AuthenticationError("oidc_discovery_failed") from exc
+    jwks_url = document.get("jwks_uri") if isinstance(document, dict) else None
+    if not isinstance(jwks_url, str):
+        raise AuthenticationError("oidc_discovery_failed")
+    _DISCOVERY_CACHE[issuer] = (now, jwks_url)
+    return jwks_url

@@ -30,11 +30,9 @@ async def create_research(
 
     # Opening the research stores touches SQLite; keep it off the event loop.
     service = await asyncio.to_thread(ResearchService, workspace_root, settings=settings, owner=owner)
-    try:
-        report = await service.research(query)
-        return report
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+    # Upstream failures raise ResearchError (502/503/504, see api.errors);
+    # anything else is an internal error whose details are not sent to clients.
+    return await service.research(query)
 
 
 @router.get(

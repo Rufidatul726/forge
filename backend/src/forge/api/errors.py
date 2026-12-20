@@ -12,6 +12,7 @@ from forge.providers.errors import (
     ProviderTimeoutError,
     ProviderUnavailableError,
 )
+from forge.research.service import ResearchError
 
 logger = logging.getLogger("forge.api")
 
@@ -105,6 +106,10 @@ async def handle_provider_error(request: Request, exc: ProviderError) -> JSONRes
         exc.code,
         exc.public_message,
     )
+
+
+async def handle_research_error(request: Request, exc: ResearchError) -> JSONResponse:
+    return _error_response(_request_id(request), exc.status_code, exc.code, exc.public_message)
 
 
 async def handle_validation_error(

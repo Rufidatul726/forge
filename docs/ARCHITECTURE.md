@@ -335,7 +335,7 @@ Provider-neutral web search interface (`SearchProvider` protocol):
 - `INSTANCE_ID` configures the unique node identifier (1-64 alphanumeric, hyphens, underscores, dots) for distributed clusters, auto-generated if omitted.
 - `LOG_FORMAT` selects `text` (default) or `json` for machine-parseable structured logging.
 - `METRICS_ENABLED` enables or disables Prometheus metrics scraping at `/api/v1/metrics`.
-- `RATE_LIMIT_REQUESTS` and `RATE_LIMIT_WINDOW_SECONDS` configure a process-local sliding-window limit for authenticated generation, task, and session routes. It uses the direct client address and intentionally ignores forwarded-address headers; production deployments with multiple instances require an equivalent shared edge limit.
+- `RATE_LIMIT_REQUESTS` and `RATE_LIMIT_WINDOW_SECONDS` configure a process-local sliding-window limit for authenticated generation, task, and session routes. It uses the direct client address unless that address is listed in `TRUSTED_PROXIES`; then the client is the right-most `X-Forwarded-For` entry that is not itself a trusted proxy. Clients idle for a full window are forgotten. Limits are per process, so deployments with multiple workers or instances require an equivalent shared edge limit.
 - The API allows GET and POST plus the Authorization header and does not enable credentialed CORS.
 - The UI displays backend connection failures; it does not treat an unavailable API as a successful response.
 - Workspace writes and CLI commands require explicit approval; neither capability is exposed through the HTTP API. The agent task route is read-only, and generation is separately protected by the API key.

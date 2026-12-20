@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from forge.api.errors import (
     handle_http_error,
     handle_provider_error,
+    handle_research_error,
     handle_unexpected_error,
     handle_validation_error,
 )
@@ -24,8 +25,9 @@ from forge.api.observability import (
 )
 from forge.api.routes import agent, generation, health, metrics, providers, research, sessions
 from forge.config import ForgeSettings, get_settings
-from forge.api.rate_limit import SlidingWindowRateLimiter
+from forge.api.rate_limit import SlidingWindowRateLimiter, client_address
 from forge.providers.errors import ProviderError
+from forge.research.service import ResearchError
 
 
 def create_app(settings: ForgeSettings | None = None) -> FastAPI:
@@ -48,6 +50,7 @@ def create_app(settings: ForgeSettings | None = None) -> FastAPI:
         active_settings.rate_limit_requests,
         active_settings.rate_limit_window_seconds,
     )
+    trusted_proxies = active_settings.trusted_proxy_networks
     metrics_registry = get_metrics_registry()
     instance_id = active_settings.instance_id or "unknown"
 
@@ -102,7 +105,11 @@ def create_app(settings: ForgeSettings | None = None) -> FastAPI:
                 "/api/v1/research",
             } or request.url.path.startswith("/api/v1/sessions/") or request.url.path.startswith("/api/v1/research/")
             if request.method != "OPTIONS" and protected_path:
-                client_id = request.client.host if request.client else "unknown"
+                client_id = client_address(
+                    request.client.host if request.client else None,
+                    request.headers.getlist("x-forwarded-for"),
+                    trusted_proxies,
+                )
                 allowed, retry_after = rate_limiter.check(client_id)
                 if not allowed:
                     headers = {
@@ -197,6 +204,7 @@ def create_app(settings: ForgeSettings | None = None) -> FastAPI:
     application.add_exception_handler(StarletteHTTPException, handle_http_error)
     application.add_exception_handler(RequestValidationError, handle_validation_error)
     application.add_exception_handler(ProviderError, handle_provider_error)
+    application.add_exception_handler(ResearchError, handle_research_error)
     application.add_exception_handler(Exception, handle_unexpected_error)
 
     application.include_router(generation.router, prefix="/api/v1")

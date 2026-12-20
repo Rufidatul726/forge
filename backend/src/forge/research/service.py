@@ -35,6 +35,29 @@ from forge.research.storage import ResearchStore, sanitize_url_credentials
 logger = logging.getLogger("forge.research.service")
 
 
+class ResearchError(Exception):
+    """A research request failed upstream; carries a public message and HTTP status."""
+
+    status_code = 502
+    code = "research_failed"
+    public_message = "Research could not be completed."
+
+    def __init__(self) -> None:
+        super().__init__(self.public_message)
+
+
+class ResearchUnavailableError(ResearchError):
+    status_code = 503
+    code = "research_unavailable"
+    public_message = "The search provider is unavailable."
+
+
+class ResearchTimeoutError(ResearchError):
+    status_code = 504
+    code = "research_timeout"
+    public_message = "Research did not finish within its time limit."
+
+
 class ResearchService:
     """Unified coordinator for web search, secure document retrieval, caching, and evidence grounding."""
 
@@ -109,14 +132,23 @@ class ResearchService:
         report = ResearchReport(query=query, status=ResearchStatus.RETRIEVING)
         started = time.monotonic()
 
+        deadline = started + self.settings.research_total_timeout_seconds
+
         # 1. Search external provider
         try:
-            search_results = await self.search_provider.search(query)
-        except Exception:
-            report.status = ResearchStatus.FAILED
-            report.warnings.append("Search provider request failed.")
-            await asyncio.to_thread(self.store.save_report, report)
+            search_results = await asyncio.wait_for(
+                self.search_provider.search(query), timeout=self.settings.research_total_timeout_seconds
+            )
+        except asyncio.CancelledError:
             raise
+        except Exception as exc:
+            timed_out = isinstance(exc, TimeoutError)
+            report.status = ResearchStatus.FAILED
+            report.warnings.append(
+                "Search did not finish within the research time limit." if timed_out else "Search provider request failed."
+            )
+            await asyncio.to_thread(self.store.save_report, report)
+            raise (ResearchTimeoutError() if timed_out else ResearchUnavailableError()) from exc
 
         report.raw_result_count = len(search_results)
         report.selected_result_count = min(len(search_results), query.limit)
@@ -130,90 +162,41 @@ class ResearchService:
 
         logger.info("Research provider=%s returned %d results in %.2fs", self.search_provider.name, len(search_results), time.monotonic() - started)
 
-        # 2. Retrieve documents for search hits
+        # 2. Retrieve documents for search hits: a few at a time, all within
+        # the overall deadline. Results keep search order whatever finishes first.
+        selected = list(enumerate(search_results[:query.limit], start=1))
+        limiter = asyncio.Semaphore(self.settings.research_max_concurrent_fetches)
+
+        async def retrieve(rank_idx: int, item: Any) -> tuple[ResearchSource, str | None]:
+            async with limiter:
+                return await self._retrieve_source(f"src_{rank_idx}", item)
+
+        tasks = [asyncio.create_task(retrieve(rank_idx, item)) for rank_idx, item in selected]
+        try:
+            if tasks:
+                await asyncio.wait(tasks, timeout=max(0.0, deadline - time.monotonic()))
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+
         raw_sources: list[ResearchSource] = []
-        for rank_idx, item in enumerate(search_results[:query.limit], start=1):
-            # This identity is assigned before ranking and deliberately survives sorting.
-            source_id = f"src_{rank_idx}"
-            try:
-                doc = await self.fetch_url(item.url)
-                if not doc.extracted_text.strip():
-                    report.warnings.append(f"{source_id} ({doc.domain or item.domain}): extraction failed (no extractable text).")
-                    raw_sources.append(ResearchSource(
-                        source_id=source_id, canonical_url=sanitize_url_credentials(doc.canonical_url), original_url=sanitize_url_credentials(doc.original_url),
-                        page_title=doc.title or item.title, domain=doc.domain or item.domain,
-                        retrieval_timestamp=doc.retrieval_timestamp, content_type=doc.content_type,
-                        extracted_text="", content_hash="", retrieval_status="extraction_failed", evidence_basis="metadata_only",
-                        search_rank=item.rank, source_type=item.source_type,
-                        retrieval_failure_category=RetrievalFailureCategory.EXTRACTION_FAILURE,
-                    ))
-                    continue
-                raw_sources.append(
-                    ResearchSource(
-                        source_id=source_id,
-                        canonical_url=sanitize_url_credentials(doc.canonical_url),
-                        original_url=sanitize_url_credentials(doc.original_url),
-                        page_title=doc.title or item.title,
-                        domain=doc.domain or item.domain,
-                        publication_or_modification_date=doc.publication_date or doc.modification_date,
-                        retrieval_timestamp=doc.retrieval_timestamp,
-                        content_type=doc.content_type,
-                        extracted_text=doc.extracted_text,
-                        content_hash=doc.content_hash,
-                        retrieval_status="success",
-                        retrieval_origin=doc.retrieval_origin,
-                        search_rank=item.rank,
-                        source_type=item.source_type,
-                        extraction_warnings=doc.extraction_warnings,
-                    )
+        for (rank_idx, item), task in zip(selected, tasks, strict=True):
+            if task.cancelled():
+                source, warning = self._failed_source(
+                    f"src_{rank_idx}",
+                    item,
+                    RetrievalFailureCategory.TIMEOUT,
+                    "Retrieval stopped at the overall research time limit.",
+                    diagnostic="timeout",
                 )
-            except asyncio.CancelledError:
-                raise
-            except FetcherError as exc:
-                logger.warning(
-                    "Failed retrieving %s (%s): %s",
-                    source_id,
-                    item.domain or urlsplit(item.url).netloc.lower(),
-                    exc.category.value,
-                )
-                public_error = exc.public_message
-                domain = item.domain or urlsplit(item.url).netloc.lower()
-                diagnostic = exc.category.value
-                if exc.http_status is not None:
-                    diagnostic += f"; HTTP {exc.http_status}"
-                report.warnings.append(f"{source_id} ({domain}): {public_error} [{diagnostic}].")
-                # Keep a failed source record without treating snippets as evidence.
-                raw_sources.append(
-                    ResearchSource(
-                        source_id=source_id,
-                        canonical_url=sanitize_url_credentials(item.url),
-                        original_url=sanitize_url_credentials(item.url),
-                        page_title=item.title,
-                        domain=domain,
-                        retrieval_timestamp=datetime.now(UTC).isoformat(),
-                        content_type="text/plain",
-                        extracted_text="",
-                        content_hash="",
-                        retrieval_status="failed", evidence_basis="metadata_only",
-                        retrieval_http_status=exc.http_status,
-                        retrieval_failure_category=exc.category,
-                        search_rank=item.rank,
-                        source_type=item.source_type,
-                        extraction_warnings=[public_error],
-                    )
-                )
-            except Exception:
-                logger.warning("Failed retrieving %s", source_id)
-                domain = item.domain or urlsplit(item.url).netloc.lower()
-                public_error = "Document retrieval failed."
-                report.warnings.append(f"{source_id} ({domain}): {public_error} [request_failure].")
-                raw_sources.append(ResearchSource(
-                    source_id=source_id, canonical_url=sanitize_url_credentials(item.url), original_url=sanitize_url_credentials(item.url),
-                    page_title=item.title, domain=domain, retrieval_timestamp=datetime.now(UTC).isoformat(),
-                    content_type="text/plain", extracted_text="", content_hash="", retrieval_status="failed", evidence_basis="metadata_only",
-                    retrieval_failure_category=RetrievalFailureCategory.REQUEST_FAILURE,
-                    search_rank=item.rank, source_type=item.source_type, extraction_warnings=[public_error],
-                ))
+            else:
+                source, warning = task.result()
+            raw_sources.append(source)
+            if warning:
+                report.warnings.append(warning)
 
         # 3. Deduplicate and Rank
         ranked_sources = rank_and_deduplicate_sources(raw_sources, query)
@@ -268,6 +251,85 @@ class ResearchService:
         await asyncio.to_thread(self.store.save_report, report)
         logger.info("Research provider=%s retrieved=%d failed=%d duration=%.2fs", self.search_provider.name, successful_retrievals, len(raw_sources) - successful_retrievals, time.monotonic() - started)
         return report
+
+    async def _retrieve_source(self, source_id: str, item: Any) -> tuple[ResearchSource, str | None]:
+        """Fetch one search hit; return its source record and any public warning."""
+        domain = item.domain or urlsplit(item.url).netloc.lower()
+        try:
+            doc = await self.fetch_url(item.url)
+        except asyncio.CancelledError:
+            raise
+        except FetcherError as exc:
+            logger.warning("Failed retrieving %s (%s): %s", source_id, domain, exc.category.value)
+            diagnostic = exc.category.value
+            if exc.http_status is not None:
+                diagnostic += f"; HTTP {exc.http_status}"
+            # Keep a failed source record without treating snippets as evidence.
+            return self._failed_source(
+                source_id, item, exc.category, exc.public_message, diagnostic=diagnostic, http_status=exc.http_status
+            )
+        except Exception:
+            logger.warning("Failed retrieving %s", source_id)
+            return self._failed_source(
+                source_id, item, RetrievalFailureCategory.REQUEST_FAILURE, "Document retrieval failed.", diagnostic="request_failure"
+            )
+        if not doc.extracted_text.strip():
+            return ResearchSource(
+                source_id=source_id, canonical_url=sanitize_url_credentials(doc.canonical_url), original_url=sanitize_url_credentials(doc.original_url),
+                page_title=doc.title or item.title, domain=doc.domain or item.domain,
+                retrieval_timestamp=doc.retrieval_timestamp, content_type=doc.content_type,
+                extracted_text="", content_hash="", retrieval_status="extraction_failed", evidence_basis="metadata_only",
+                search_rank=item.rank, source_type=item.source_type,
+                retrieval_failure_category=RetrievalFailureCategory.EXTRACTION_FAILURE,
+            ), f"{source_id} ({doc.domain or item.domain}): extraction failed (no extractable text)."
+        return ResearchSource(
+            source_id=source_id,
+            canonical_url=sanitize_url_credentials(doc.canonical_url),
+            original_url=sanitize_url_credentials(doc.original_url),
+            page_title=doc.title or item.title,
+            domain=doc.domain or item.domain,
+            publication_or_modification_date=doc.publication_date or doc.modification_date,
+            retrieval_timestamp=doc.retrieval_timestamp,
+            content_type=doc.content_type,
+            extracted_text=doc.extracted_text,
+            content_hash=doc.content_hash,
+            retrieval_status="success",
+            retrieval_origin=doc.retrieval_origin,
+            search_rank=item.rank,
+            source_type=item.source_type,
+            extraction_warnings=doc.extraction_warnings,
+        ), None
+
+    @staticmethod
+    def _failed_source(
+        source_id: str,
+        item: Any,
+        category: RetrievalFailureCategory,
+        public_error: str,
+        *,
+        diagnostic: str,
+        http_status: int | None = None,
+    ) -> tuple[ResearchSource, str]:
+        domain = item.domain or urlsplit(item.url).netloc.lower()
+        source = ResearchSource(
+            source_id=source_id,
+            canonical_url=sanitize_url_credentials(item.url),
+            original_url=sanitize_url_credentials(item.url),
+            page_title=item.title,
+            domain=domain,
+            retrieval_timestamp=datetime.now(UTC).isoformat(),
+            content_type="text/plain",
+            extracted_text="",
+            content_hash="",
+            retrieval_status="failed",
+            evidence_basis="metadata_only",
+            retrieval_http_status=http_status,
+            retrieval_failure_category=category,
+            search_rank=item.rank,
+            source_type=item.source_type,
+            extraction_warnings=[public_error],
+        )
+        return source, f"{source_id} ({domain}): {public_error} [{diagnostic}]."
 
     def _synthesize_report_findings(self, report: ResearchReport) -> None:
         """Derive structured verified facts, inferences, and conflicting sources."""
