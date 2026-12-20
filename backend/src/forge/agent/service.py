@@ -7,7 +7,7 @@ from datetime import datetime
 from difflib import get_close_matches
 from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator
@@ -56,6 +56,10 @@ MAX_AGENT_STEPS = 8
 MAX_COMMAND_ATTEMPTS = 8
 MAX_IDENTICAL_COMMAND_ATTEMPTS = 2
 MAX_PLAN_NUDGES = 2
+# Overall limit on one streamed answer when the service has no provider time
+# budget of its own. Provider HTTP timeouts apply per read, so a stream that
+# keeps trickling text would otherwise never end.
+DEFAULT_STREAM_BUDGET_SECONDS = 300.0
 PLAN_INCOMPLETE_NOTICE = (
     "Forge: the approved plan is not complete. Planned steps or planned "
     "verification did not finish, so this task is not verified as done "
@@ -89,6 +93,14 @@ def _whitespace_only_change(path: str, before: str | None, after: str) -> bool:
             return False
     significant = lambda text: [line.rstrip() for line in text.splitlines() if line.strip()]
     return significant(before) == significant(after)
+
+
+class PreparedContext(NamedTuple):
+    """Context for one read-only task: what was selected, the prompt text, and research state."""
+
+    built: BuiltContext
+    text: str
+    research: ResearchDiagnostics
 
 
 class AgentTaskRequest(BaseModel):
@@ -1088,9 +1100,10 @@ class AgentService:
             approved_plan=approved_plan,
         )
 
-    async def run(self, task: AgentTaskRequest) -> AgentTaskResult:
-        built_context, context, research_diagnostics = await self._build_context_with_research(task)
-        system_message = ChatMessage(
+    @staticmethod
+    def _read_only_system_message(context: str) -> ChatMessage:
+        """The system prompt shared by the streaming and non-streaming read-only paths."""
+        return ChatMessage(
             role="system",
             content=(
                 "You are Forge, a read-only repository assistant. Answer using the supplied "
@@ -1101,6 +1114,19 @@ class AgentService:
                 f"{context}"
             ),
         )
+
+    async def prepare_context(self, task: AgentTaskRequest) -> PreparedContext:
+        """Build repository context (and research, when the task needs it) for one task.
+
+        Both the streaming and non-streaming endpoints use this, so the same
+        task text drives retrieval whichever one the client calls.
+        """
+        built_context, context, research_diagnostics = await self._build_context_with_research(task)
+        return PreparedContext(built_context, context, research_diagnostics)
+
+    async def run(self, task: AgentTaskRequest) -> AgentTaskResult:
+        built_context, context, research_diagnostics = await self.prepare_context(task)
+        system_message = self._read_only_system_message(context)
         generation = await self._generate_with_retry(
             GenerationRequest(
                 model=task.model,
@@ -1124,30 +1150,85 @@ class AgentService:
         )
 
     async def stream(
-        self, task: AgentTaskRequest, *, context: str | None = None
+        self, task: AgentTaskRequest, *, prepared: PreparedContext | None = None
     ) -> AsyncIterator[GenerationChunk]:
-        if context is None:
-            _, context, _ = await self._build_context_with_research(task)
-        system_message = ChatMessage(
-            role="system",
-            content=(
-                "You are Forge, a read-only repository assistant. Answer using the supplied "
-                "workspace context when relevant. Do not claim to have modified files, run "
-                "commands, or inspected files that are not included in the context.\n\n"
-                f"{context}"
-            ),
-        )
+        """Stream a read-only answer built from the same context as run().
+
+        An answer that draws on external research is generated whole and
+        passed through the same citation and path checks as run() before any
+        of it is sent: a streamed answer cannot be withdrawn once shown. A
+        plain answer streams live, retries transient failures until the first
+        chunk arrives, and stops at an overall deadline.
+        """
+        if prepared is None:
+            prepared = await self.prepare_context(task)
+        built_context, context, research_diagnostics = prepared
+        system_message = self._read_only_system_message(context)
         request = GenerationRequest(
             model=task.model,
             messages=[system_message, *task.messages],
             max_tokens=task.max_tokens,
         )
-        if hasattr(self._provider, "stream_generate"):
-            async for chunk in self._provider.stream_generate(request):
-                yield chunk
-        else:
-            result = await self._generate_with_retry(request)
-            yield GenerationChunk(content=result.content, done=True, model=result.model)
+        if research_diagnostics.performed or not hasattr(self._provider, "stream_generate"):
+            generation = await self._generate_with_retry(request)
+            if research_diagnostics.performed:
+                generation = await self._repair_research_answer(
+                    task,
+                    [system_message, *task.messages],
+                    generation,
+                    research_diagnostics,
+                    self._observed_paths(built_context, []),
+                    context_paths=self._context_paths(built_context),
+                    inspected_paths=set(),
+                )
+            yield GenerationChunk(content=generation.content, done=True, model=generation.model)
+            return
+
+        from forge.providers.errors import ProviderError, ProviderTimeoutError
+
+        budget = self._provider_total_budget_seconds or DEFAULT_STREAM_BUDGET_SECONDS
+        deadline = time.monotonic() + budget
+        provider_name = getattr(self._provider, "name", None)
+        for attempt_index in range(1, self._max_provider_attempts + 1):
+            started = False
+            chunks = aiter(self._provider.stream_generate(request))
+            try:
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ProviderTimeoutError(
+                            provider_name=provider_name,
+                            safe_detail="Streaming response exceeded its overall time budget.",
+                        )
+                    try:
+                        chunk = await asyncio.wait_for(anext(chunks), timeout=remaining)
+                    except StopAsyncIteration:
+                        return
+                    except TimeoutError as exc:
+                        raise ProviderTimeoutError(
+                            provider_name=provider_name,
+                            safe_detail="Streaming response exceeded its overall time budget.",
+                        ) from exc
+                    started = True
+                    yield chunk
+                    if chunk.done:
+                        return
+            except ProviderError as failure:
+                # Once text has reached the client a retry would repeat it.
+                if (
+                    started
+                    or not failure.retryable
+                    or attempt_index >= self._max_provider_attempts
+                    or time.monotonic() >= deadline
+                ):
+                    raise
+                delay = min(0.25 * (2 ** (attempt_index - 1)) + random.uniform(0, 0.25), deadline - time.monotonic())
+                if delay > 0:
+                    await asyncio.sleep(delay)
+            finally:
+                aclose = getattr(chunks, "aclose", None)
+                if aclose is not None:
+                    await aclose()
 
     def _parse_legacy_tool_call(self, content: str) -> ToolCall | None:
         candidates: list[str] = []

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import weakref
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -59,6 +60,24 @@ def _history_window(stored: list[ChatMessage], new_message_count: int) -> list[C
     return window
 
 
+# One lock per (workspace, owner, session). A task holds it from reading the
+# history until its exchange is saved, so a second request on the same session
+# (a double submit, another tab) waits and then sees the first exchange instead
+# of replaying stale history. Entries disappear once no request holds them.
+# The lock is per process; with several workers, _persist_exchange still keeps
+# each exchange's turns together.
+_session_locks: "weakref.WeakValueDictionary[tuple[str, str, str], asyncio.Lock]" = weakref.WeakValueDictionary()
+
+
+def _session_lock(workspace_root: Path, owner: str, session_id: str) -> asyncio.Lock:
+    key = (str(workspace_root), owner, session_id)
+    lock = _session_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _session_locks[key] = lock
+    return lock
+
+
 def _load_session_window(
     workspace_root: Path, session_id: str, new_message_count: int, owner: str
 ) -> tuple[SessionStore, list[ChatMessage]]:
@@ -83,9 +102,12 @@ def _persist_exchange(
     model: str,
     done: bool,
 ) -> None:
-    """Save one user/assistant exchange (blocking; run in a thread)."""
-    store.append_turns(session_id, new_messages)
-    store.append_turns(session_id, [ChatMessage(role="assistant", content=assistant_text)])
+    """Save one user/assistant exchange (blocking; run in a thread).
+
+    The user and assistant turns go in one transaction, so a concurrent
+    request on the same session can never land between them.
+    """
+    store.append_turns(session_id, [*new_messages, ChatMessage(role="assistant", content=assistant_text)])
     store.append_outcome(session_id, "generation", {"model": model, "done": done})
 
 
@@ -108,35 +130,40 @@ async def run_task(
     # Filesystem scans and SQLite are synchronous: run them in worker threads
     # so one task cannot stall every other request on the event loop.
     try:
-        store: SessionStore | None = None
-        history: list[ChatMessage] = []
-        if payload.session_id:
+        if payload.session_id is None:
+            service = await asyncio.to_thread(
+                AgentService,
+                settings.agent_workspace_root,
+                get_provider(settings.default_model, settings),
+            )
+            return await service.run(payload)
+        session_id = payload.session_id
+        async with _session_lock(settings.agent_workspace_root, owner, session_id):
             store, history = await asyncio.to_thread(
                 _load_session_window,
                 settings.agent_workspace_root,
-                payload.session_id,
+                session_id,
                 len(payload.messages),
                 owner,
             )
-            payload = payload.model_copy(update={"messages": [*history, *payload.messages]})
-        service = await asyncio.to_thread(
-            AgentService,
-            settings.agent_workspace_root,
-            get_provider(settings.default_model, settings),
-        )
-        result = await service.run(payload)
-        if store is not None and payload.session_id is not None:
+            new_messages = payload.messages
+            payload = payload.model_copy(update={"messages": [*history, *new_messages]})
+            service = await asyncio.to_thread(
+                AgentService,
+                settings.agent_workspace_root,
+                get_provider(settings.default_model, settings),
+            )
+            result = await service.run(payload)
             await asyncio.to_thread(
                 _persist_exchange,
                 store,
-                payload.session_id,
-                payload.messages[len(history) :],
+                session_id,
+                new_messages,
                 result.generation.content,
                 result.generation.model,
                 result.generation.done,
             )
-            return result.model_copy(update={"session_id": payload.session_id})
-        return result
+        return result.model_copy(update={"session_id": session_id})
     except SessionNotFoundError as exc:
         raise HTTPException(status_code=404) from exc
     except WorkspaceError as exc:
@@ -157,20 +184,20 @@ async def stream_task(
     if settings.agent_workspace_root is None:
         raise HTTPException(status_code=503)
 
-    store: SessionStore | None = None
-    history: list[ChatMessage] = []
+    new_messages = payload.messages
+    context_payload = payload
     if payload.session_id:
         try:
-            store, history = await asyncio.to_thread(
+            _, history = await asyncio.to_thread(
                 _load_session_window,
                 settings.agent_workspace_root,
                 payload.session_id,
-                len(payload.messages),
+                len(new_messages),
                 owner,
             )
         except SessionNotFoundError as exc:
             raise HTTPException(status_code=404) from exc
-        payload = payload.model_copy(update={"messages": [*history, *payload.messages]})
+        context_payload = payload.model_copy(update={"messages": [*history, *new_messages]})
 
     try:
         service = await asyncio.to_thread(
@@ -178,15 +205,20 @@ async def stream_task(
             settings.agent_workspace_root,
             get_provider(settings.default_model, settings),
         )
-        built_context = await asyncio.to_thread(service._build_context, payload.context_paths)
+        # Same context path as /tasks: retrieval keyed on the task text, plus
+        # research when the task needs it.
+        prepared = await service.prepare_context(context_payload)
     except WorkspaceError as exc:
         raise HTTPException(status_code=422, detail="Workspace context could not be read.") from exc
 
-    async def event_generator() -> AsyncIterator[str]:
+    def error_event(code: str, message: str) -> str:
+        return f"event: error\ndata: {json.dumps({'error': {'code': code, 'message': message}})}\n\n"
+
+    async def answer(task: AgentTaskRequest, store: SessionStore | None) -> AsyncIterator[str]:
         full_content: list[str] = []
-        last_model = payload.model
+        last_model = task.model
         try:
-            async for chunk in service.stream(payload, context=built_context):
+            async for chunk in service.stream(task, prepared=prepared):
                 if chunk.model:
                     last_model = chunk.model
                 if chunk.content:
@@ -196,14 +228,13 @@ async def stream_task(
                 if chunk.done:
                     break
 
-            completed_text = "".join(full_content)
-            if store is not None and payload.session_id is not None:
+            if store is not None and task.session_id is not None:
                 await asyncio.to_thread(
                     _persist_exchange,
                     store,
-                    payload.session_id,
-                    payload.messages[len(history) :],
-                    completed_text,
+                    task.session_id,
+                    new_messages,
+                    "".join(full_content),
                     last_model,
                     True,
                 )
@@ -211,17 +242,40 @@ async def stream_task(
                 "content": "",
                 "done": True,
                 "model": last_model,
-                "session_id": payload.session_id,
+                "session_id": task.session_id,
             })
             yield f"data: {final_data}\n\n"
         except WorkspaceError:
-            err = json.dumps({"error": {"code": "workspace_error", "message": "Workspace context could not be read."}})
-            yield f"event: error\ndata: {err}\n\n"
+            yield error_event("workspace_error", "Workspace context could not be read.")
         except Exception as exc:
-            code = getattr(exc, "code", "provider_error")
-            msg = getattr(exc, "public_message", "Streaming task execution failed.")
-            err = json.dumps({"error": {"code": str(code), "message": str(msg)}})
-            yield f"event: error\ndata: {err}\n\n"
+            yield error_event(
+                str(getattr(exc, "code", "provider_error")),
+                str(getattr(exc, "public_message", "Streaming task execution failed.")),
+            )
+
+    async def event_generator() -> AsyncIterator[str]:
+        if payload.session_id is None:
+            async for event in answer(payload, None):
+                yield event
+            return
+        # The lock is taken inside the generator, so it is only ever held
+        # while the response is actually streaming and is released when the
+        # stream ends or the client goes away.
+        async with _session_lock(settings.agent_workspace_root, owner, payload.session_id):
+            try:
+                store, history = await asyncio.to_thread(
+                    _load_session_window,
+                    settings.agent_workspace_root,
+                    payload.session_id,
+                    len(new_messages),
+                    owner,
+                )
+            except SessionNotFoundError:
+                yield error_event("not_found", "The session no longer exists.")
+                return
+            task = payload.model_copy(update={"messages": [*history, *new_messages]})
+            async for event in answer(task, store):
+                yield event
 
     return StreamingResponse(
         event_generator(),
