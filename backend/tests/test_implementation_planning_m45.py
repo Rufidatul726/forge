@@ -519,9 +519,11 @@ def test_planned_cli_decline_never_dispatches_write(tmp_path, monkeypatch):
     class Provider:
         def __init__(self):
             self.calls = 0
+            self.requests = []
 
         async def generate(self, request):
             self.calls += 1
+            self.requests.append(request)
             return GenerationResult(model=request.model, content=plan_json())
 
     provider = Provider()
@@ -530,6 +532,7 @@ def test_planned_cli_decline_never_dispatches_write(tmp_path, monkeypatch):
     result = CliRunner().invoke(app, ["--agent", "--planned", "-p", "Update app.py"], input="n\n")
     assert result.exit_code == 0, result.output
     assert provider.calls == 1
+    assert provider.requests[0].max_tokens == 8192
     assert "no execution was started" in result.output
     assert (tmp_path / "app.py").read_text(encoding="utf-8") == "def greet():\n    return 'hello'\n"
 
@@ -786,7 +789,7 @@ def test_planned_cli_displays_unrun_suggestions_without_persisting_argv(tmp_path
     plan = parse_implementation_plan(plan_json(), ["app.py"], ["greet"])
     candidate = VerificationCandidate(argv=["pytest", "--", "test_app.py"], cwd=".", evidence=["test_app.py"])
 
-    async def prepare(self, task):
+    async def prepare(self, task, *, planning_max_tokens=2048):
         return PlanPreparationResult(plan=plan, verification_candidates=[candidate])
 
     class Provider:
@@ -813,7 +816,7 @@ def test_planned_acceptance_record_uses_observed_report(tmp_path, monkeypatch):
     (tmp_path / "app.py").write_text("def greet(): pass\n", encoding="utf-8")
     plan = parse_implementation_plan(plan_json(), ["app.py"], ["greet"])
 
-    async def prepare(self, task):
+    async def prepare(self, task, *, planning_max_tokens=2048):
         return PlanPreparationResult(plan=plan)
 
     class Provider:

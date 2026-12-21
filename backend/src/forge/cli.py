@@ -316,7 +316,9 @@ def main(
                 approved_plan = None
                 if planned:
                     planning_started = time.monotonic()
-                    prepared = asyncio.run(agent_service.prepare_implementation_plan(task))
+                    prepared = asyncio.run(
+                        agent_service.prepare_implementation_plan(task, planning_max_tokens=8192)
+                    )
                     planning_seconds = time.monotonic() - planning_started
                     preparation = prepared
                     verification_candidates = prepared.verification_candidates

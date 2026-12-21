@@ -1,13 +1,13 @@
 # Forge --- Current Project Status
 
-**Last updated:** 2026-12-15\
+**Last updated:** 2026-12-21\
 **Repository:** https://github.com/Rufidatul726/forge\
 **Branch:** `main`\
 **Local workspace:** `E:\Codes\coding-helper\forge`
 
 ## Current milestone
 
-**M5 --- End-to-End Coding Quality and Reliability: evaluation gate met**
+**M5.5 --- Planning-only evaluation: harness complete, experiment in progress**
 
 M5 has a deterministic coding benchmark, live provider-backed evaluation
 through the planned-agent workflow, and independent read-only Docker
@@ -16,25 +16,23 @@ verification of final snapshots. Matched-budget evaluations of
 with full provenance in `docs/M5_EVALUATION.md`. Coding quality itself remains
 modest; improving it is future work.
 
-The remaining M4.2 incident notes below are retained as historical context;
-they are not the current milestone, commit, or CI status. See
-`docs/IMPLEMENTATION.md` for the current M4.5 completion evidence and M5 scope.
+M5 coding quality and reliability are complete, with the M5.5 planning
+evaluation now measuring structured versus unconstrained Gemini planning.
+The Gemini experiment remains quota-limited and resumable.
 
 ## Latest verified repository state
 
--   **Commit:** `3ac68a481e6fb6d4102efa6efea5f9c277601e24` (`3ac68a4`)
--   **Message:**
-    `Harden research provider integration and evidence provenance`
--   **CI run:**
-    https://github.com/Rufidatul726/forge/actions/runs/46238408545
+-   **Commit:** `1e30b7403bc5d604ec137092ff16704d763b88e1` (`1e30b74`)
+-   **Local worktree:** modified by the interactive-planner token-budget fix
+-   **Backend:** 1030 passed, 22 skipped (`uv run --project backend pytest backend/tests -q`, 2026-12-21; offline)
+-   **Backend lint:** affected-file Ruff check passed
+-   **Frontend:** 12 tests passed; lint and production build passed
 
-CI results: - Ubuntu backend: 363 passed, 1 skipped. - Windows backend:
-364 passed. - Backend package builds passed on both platforms. -
-Frontend: 9 tests passed. - Frontend lint: passed, zero
-warnings/errors. - Frontend production build: passed.
+These results verify the user's current local Windows working tree, not
+every live third-party integration or a new CI run.
 
-These results verify the CI run, not the user's current local working
-tree or every live third-party integration.
+The backend verification above makes no live-provider request. Gemini runs
+remain deliberately deferred until provider quota is available.
 
 ## Live provider validation
 
@@ -133,10 +131,17 @@ handoff context. It was superseded by the completed M4.2–M4.4 reliability and
 evidence-boundary work recorded in `IMPLEMENTATION.md`; it is not an open
 implementation task.
 
-The remaining M5.4 action is operational rather than a local code change:
-resume the five incomplete Gemini Phase 4 rounds only when a configured
-provider has available quota, then record and analyse the complete comparable
-set. Do not mix incomplete rounds into reported results.
+Resume the three incomplete M5.5 Gemini runs only when configured provider
+quota is available:
+
+- `m55-gemini31lite`: 59/224 samples answered
+- `m55-gemini35lite`: 40/224 samples answered
+- `m55-gemini35flash`: 9/224 samples answered
+
+Use the documented `--resume` commands and `--max-requests 40` budget. Do not
+mix incomplete rounds into a reported comparison. The current local change
+raises `--planned` interactive planning to 8192 output tokens; it has focused
+and full backend regression coverage.
 
 M6 (execution isolation and release readiness) has no accepted design or
 scope in this repository yet. Define that scope before implementing it; the

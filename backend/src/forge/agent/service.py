@@ -322,7 +322,12 @@ class AgentService:
     def checkpoint_manager(self) -> CheckpointManager:
         return self._checkpoint_manager
 
-    async def prepare_implementation_plan(self, task: AgentTaskRequest) -> PlanPreparationResult:
+    async def prepare_implementation_plan(
+        self,
+        task: AgentTaskRequest,
+        *,
+        planning_max_tokens: int = 2048,
+    ) -> PlanPreparationResult:
         """Create one validated plan from existing bounded context.
 
         This is deliberately separate from ``run_autonomous``: a plan is not
@@ -408,7 +413,7 @@ class AgentService:
                     # A schema-complete plan can be larger than the concise
                     # answer budget used by the interactive CLI. Keep it
                     # bounded while reserving enough room to close the object.
-                    max_tokens=max(task.max_tokens, 2048),
+                    max_tokens=max(task.max_tokens, planning_max_tokens),
                     response_schema=response_schema,
                 )
             )
