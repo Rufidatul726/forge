@@ -69,6 +69,8 @@ The limiter is process-local. Each worker or application instance maintains inde
 
 **Required regression test:** Exercise separate app instances backed by one shared limiter and verify that the aggregate request count is capped.
 
+**Status (2026-12-29):** Resolved for deployments that opt in. `RATE_LIMIT_BACKEND=redis` shares one sliding-window quota across workers and instances, and fails closed when Redis is unreachable. `MAX_CONCURRENT_GENERATIONS` and `MAX_CONCURRENT_STREAMS` add per-process concurrency caps. The default stays `memory`, which is still per process. Covered by `backend/tests/test_shared_rate_limit_and_concurrency.py`; its real-Redis tests run when `FORGE_REDIS_TEST_URL` is set.
+
 ### F-03 Session Store Initialization Repeats Schema Writes on Request Paths
 
 **Severity:** Medium  

@@ -24,6 +24,9 @@ dev = [
     # Pinned so CI and local runs apply the same lint rules.
     "ruff==0.17.8",
 ]
+redis = [
+    "redis>=5.2,<8",
+]
 
 [project.scripts]
 forge = "forge.cli:app"

@@ -1,5 +1,6 @@
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from time import perf_counter
 from uuid import uuid4
 
@@ -25,12 +26,32 @@ from forge.api.observability import (
 )
 from forge.api.routes import agent, generation, health, metrics, providers, research, sessions
 from forge.config import ForgeSettings, get_settings
-from forge.api.rate_limit import SlidingWindowRateLimiter, client_address
+from forge.api.concurrency import ConcurrencyCap, ConcurrencyLimitMiddleware
+from forge.api.rate_limit import (
+    RateLimiter,
+    RateLimiterUnavailableError,
+    RedisSlidingWindowRateLimiter,
+    SlidingWindowRateLimiter,
+    client_address,
+)
 from forge.providers.errors import ProviderError
 from forge.research.service import ResearchError
 
 
-def create_app(settings: ForgeSettings | None = None) -> FastAPI:
+def build_rate_limiter(settings: ForgeSettings) -> RateLimiter:
+    if settings.rate_limit_backend == "redis":
+        assert settings.rate_limit_redis_url is not None  # enforced by ForgeSettings
+        return RedisSlidingWindowRateLimiter.from_url(
+            settings.rate_limit_redis_url.get_secret_value(),
+            settings.rate_limit_requests,
+            settings.rate_limit_window_seconds,
+            key_prefix=settings.rate_limit_redis_key_prefix,
+        )
+    return SlidingWindowRateLimiter(settings.rate_limit_requests, settings.rate_limit_window_seconds)
+
+
+def create_app(settings: ForgeSettings | None = None, *, rate_limiter: RateLimiter | None = None) -> FastAPI:
+    """Build the API. Pass rate_limiter to share one limiter between app instances."""
     active_settings = settings or get_settings()
     api_logger = logging.getLogger("forge.api")
     api_logger.setLevel(active_settings.log_level)
@@ -46,18 +67,30 @@ def create_app(settings: ForgeSettings | None = None) -> FastAPI:
             format="%(asctime)s %(levelname)s %(name)s %(message)s",
         )
 
-    rate_limiter = SlidingWindowRateLimiter(
-        active_settings.rate_limit_requests,
-        active_settings.rate_limit_window_seconds,
-    )
+    active_rate_limiter = rate_limiter or build_rate_limiter(active_settings)
     trusted_proxies = active_settings.trusted_proxy_networks
     metrics_registry = get_metrics_registry()
     instance_id = active_settings.instance_id or "unknown"
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        # A limiter passed in is owned by the caller.
+        if rate_limiter is None:
+            await active_rate_limiter.aclose()
 
     application = FastAPI(
         title="Forge API",
         description="HTTP API for the Forge coding agent.",
         version="0.1.0",
+        lifespan=lifespan,
+    )
+    # Innermost of the middleware: CORS still decorates its 503 responses,
+    # and requests refused by the rate limiter never take a slot.
+    application.add_middleware(
+        ConcurrencyLimitMiddleware,
+        generation_cap=ConcurrencyCap(active_settings.max_concurrent_generations),
+        stream_cap=ConcurrencyCap(active_settings.max_concurrent_streams),
     )
     application.add_middleware(
         CORSMiddleware,
@@ -110,7 +143,24 @@ def create_app(settings: ForgeSettings | None = None) -> FastAPI:
                     request.headers.getlist("x-forwarded-for"),
                     trusted_proxies,
                 )
-                allowed, retry_after = rate_limiter.check(client_id)
+                try:
+                    allowed, retry_after = await active_rate_limiter.allow(client_id)
+                    rejection_status, rejection_code, rejection_message = (
+                        429, "rate_limited", "Too many requests. Please try again later."
+                    )
+                except RateLimiterUnavailableError:
+                    # Fail closed: without a decision the quota cannot be enforced.
+                    api_logger.warning(
+                        "rate_limiter_unavailable instance_id=%s request_id=%s path=%s",
+                        instance_id,
+                        request_id,
+                        metric_path,
+                        extra={"instance_id": instance_id, "request_id": request_id, "path": metric_path},
+                    )
+                    allowed, retry_after = False, 1
+                    rejection_status, rejection_code, rejection_message = (
+                        503, "rate_limit_unavailable", "The service is temporarily unavailable. Please try again later."
+                    )
                 if not allowed:
                     headers = {
                         "Retry-After": str(retry_after),
@@ -121,11 +171,11 @@ def create_app(settings: ForgeSettings | None = None) -> FastAPI:
                     if correlation_id:
                         headers["X-Correlation-ID"] = correlation_id
                     response = JSONResponse(
-                        status_code=429,
+                        status_code=rejection_status,
                         content={
                             "error": {
-                                "code": "rate_limited",
-                                "message": "Too many requests. Please try again later.",
+                                "code": rejection_code,
+                                "message": rejection_message,
                             },
                             "request_id": request_id,
                         },
@@ -133,11 +183,12 @@ def create_app(settings: ForgeSettings | None = None) -> FastAPI:
                     )
                     duration_ms = (perf_counter() - started_at) * 1000
                     if active_settings.metrics_enabled:
-                        metrics_registry.record_rate_limited(metric_path)
+                        if rejection_status == 429:
+                            metrics_registry.record_rate_limited(metric_path)
                         metrics_registry.record_request(
                             request.method,
                             metric_path,
-                            429,
+                            rejection_status,
                             duration_ms / 1000.0,
                         )
                     api_logger.info(
@@ -156,7 +207,7 @@ def create_app(settings: ForgeSettings | None = None) -> FastAPI:
                             "client": client_id,
                             "method": request.method,
                             "path": metric_path,
-                            "status_code": 429,
+                            "status_code": rejection_status,
                         },
                     )
                     return response

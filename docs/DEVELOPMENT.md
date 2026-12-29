@@ -39,7 +39,12 @@ Backend environment variables:
 | `METRICS_TOKEN` | empty | Bearer token (at least 32 characters) that may read `/api/v1/metrics` and nothing else; without it the endpoint needs normal API authentication |
 | `FORGE_CHECKPOINT_KEY_FILE` | `~/.forge/checkpoint.key` | Per-user key that signs rollback checkpoints; keep it outside any workspace. In containers whose user has no home directory, point it at a writable path |
 | `RATE_LIMIT_REQUESTS` | `60` | Maximum requests from one direct client in each rate-limit window for authenticated generation, task, and session routes |
-| `RATE_LIMIT_WINDOW_SECONDS` | `60` | Positive length of the process-local rate-limit window in seconds |
+| `RATE_LIMIT_WINDOW_SECONDS` | `60` | Positive length of the rate-limit window in seconds |
+| `RATE_LIMIT_BACKEND` | `memory` | `memory` counts per process; `redis` shares one quota across every worker and instance using the same Redis URL and key prefix. Requires the `redis` extra (`uv sync --extra redis`) |
+| `RATE_LIMIT_REDIS_URL` | empty | `redis://` or `rediss://` URL, required when `RATE_LIMIT_BACKEND=redis`. Treated as a secret: it may contain a password |
+| `RATE_LIMIT_REDIS_KEY_PREFIX` | `forge:ratelimit:` | Key namespace; deployments sharing one Redis need distinct prefixes |
+| `MAX_CONCURRENT_GENERATIONS` | `16` | Per-process cap on generate and agent task requests running at once (1-1000); extra requests get `503 server_busy` |
+| `MAX_CONCURRENT_STREAMS` | `8` | Per-process cap on open agent SSE streams, counted within `MAX_CONCURRENT_GENERATIONS` |
 | `TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDR ranges of reverse proxies whose `X-Forwarded-For` header identifies the client for rate limiting; empty uses the direct address |
 | `BRAVE_SEARCH_API_KEY` | empty | API key for the official Brave Search REST adapter (free tier 2,000 queries/month) |
 | `TAVILY_API_KEY` | empty | API key for the Tavily Search API adapter (free tier 1,000 queries/month) |

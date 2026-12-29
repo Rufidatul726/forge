@@ -18,6 +18,7 @@ _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 # "oidc:<sub>" owner and never see these records.
 LOCAL_OWNER = "local"
 _INSTANCE_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_\-\.]{1,64}$")
+_REDIS_KEY_PREFIX_PATTERN = re.compile(r"[A-Za-z0-9:_\-\.]{1,64}")
 
 
 class ForgeSettings(BaseSettings):
@@ -73,6 +74,15 @@ class ForgeSettings(BaseSettings):
     metrics_enabled: bool = True
     rate_limit_requests: int = 60
     rate_limit_window_seconds: int = 60
+    # memory: each process counts on its own. redis: every process using the
+    # same RATE_LIMIT_REDIS_URL and key prefix shares one quota per client.
+    rate_limit_backend: Literal["memory", "redis"] = "memory"
+    rate_limit_redis_url: SecretStr | None = None
+    rate_limit_redis_key_prefix: str = "forge:ratelimit:"
+    # Per-process caps on requests running at once: provider generation
+    # (generate and agent task routes) and, within that, SSE streams.
+    max_concurrent_generations: int = 16
+    max_concurrent_streams: int = 8
     # Comma-separated IPs or CIDR ranges of reverse proxies whose
     # X-Forwarded-For header is believed when identifying clients for rate
     # limiting. Empty: always use the connecting address.
@@ -82,6 +92,9 @@ class ForgeSettings(BaseSettings):
         env_file=_BACKEND_ROOT / ".env.local",
         extra="ignore",
         validate_default=True,
+        # Validation errors would otherwise echo the raw input, secrets
+        # included (API keys, the Redis URL's password).
+        hide_input_in_errors=True,
     )
 
     @field_validator(
@@ -91,6 +104,7 @@ class ForgeSettings(BaseSettings):
         "openrouter_api_key",
         "brave_search_api_key",
         "tavily_api_key",
+        "rate_limit_redis_url",
         "agent_workspace_root",
         "instance_id",
         mode="before",
@@ -182,6 +196,23 @@ class ForgeSettings(BaseSettings):
             raise ValueError("RATE_LIMIT_REQUESTS must be at least 1")
         if self.rate_limit_window_seconds < 1:
             raise ValueError("RATE_LIMIT_WINDOW_SECONDS must be at least 1")
+        if self.rate_limit_backend == "redis":
+            if self.rate_limit_redis_url is None:
+                raise ValueError("RATE_LIMIT_BACKEND=redis requires RATE_LIMIT_REDIS_URL")
+            try:
+                redis_url = urlsplit(self.rate_limit_redis_url.get_secret_value())
+                _ = redis_url.port  # raises ValueError for an invalid port
+            except ValueError as exc:
+                # The URL may hold a password: never echo it.
+                raise ValueError("RATE_LIMIT_REDIS_URL must be a valid redis:// or rediss:// URL") from exc
+            if redis_url.scheme not in {"redis", "rediss"} or not redis_url.hostname:
+                raise ValueError("RATE_LIMIT_REDIS_URL must be a valid redis:// or rediss:// URL")
+        if not _REDIS_KEY_PREFIX_PATTERN.fullmatch(self.rate_limit_redis_key_prefix):
+            raise ValueError("RATE_LIMIT_REDIS_KEY_PREFIX must be 1-64 letters, digits, or ':_-.' characters")
+        if not 1 <= self.max_concurrent_generations <= 1000:
+            raise ValueError("MAX_CONCURRENT_GENERATIONS must be between 1 and 1000")
+        if not 1 <= self.max_concurrent_streams <= self.max_concurrent_generations:
+            raise ValueError("MAX_CONCURRENT_STREAMS must be between 1 and MAX_CONCURRENT_GENERATIONS")
         if not 0 < self.research_search_timeout_seconds <= 60:
             raise ValueError("RESEARCH_SEARCH_TIMEOUT_SECONDS must be between 0 and 60")
         if not 0 < self.research_total_timeout_seconds <= 600:
