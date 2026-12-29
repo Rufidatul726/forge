@@ -124,6 +124,8 @@ The project has effective local test and lint commands but no repository-managed
 
 **Required regression test:** Require the CI workflow as a branch-protection status check.
 
+**Status (2026-12-29):** Workflow resolved; branch protection pending a repository admin. `.github/workflows/ci.yml` had been in the repository since commit `7aeefc1` and already ran backend ruff, pytest and build, frontend tests, lint and build, and Docker integration, with lockfile checks through `uv sync --locked` and `npm ci`. Two jobs were added: a weekly-scheduled dependency-audit job (`pip-audit` and `npm audit`) and a Redis integration job. The backend job now installs the `redis` extra, which fixes a CI failure introduced with F-02. `main` has no branch protection yet; `docs/DEVELOPMENT.md` lists the checks to require.
+
 ## Security Controls Verified
 
 - Authenticated generation, task, session, and research routes.

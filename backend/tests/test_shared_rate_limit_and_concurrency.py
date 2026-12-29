@@ -136,6 +136,8 @@ def test_unreachable_redis_fails_closed_with_503(tmp_path: Path) -> None:
 
 
 def test_redis_backend_is_built_from_settings_without_connecting(tmp_path: Path) -> None:
+    # Needs the redis extra (uv sync --extra redis), which CI installs.
+    pytest.importorskip("redis")
     settings = _settings(
         tmp_path,
         rate_limit_backend="redis",

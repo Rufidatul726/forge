@@ -271,9 +271,26 @@ npm run lint
 npm run build
 ```
 
-The CI workflow runs the same backend lint/tests/build and frontend tests/lint/build
-on pushes and pull requests. The ruff rules live in `backend/pyproject.toml`, and
-ruff is pinned in the dev extra so CI and local runs agree.
+The CI workflow (`.github/workflows/ci.yml`) runs on pushes to `main` and on pull requests. Its jobs:
+
+- **backend** (Ubuntu and Windows): `uv sync --locked` with the `dev` and `redis` extras, then ruff, pytest and `uv build`. `--locked` fails if `uv.lock` is out of date.
+- **redis-integration**: the shared rate-limiter tests against a pinned Redis service container. It fails if any of them is skipped.
+- **frontend**: `npm ci`, which fails if `package-lock.json` is out of date, then the tests, lint and build.
+- **dependency-audit**: `pip-audit` over every locked Python package and extra, and `npm audit --audit-level=high`. It also runs weekly, so advisories against unchanged lockfiles still fail a run.
+- **docker-integration**: the M5 container verification suite. It fails if any of those tests is skipped.
+
+The ruff rules live in `backend/pyproject.toml`, and ruff is pinned in the dev extra so CI and local runs agree. To match CI locally, install the same extras with `uv sync --extra dev --extra redis`; the real-Redis tests run when `FORGE_REDIS_TEST_URL` is set.
+
+To make CI a merge gate, a repository admin marks its jobs as required status checks on `main` (Settings → Branches, or a ruleset). Once they are required, changes reach `main` through pull requests rather than direct pushes:
+
+```bash
+gh api -X PUT repos/<owner>/forge/branches/main/protection --input - <<'JSON'
+{"required_status_checks": {"strict": true, "contexts": [
+  "backend (ubuntu-latest)", "backend (windows-latest)", "redis-integration",
+  "frontend", "dependency-audit", "docker-integration"]},
+ "enforce_admins": false, "required_pull_request_reviews": null, "restrictions": null}
+JSON
+```
 
 ## Operations and metrics
 

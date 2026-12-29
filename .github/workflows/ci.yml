@@ -4,6 +4,9 @@ on:
   push:
     branches: ["main"]
   pull_request:
+  # Weekly, so advisories published against unchanged lockfiles still surface.
+  schedule:
+    - cron: "17 4 * * 1"
 
 permissions:
   contents: read
@@ -13,6 +16,7 @@ permissions:
 
 jobs:
   backend:
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -23,13 +27,42 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           python-version: "3.12"
-      - run: uv sync --locked --project backend --extra dev
+      # --locked fails if uv.lock does not match pyproject.toml. The redis
+      # extra is installed so the shared rate-limiter code is tested.
+      - run: uv sync --locked --project backend --extra dev --extra redis
       - name: Lint
-        run: uv run --locked --project backend --extra dev ruff check backend/src backend/tests
-      - run: uv run --locked --project backend --extra dev pytest backend/tests
+        run: uv run --locked --project backend --extra dev --extra redis ruff check backend/src backend/tests
+      - run: uv run --locked --project backend --extra dev --extra redis pytest backend/tests
       - run: uv build --project backend
 
+  redis-integration:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        # Pinned by index digest; update with: docker buildx imagetools inspect redis:7.4-alpine
+        image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked --project backend --extra dev --extra redis
+      - name: Shared rate limiter against a real Redis
+        # FORGE_REDIS_TEST_URL un-skips the real-Redis tests; fail on any skip.
+        env:
+          FORGE_REDIS_TEST_URL: redis://127.0.0.1:6379/15
+        run: |
+          uv run --locked --project backend --extra dev --extra redis \
+            pytest backend/tests/test_shared_rate_limit_and_concurrency.py -v -rs | tee redis-tests.log
+          if grep -q "SKIPPED" redis-tests.log; then echo "Redis tests were skipped"; exit 1; fi
+
   frontend:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -41,12 +74,32 @@ jobs:
           node-version: "20"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      # npm ci fails if package-lock.json does not match package.json.
       - run: npm ci
       - run: npm run test
       - run: npm run lint
       - run: npm run build
 
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "20"
+      - name: Python advisories (every locked package, all extras)
+        run: |
+          uv export --locked --project backend --all-extras --no-emit-project --format requirements-txt -o requirements-audit.txt
+          uvx --from "pip-audit==2.9.0" pip-audit --strict --require-hashes --disable-pip -r requirements-audit.txt
+      - name: npm advisories (high and critical)
+        working-directory: frontend
+        run: npm audit --audit-level=high
+
   docker-integration:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
