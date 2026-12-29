@@ -225,6 +225,8 @@ Stream events follow this protocol:
 
 When `session_id` is provided, user turns, completed assistant text, and generation outcome are committed to SQLite session storage upon stream completion.
 
+**Session locking order.** Both agent routes serialise requests on one session with an in-process `asyncio.Lock` keyed by workspace, owner and session ID; requests on different sessions do not share a lock. Before the stream opens, the streaming route only confirms that the caller owns the session (a missing or foreign session is a `404`) and reads no history. Inside the stream, the route then, in this order: acquires the session lock; reads the history window; builds the task from that history plus the new messages; prepares repository and research context from that exact task; streams the answer from it; and saves the exchange. The lock is released when the stream finishes, fails, is cancelled, or the client disconnects. A request that was waiting on the lock therefore selects context from history that already includes the exchange it waited for. The lock is per process; with several workers the exchange is still saved in one transaction, but ordering between workers is not guaranteed.
+
 ### Deployment topology
 
 Forge is structured for single-tenant or isolated team environments:

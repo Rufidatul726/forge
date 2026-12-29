@@ -87,12 +87,23 @@ def _load_session_window(
     Another owner's session raises SessionNotFoundError, so it is reported as 404.
     """
     store = SessionStore(workspace_root, owner=owner)
+    return store, _read_session_window(store, session_id, new_message_count)
+
+
+def _open_owned_session(workspace_root: Path, session_id: str, owner: str) -> SessionStore:
+    """Open the store and confirm the caller owns the session, reading no turns (blocking)."""
+    store = SessionStore(workspace_root, owner=owner)
+    store.require(session_id)
+    return store
+
+
+def _read_session_window(store: SessionStore, session_id: str, new_message_count: int) -> list[ChatMessage]:
+    """Return the replay window for an already-open store (blocking; run in a thread)."""
     saved_session = store.get(session_id)
-    history = _history_window(
+    return _history_window(
         [ChatMessage(role=turn.role, content=turn.content) for turn in saved_session.turns],
         new_message_count,
     )
-    return store, history
 
 
 def _persist_exchange(
@@ -192,6 +203,7 @@ async def stream_task(
         raise HTTPException(status_code=503)
 
     new_messages = payload.messages
+    session_store: SessionStore | None = None
     try:
         service = await asyncio.to_thread(
             AgentService,
@@ -202,14 +214,14 @@ async def stream_task(
         # Keep malformed context paths as normal HTTP validation failures. The
         # full context must still be prepared later under the session lock.
         await asyncio.to_thread(service.validate_context_paths, payload.context_paths)
-        if payload.session_id:
+        if payload.session_id is not None:
             # Confirm ownership/existence before committing to an SSE response.
-            # History is intentionally loaded again under the lock below.
-            await asyncio.to_thread(
-                _load_session_window,
+            # No history is read here: anything read before the lock could be
+            # stale by the time this request holds it.
+            session_store = await asyncio.to_thread(
+                _open_owned_session,
                 settings.agent_workspace_root,
                 payload.session_id,
-                len(new_messages),
                 owner,
             )
     except SessionNotFoundError as exc:
@@ -273,15 +285,15 @@ async def stream_task(
             return
         # The lock is taken inside the generator, so it is only ever held
         # while the response is actually streaming and is released when the
-        # stream ends or the client goes away.
+        # stream ends or the client goes away. Order under the lock: read the
+        # history, build the task, prepare context from that task, stream it,
+        # persist the exchange. Nothing context-bearing is read before it.
+        assert session_store is not None
+        store = session_store
         async with _session_lock(settings.agent_workspace_root, owner, payload.session_id):
             try:
-                store, history = await asyncio.to_thread(
-                    _load_session_window,
-                    settings.agent_workspace_root,
-                    payload.session_id,
-                    len(new_messages),
-                    owner,
+                history = await asyncio.to_thread(
+                    _read_session_window, store, payload.session_id, len(new_messages)
                 )
             except SessionNotFoundError:
                 yield error_event("not_found", "The session no longer exists.")

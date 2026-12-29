@@ -106,6 +106,14 @@ class SessionStore:
             ).fetchall()
         return [SessionSummary(**dict(row)) for row in rows]
 
+    def require(self, session_id: str) -> SessionSummary:
+        """Confirm the owner's session exists without reading its turns.
+
+        Raises SessionNotFoundError for a missing session or another owner's.
+        """
+        with self._connect() as connection:
+            return self._summary(connection, session_id)
+
     def get(self, session_id: str) -> Session:
         with self._connect() as connection:
             summary = self._summary(connection, session_id)

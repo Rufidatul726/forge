@@ -50,6 +50,8 @@ The streaming endpoint prepares repository and research context before it acquir
 
 **Required regression test:** Submit concurrent streaming requests where the first turn introduces a unique symbol and verify that the second request's system context includes the relevant file.
 
+**Status (2026-12-29):** Resolved. Context is prepared under the session lock (commit `6d3a1a0`), and the streaming route no longer reads session history before the lock; it only checks ownership there. Covered by the F-01 tests in `backend/tests/test_stream_parity_and_session_lock.py`. The locking order is documented in `docs/ARCHITECTURE.md` under the streaming endpoint.
+
 ### F-02 Rate Limits Do Not Survive Multiple Workers or Instances
 
 **Severity:** Medium  
