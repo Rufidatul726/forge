@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -36,6 +37,7 @@ from forge.api.rate_limit import (
 )
 from forge.providers.errors import ProviderError
 from forge.research.service import ResearchError
+from forge.sessions import initialize_session_database
 
 
 def build_rate_limiter(settings: ForgeSettings) -> RateLimiter:
@@ -74,6 +76,10 @@ def create_app(settings: ForgeSettings | None = None, *, rate_limiter: RateLimit
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        # Schema work happens here, once, rather than on the first request.
+        # A workspace that cannot hold a session database fails startup.
+        if active_settings.agent_workspace_root is not None:
+            await asyncio.to_thread(initialize_session_database, active_settings.agent_workspace_root)
         yield
         # A limiter passed in is owned by the caller.
         if rate_limiter is None:

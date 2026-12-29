@@ -5,6 +5,7 @@ from forge.sessions.store import (
     SessionSummary,
     StoredOutcome,
     StoredTurn,
+    initialize_session_database,
 )
 
 __all__ = [
@@ -14,4 +15,5 @@ __all__ = [
     "SessionSummary",
     "StoredOutcome",
     "StoredTurn",
+    "initialize_session_database",
 ]

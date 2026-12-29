@@ -16,6 +16,8 @@ from forge.providers.models import ChatMessage
 
 _INITIALIZATION_LOCK = Lock()
 _CURRENT_SCHEMA_VERSION = 2
+# Databases this process has already brought to the current schema.
+_READY_DATABASES: set[Path] = set()
 
 
 class SessionError(Exception):
@@ -72,7 +74,9 @@ class SessionStore:
             raise ValueError("Session workspace root must be a directory")
         self._owner = owner
         self._database_path = forge_directory(self._workspace_root) / "sessions.sqlite3"
-        self._initialize()
+        # After the first call in this process (normally at API startup) this
+        # is a file check: request paths run no schema work.
+        _ensure_schema(self._database_path)
 
     def create(self, title: str = "New session") -> SessionSummary:
         normalized_title = title.strip()
@@ -197,98 +201,6 @@ class SessionStore:
             if result.rowcount != 1:
                 raise SessionNotFoundError("Session does not exist")
 
-    def _initialize(self) -> None:
-        self._database_path.parent.mkdir(parents=True, exist_ok=True)
-        if self._schema_is_current():
-            return
-        # Avoid request-path DDL after the first initialization in this
-        # process. Repeat the read-only check inside the lock so concurrent
-        # constructors do not all attempt migrations.
-        with _INITIALIZATION_LOCK:
-            if self._schema_is_current():
-                return
-            with self._connect() as connection:
-                connection.executescript(
-                    """
-                    CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY);
-                    CREATE TABLE IF NOT EXISTS sessions (
-                        id TEXT PRIMARY KEY,
-                        owner TEXT NOT NULL DEFAULT 'local',
-                        title TEXT NOT NULL,
-                        created_at TEXT NOT NULL,
-                        updated_at TEXT NOT NULL
-                    );
-                    CREATE TABLE IF NOT EXISTS turns (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-                        role TEXT NOT NULL,
-                        content TEXT NOT NULL,
-                        created_at TEXT NOT NULL
-                    );
-                    CREATE TABLE IF NOT EXISTS outcomes (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-                        kind TEXT NOT NULL,
-                        payload TEXT NOT NULL,
-                        created_at TEXT NOT NULL
-                    );
-                    INSERT OR IGNORE INTO schema_migrations (version) VALUES (1);
-                    """
-                )
-            self._migrate_to_owned_sessions()
-
-    def _schema_is_current(self) -> bool:
-        """Check schema readiness without taking a database write lock."""
-        if not self._database_path.is_file():
-            return False
-        try:
-            connection = sqlite3.connect(
-                f"{self._database_path.resolve().as_uri()}?mode=ro",
-                uri=True,
-                timeout=30.0,
-            )
-            try:
-                row = connection.execute(
-                    "SELECT MAX(version) FROM schema_migrations"
-                ).fetchone()
-                return row is not None and row[0] is not None and row[0] >= _CURRENT_SCHEMA_VERSION
-            finally:
-                connection.close()
-        except sqlite3.DatabaseError:
-            return False
-
-    def _migrate_to_owned_sessions(self) -> None:
-        """Version 2: add per-owner scoping and the indexes its queries need.
-
-        Sessions created before ownership existed belong to LOCAL_OWNER, the
-        workspace operator who could already see every session.
-        """
-        connection = sqlite3.connect(self._database_path, timeout=30.0, isolation_level=None)
-        try:
-            connection.execute("BEGIN IMMEDIATE")
-            try:
-                columns = {row[1] for row in connection.execute("PRAGMA table_info(sessions)")}
-                if "owner" not in columns:
-                    connection.execute(
-                        "ALTER TABLE sessions ADD COLUMN owner TEXT NOT NULL DEFAULT "
-                        f"'{LOCAL_OWNER}'"
-                    )
-                connection.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_sessions_owner_updated "
-                    "ON sessions(owner, updated_at)"
-                )
-                connection.execute("CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id)")
-                connection.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_outcomes_session ON outcomes(session_id)"
-                )
-                connection.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (2)")
-                connection.execute("COMMIT")
-            except Exception:
-                connection.execute("ROLLBACK")
-                raise
-        finally:
-            connection.close()
-
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         """Open a connection for one transaction, then close it.
@@ -328,6 +240,111 @@ class SessionStore:
             "UPDATE sessions SET updated_at = ? WHERE id = ? AND owner = ?",
             (timestamp, session_id, self._owner),
         )
+
+
+def initialize_session_database(workspace_root: Path) -> Path:
+    """Create or migrate the workspace's session database; return its path.
+
+    Call it once at startup. It is safe to run from several processes at
+    once, and SessionStore calls it lazily for any database not yet prepared
+    in this process.
+    """
+    database_path = forge_directory(workspace_root.expanduser().resolve(strict=True)) / "sessions.sqlite3"
+    _ensure_schema(database_path)
+    return database_path
+
+
+def _ensure_schema(database_path: Path) -> None:
+    if database_path in _READY_DATABASES and database_path.is_file():
+        return
+    with _INITIALIZATION_LOCK:
+        if database_path in _READY_DATABASES and database_path.is_file():
+            return
+        database_path.parent.mkdir(parents=True, exist_ok=True)
+        _migrate(database_path)
+        _READY_DATABASES.add(database_path)
+
+
+_SCHEMA_V1 = (
+    "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)",
+    """CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        owner TEXT NOT NULL DEFAULT 'local',
+        title TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS turns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS outcomes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
+    "INSERT OR IGNORE INTO schema_migrations (version) VALUES (1)",
+)
+
+
+def _schema_version(connection: sqlite3.Connection) -> int:
+    try:
+        row = connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()
+    except sqlite3.OperationalError:  # no schema_migrations table yet
+        return 0
+    return int(row[0]) if row is not None and row[0] is not None else 0
+
+
+def _migrate(database_path: Path) -> None:
+    """Bring the database to the current schema in one write transaction.
+
+    BEGIN IMMEDIATE takes SQLite's write lock, which every process honours,
+    so concurrent initializers run one at a time; each rechecks the version
+    under the lock and the losers find nothing left to do. SQLite DDL is
+    transactional, so a failure leaves the previous schema intact.
+    """
+    connection = sqlite3.connect(database_path, timeout=30.0, isolation_level=None)
+    try:
+        connection.execute("PRAGMA busy_timeout = 30000")
+        if _schema_version(connection) < _CURRENT_SCHEMA_VERSION:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                version = _schema_version(connection)
+                if version < 1:
+                    for statement in _SCHEMA_V1:
+                        connection.execute(statement)
+                if version < 2:
+                    _migrate_to_owned_sessions(connection)
+                connection.execute("COMMIT")
+            except BaseException:
+                connection.execute("ROLLBACK")
+                raise
+        # WAL lets readers proceed while one request writes. The mode is
+        # stored in the database file, so this only changes it once.
+        if connection.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
+            connection.execute("PRAGMA journal_mode = WAL")
+    finally:
+        connection.close()
+
+
+def _migrate_to_owned_sessions(connection: sqlite3.Connection) -> None:
+    """Version 2: add per-owner scoping and the indexes its queries need.
+
+    Sessions created before ownership existed belong to LOCAL_OWNER, the
+    workspace operator who could already see every session.
+    """
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(sessions)")}
+    if "owner" not in columns:
+        connection.execute(f"ALTER TABLE sessions ADD COLUMN owner TEXT NOT NULL DEFAULT '{LOCAL_OWNER}'")
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_sessions_owner_updated ON sessions(owner, updated_at)")
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id)")
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_outcomes_session ON outcomes(session_id)")
+    connection.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (2)")
 
 
 def _timestamp() -> str:

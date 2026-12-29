@@ -88,6 +88,8 @@ Every `SessionStore` construction initializes schema and performs an `IMMEDIATE`
 
 **Required regression test:** Construct and use session stores concurrently from multiple threads or processes, asserting that ordinary session calls do not fail due to locks.
 
+**Status (2026-12-29):** Resolved. The explicit 30-second busy timeout and read-only readiness check came in commit `6d3a1a0`. Now the API initializes the schema at startup, and a store constructed after initialization opens no connection. Migration is one `BEGIN IMMEDIATE` transaction that is safe across processes, and the database uses WAL. Covered by `backend/tests/test_session_store_concurrency.py`, which runs 16 threads and 6 processes against a fresh database and 6 processes migrating a legacy one.
+
 ### F-04 Conversation Turns and Generation Outcome Are Not Atomic
 
 **Severity:** Medium  
