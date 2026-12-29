@@ -332,9 +332,15 @@ def main(
                         # approval and no write or command is started.
                         console.print(Panel(Text(prepared.plan.clarification_message()), title="Clarification needed", border_style="cyan"))
                         console.print("No plan was approved; no files were changed and no commands were run.")
-                        store.append_turns(session_id, [ChatMessage(role="user", content=prompt)])
-                        store.append_turns(session_id, [ChatMessage(role="assistant", content=prepared.plan.clarification_message())])
-                        store.append_outcome(session_id, "clarification_requested", {"missing_information": prepared.plan.missing_information})
+                        store.append_exchange(
+                            session_id,
+                            [
+                                ChatMessage(role="user", content=prompt),
+                                ChatMessage(role="assistant", content=prepared.plan.clarification_message()),
+                            ],
+                            "clarification_requested",
+                            {"missing_information": prepared.plan.missing_information},
+                        )
                         return
                     console.print_json(prepared.plan.model_dump_json(indent=2))
                     if prepared.verification_candidates:
@@ -401,34 +407,32 @@ def main(
             else:
                 recorded_report = None
                 session_answer = result.generation.content
-            store.append_turns(
-                session_id,
-                [ChatMessage(role="user", content=prompt)],
+            # One transaction for the whole exchange: the turns are never
+            # stored without the outcomes that describe them.
+            exchange_outcomes: list[tuple[str, dict[str, object]]] = [
+                ("agent_tool", {"name": outcome.name, "ok": outcome.ok}) for outcome in result.tool_outcomes
+            ]
+            exchange_outcomes.append(("research", result.research_diagnostics))
+            if result.recovery_limit_reached:
+                exchange_outcomes.append(("recovery_limit", {"reached": True}))
+            plan_states = (
+                [step.model_dump(mode="json") for step in result.plan_execution.steps]
+                if result.plan_execution is not None
+                else None
             )
-            store.append_turns(
+            if plan_states is not None:
+                exchange_outcomes.append(("plan_execution", {"steps": plan_states}))
+            store.append_exchange(
                 session_id,
-                [ChatMessage(role="assistant", content=session_answer)],
-            )
-            store.append_outcome(
-                session_id,
+                [
+                    ChatMessage(role="user", content=prompt),
+                    ChatMessage(role="assistant", content=session_answer),
+                ],
                 "generation",
                 {"model": result.generation.model, "done": result.generation.done},
+                additional_outcomes=exchange_outcomes,
             )
-            for outcome in result.tool_outcomes:
-                store.append_outcome(
-                    session_id,
-                    "agent_tool",
-                    {
-                        "name": outcome.name,
-                        "ok": outcome.ok,
-                    },
-                )
-            store.append_outcome(session_id, "research", result.research_diagnostics)
-            if result.recovery_limit_reached:
-                store.append_outcome(session_id, "recovery_limit", {"reached": True})
             if result.plan_execution is not None:
-                plan_states = [step.model_dump(mode="json") for step in result.plan_execution.steps]
-                store.append_outcome(session_id, "plan_execution", {"steps": plan_states})
                 console.print(Panel(Text(json.dumps(plan_states, indent=2)), title="Planned write outcomes"))
                 command_outcomes = [outcome for outcome in result.tool_outcomes if outcome.name == "run_command"]
                 if command_outcomes:

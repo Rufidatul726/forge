@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -173,13 +173,26 @@ class SessionStore:
         messages: list[ChatMessage],
         kind: str,
         payload: dict[str, object],
+        *,
+        additional_outcomes: Sequence[tuple[str, dict[str, object]]] = (),
     ) -> None:
-        """Atomically persist a conversation exchange and its outcome."""
+        """Persist one exchange: its turns, its outcomes and the timestamp, or nothing.
+
+        Ownership is checked and every turn and outcome is written in one
+        transaction. Outcomes are validated and encoded before it starts, and
+        any failure inside it rolls the whole exchange back, so a stored
+        conversation never lacks the outcome records that describe it.
+        """
         if not messages:
             raise ValueError("An exchange must contain at least one message")
-        if not kind or len(kind) > 80:
-            raise ValueError("Outcome kind must contain between 1 and 80 characters")
-        encoded_payload = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+        outcomes = [(kind, payload), *additional_outcomes]
+        for outcome_kind, _ in outcomes:
+            if not outcome_kind or len(outcome_kind) > 80:
+                raise ValueError("Outcome kind must contain between 1 and 80 characters")
+        encoded_outcomes = [
+            (outcome_kind, json.dumps(outcome_payload, separators=(",", ":"), ensure_ascii=False))
+            for outcome_kind, outcome_payload in outcomes
+        ]
         now = _timestamp()
         with self._connect() as connection:
             self._summary(connection, session_id)
@@ -187,9 +200,9 @@ class SessionStore:
                 "INSERT INTO turns (session_id, role, content, created_at) VALUES (?, ?, ?, ?)",
                 [(session_id, message.role, message.content, now) for message in messages],
             )
-            connection.execute(
+            connection.executemany(
                 "INSERT INTO outcomes (session_id, kind, payload, created_at) VALUES (?, ?, ?, ?)",
-                (session_id, kind, encoded_payload, now),
+                [(session_id, outcome_kind, encoded, now) for outcome_kind, encoded in encoded_outcomes],
             )
             self._touch(connection, session_id, now)
 

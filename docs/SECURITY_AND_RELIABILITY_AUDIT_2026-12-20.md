@@ -107,6 +107,8 @@ An exchange first persists user and assistant turns, then persists its generatio
 
 **Required regression test:** Cause outcome insertion to fail and verify that no turns or timestamp update are committed.
 
+**Status (2026-12-29):** Resolved. The API route moved to `append_exchange` in commit `6d3a1a0`. `append_exchange` now also accepts additional outcomes, and the CLI uses it, so the CLI saves each exchange in one transaction instead of up to seven. Covered by `backend/tests/test_session_exchange_atomicity.py`, where a SQLite trigger makes an outcome insert fail inside the transaction.
+
 ### F-05 Continuous Integration Is Not Checked In
 
 **Severity:** Low  
