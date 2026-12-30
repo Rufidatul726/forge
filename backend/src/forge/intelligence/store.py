@@ -3,7 +3,8 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from contextlib import contextmanager
+import threading
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -51,13 +52,62 @@ class SearchSymbolResult:
     docstring: str | None
 
 
+RUN_LEASE_DIRECTORY = "index-runs"
+
+
+def _acquire_run_lease(path: Path) -> sqlite3.Connection:
+    """Hold SQLite's write lock on a per-run file for as long as the run lasts.
+
+    The operating system drops the lock when the holder closes it or its
+    process dies, so a held lease means the run's owner is still alive.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # A store probing this lease holds the lock briefly; wait for it.
+    lease = sqlite3.connect(path, timeout=30.0, isolation_level=None, check_same_thread=False)
+    try:
+        lease.execute("BEGIN IMMEDIATE")
+    except BaseException:
+        lease.close()
+        raise
+    return lease
+
+
+def _run_lease_is_held(path: Path) -> bool:
+    if not path.is_file():
+        return False  # never leased (an older Forge) or already released
+    probe = sqlite3.connect(path, timeout=0, isolation_level=None)
+    try:
+        probe.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError:
+        return True
+    else:
+        probe.execute("ROLLBACK")
+        return False
+    finally:
+        probe.close()
+
+
+def _remove_lease_file(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:  # held open elsewhere (Windows); harmless, it is only a lock file
+        pass
+
+
 class IndexStore:
     """Versioned SQLite store for persistent repository intelligence."""
 
     def __init__(self, workspace_root: Path) -> None:
         self.workspace_root = workspace_root.resolve()
         self.db_path = forge_directory(self.workspace_root) / "index.sqlite3"
+        self._leases: dict[int, sqlite3.Connection] = {}
+        self._leases_lock = threading.Lock()
         self._initialize()
+
+    def _lease_path(self, run_id: int) -> Path:
+        # Outside the index.sqlite3* names, so recreating a damaged index
+        # never deletes the lease of a run that is still going.
+        return self.db_path.parent / RUN_LEASE_DIRECTORY / f"{run_id}.lock"
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=30.0)
@@ -101,7 +151,7 @@ class IndexStore:
             if not check or check[0] != "ok":
                 raise _IntegrityCheckFailed(f"Integrity check failed: {check}")
             self._apply_migrations(conn)
-            self._recover_interrupted_runs(conn)
+        self._recover_interrupted_runs()
 
     def _wipe_database_files(self) -> None:
         for p in self.db_path.parent.glob("index.sqlite3*"):
@@ -210,11 +260,29 @@ class IndexStore:
             (SCHEMA_VERSION, _now_iso()),
         )
 
-    def _recover_interrupted_runs(self, conn: sqlite3.Connection) -> None:
-        conn.execute(
-            "UPDATE index_runs SET status = 'interrupted', completed_at = ? WHERE status = 'running'",
-            (_now_iso(),),
-        )
+    def _recover_interrupted_runs(self) -> None:
+        """Mark runs whose owner has gone as interrupted; leave live runs alone.
+
+        Every store construction runs this, and the API constructs one per
+        request, so a run being indexed by another thread or process must
+        keep its status. Only a run whose lease nobody holds is interrupted.
+        """
+        with closing(self._connect()) as conn:
+            running = [row[0] for row in conn.execute("SELECT id FROM index_runs WHERE status = 'running'")]
+            for run_id in running:
+                lease_path = self._lease_path(run_id)
+                # Probe with no transaction open here, so an owner finishing
+                # its run is never left waiting on this store.
+                if _run_lease_is_held(lease_path):
+                    continue
+                # status = 'running' again: the owner may have finished since the SELECT.
+                with conn:
+                    conn.execute(
+                        "UPDATE index_runs SET status = 'interrupted', completed_at = ? "
+                        "WHERE id = ? AND status = 'running'",
+                        (_now_iso(), run_id),
+                    )
+                _remove_lease_file(lease_path)
 
     def get_repo_id(self) -> str:
         return str(self.workspace_root)
@@ -242,7 +310,13 @@ class IndexStore:
                 "INSERT INTO index_runs (repo_id, started_at, status) VALUES (?, ?, 'running')",
                 (repo_id, now),
             )
-            return cur.lastrowid
+            run_id = cur.lastrowid
+            # Lease before the row commits, so no store ever sees this run
+            # running without a held lease. A failure here rolls the row back.
+            lease = _acquire_run_lease(self._lease_path(run_id))
+            with self._leases_lock:
+                self._leases[run_id] = lease
+        return run_id
 
     def finish_run(
         self,
@@ -254,16 +328,29 @@ class IndexStore:
         duration_ms: float = 0.0,
         error_message: str | None = None,
     ) -> None:
-        with self._session() as conn:
-            conn.execute(
-                """
-                UPDATE index_runs
-                SET completed_at = ?, status = ?, files_indexed = ?, files_removed = ?,
-                    duration_ms = ?, error_message = ?
-                WHERE id = ?
-                """,
-                (_now_iso(), status, files_indexed, files_removed, duration_ms, error_message, run_id),
-            )
+        try:
+            with self._session() as conn:
+                conn.execute(
+                    """
+                    UPDATE index_runs
+                    SET completed_at = ?, status = ?, files_indexed = ?, files_removed = ?,
+                        duration_ms = ?, error_message = ?
+                    WHERE id = ?
+                    """,
+                    (_now_iso(), status, files_indexed, files_removed, duration_ms, error_message, run_id),
+                )
+        finally:
+            # Release only after the final status is stored: a store that
+            # finds the lease free then sees the run is no longer running.
+            self._release_lease(run_id)
+
+    def _release_lease(self, run_id: int) -> None:
+        with self._leases_lock:
+            lease = self._leases.pop(run_id, None)
+        if lease is None:
+            return
+        lease.close()
+        _remove_lease_file(self._lease_path(run_id))
 
     def get_existing_files(self) -> dict[str, tuple[int, str, float]]:
         """Return relative_path -> (file_id, content_sha256, mtime)."""

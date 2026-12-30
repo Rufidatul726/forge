@@ -1,8 +1,13 @@
+import os
+import subprocess
+import sys
+from contextlib import closing
 from pathlib import Path
-
 
 from forge.intelligence.indexer import RepositoryIndexer
 from forge.intelligence.store import IndexStore
+
+BACKEND = Path(__file__).resolve().parents[1]
 
 
 def test_indexer_initial_run(tmp_path: Path):
@@ -88,18 +93,30 @@ def test_indexer_corrupted_db_recovery(tmp_path: Path):
 
 def test_indexer_interrupted_run_recovery(tmp_path: Path):
     (tmp_path / "main.py").write_text("def test(): pass\n", encoding="utf-8")
+    # The owning process dies mid-run, without finishing it.
+    child = subprocess.run(
+        [sys.executable, "-c", _START_RUN_AND_DIE, str(tmp_path)],
+        cwd=BACKEND,
+        env={**os.environ, "PYTHONPATH": str(BACKEND / "src")},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert child.returncode == 0, child.stderr
+    run_id = int(child.stdout)
+
+    # The next store (as on restart) finds the run abandoned.
     store = IndexStore(tmp_path)
-
-    # Start a run but never finish it
-    run_id = store.start_run()
-
-    # Verify run is marked 'running'
-    with store._connect() as conn:
+    with closing(store._connect()) as conn:
         status = conn.execute("SELECT status FROM index_runs WHERE id = ?", (run_id,)).fetchone()[0]
-        assert status == "running"
+        assert status == "interrupted"
 
-    # Instantiate a new store (as on process restart)
-    store2 = IndexStore(tmp_path)
-    with store2._connect() as conn:
-        status2 = conn.execute("SELECT status FROM index_runs WHERE id = ?", (run_id,)).fetchone()[0]
-        assert status2 == "interrupted"
+
+_START_RUN_AND_DIE = """
+import os, sys
+from pathlib import Path
+from forge.intelligence.store import IndexStore
+
+print(IndexStore(Path(sys.argv[1])).start_run(), flush=True)
+os._exit(0)
+"""
