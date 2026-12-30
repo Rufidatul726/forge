@@ -144,6 +144,12 @@ class AgentToolOutcome(BaseModel):
     command_timed_out: bool | None = None
     command_output_truncated: bool = False
     command_status: str | None = None
+    # The backend that ran the command, or would have: host or docker, its
+    # isolation, the image ID, and the run ID (only for a command that ran).
+    command_backend: str | None = None
+    command_isolation: str | None = None
+    command_image_id: str | None = None
+    command_run_id: str | None = None
     command_argv: list[str] | None = None
     command_cwd: str | None = None
     command_timeout_seconds: float | None = None
@@ -998,6 +1004,10 @@ class AgentService:
                         command_timed_out=tool_result.command_timed_out,
                         command_output_truncated=tool_result.command_output_truncated,
                         command_status=tool_result.command_status,
+                        command_backend=tool_result.command_backend,
+                        command_isolation=tool_result.command_isolation,
+                        command_image_id=tool_result.command_image_id,
+                        command_run_id=tool_result.command_run_id,
                         command_argv=call.arguments.get("argv") if call.name == "run_command" and isinstance(call.arguments.get("argv"), list) and all(isinstance(item, str) for item in call.arguments["argv"]) else None,
                         command_cwd=call.arguments.get("cwd", ".") if call.name == "run_command" and isinstance(call.arguments.get("cwd", "."), str) else None,
                         command_timeout_seconds=float(call.arguments.get("timeout_seconds", 30.0)) if call.name == "run_command" and isinstance(call.arguments.get("timeout_seconds", 30.0), (int, float)) and not isinstance(call.arguments.get("timeout_seconds", 30.0), bool) else None,

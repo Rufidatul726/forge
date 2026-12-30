@@ -645,7 +645,11 @@ def test_t_esc_01_the_running_container_has_the_hardened_configuration(sandbox) 
         threading.Thread(target=inspect, daemon=True).start()
 
     sandbox.backend._client_started = inspect_while_running
-    sandbox.run("import time; time.sleep(4)")
+    result = sandbox.run("import time; time.sleep(4)")
+    # The session records this run ID; the container carries the same one (M6.3).
+    assert inspected[0]["Name"] == f"/forge-exec-{result.run_id}"
+    assert inspected[0]["Config"]["Labels"]["forge.exec.run"] == result.run_id
+    assert (result.backend, result.isolation) == ("docker", "container")
     config = inspected[0]["HostConfig"]
     assert config["Privileged"] is False and not config["CapAdd"]
     assert config["CapDrop"] == ["ALL"]

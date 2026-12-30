@@ -78,7 +78,7 @@ Cloud provider adapters use a 30-second timeout. Ollama uses `OLLAMA_TIMEOUT_SEC
 
 To enable read-only API task workflows, set `AGENT_WORKSPACE_ROOT` to the repository directory on the server. The API supports both synchronous tasks (`POST /api/v1/agent/tasks`) and real-time Server-Sent Events streaming (`POST /api/v1/agent/tasks/stream`). In the frontend, configure a local API key before opening the workspace, use a suggested task or your own question to begin, and open **Task options** only when you need a model override, up to 10 safe workspace-relative context paths, or streaming responses with live typing indicators. Tasks cannot write files or execute commands.
 
-Sessions use SQLite at `<AGENT_WORKSPACE_ROOT>/.forge/sessions.sqlite3`; no additional database service or environment variable is required. Use `forge sessions create --workspace .`, `forge sessions list --workspace .`, `forge sessions show <id> --workspace .`, and `forge sessions delete <id> --workspace .` to manage the same sessions used by the API. The delete command asks for confirmation.
+Sessions use SQLite at `<AGENT_WORKSPACE_ROOT>/.forge/sessions.sqlite3`; no additional database service or environment variable is required. Use `forge sessions create --workspace .`, `forge sessions list --workspace .`, `forge sessions show <id> --workspace .`, and `forge sessions delete <id> --workspace .` to manage the same sessions used by the API. The delete command asks for confirmation. `forge sessions show` also lists each agent command's status and where it ran, for example `passed: docker (container, image sha256:…), run 3f2a…` or `passed: host (not sandboxed), run …`; sessions saved before M6.3 say `backend not recorded`.
 
 ## Run locally
 

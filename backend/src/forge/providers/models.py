@@ -34,6 +34,11 @@ class ToolResult(BaseModel):
     command_timed_out: bool | None = Field(default=None, exclude=True)
     command_output_truncated: bool = Field(default=False, exclude=True)
     command_status: str | None = Field(default=None, exclude=True)
+    # Where the command ran or would have run (M6.3): never sent to the model.
+    command_backend: str | None = Field(default=None, exclude=True)
+    command_isolation: str | None = Field(default=None, exclude=True)
+    command_image_id: str | None = Field(default=None, exclude=True)
+    command_run_id: str | None = Field(default=None, exclude=True)
     write_changed: bool | None = Field(default=None, exclude=True)
     # True only when the user declined a proposed write; nothing was written.
     write_denied: bool = Field(default=False, exclude=True)

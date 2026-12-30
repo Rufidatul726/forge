@@ -247,12 +247,25 @@ async def _handle_list_files(args: ListFilesArgs, ctx: ToolExecutionContext) -> 
 
 
 async def _handle_run_command(args: RunCommandArgs, ctx: ToolExecutionContext) -> ToolResult:
+    # The proposal says which backend would run the command, so even a denied
+    # command is recorded with it. A refusal before the proposal (an
+    # unavailable sandbox) still names the selected backend.
+    proposals: list[CommandProposal] = []
+    approved: list[CommandProposal] = []
+    decide = (
+        ctx.approve_command
+        if ctx.policy_config.requires_approval("run_command", read_only=False)
+        else (lambda p: True)
+    )
+
+    def approve(proposal: CommandProposal) -> bool:
+        proposals.append(proposal)
+        decision = decide(proposal)
+        if decision is True:
+            approved.append(proposal)
+        return decision
+
     try:
-        approve = (
-            ctx.approve_command
-            if ctx.policy_config.requires_approval("run_command", read_only=False)
-            else (lambda p: True)
-        )
         result = await ctx.command_runner.run(
             args.argv,
             approve=approve,
@@ -278,12 +291,23 @@ async def _handle_run_command(args: RunCommandArgs, ctx: ToolExecutionContext) -
             command_timed_out=result.timed_out,
             command_output_truncated=result.stdout_truncated or result.stderr_truncated or len(stdout) != len(result.stdout) or len(stderr) != len(result.stderr),
             command_status="timed_out" if result.timed_out else "passed" if result.exit_code == 0 else "nonzero_exit",
+            command_backend=result.backend,
+            command_isolation=result.isolation,
+            command_image_id=result.image_id,
+            command_run_id=result.run_id,
         )
     except (CommandError, ValueError) as error:
+        proposed = proposals[-1].backend if proposals else None
         return ToolResult(
             name="run_command",
             ok=False,
             content=getattr(error, "public_message", str(error)),
+            command_backend=proposed.name if proposed else getattr(ctx.command_runner.backend, "name", None),
+            command_isolation=proposed.isolation.value if proposed else None,
+            command_image_id=proposed.image_id if proposed else None,
+            # Approved but not started: the attempt has a run ID that the
+            # logs (and a container label) carry. A denial has none.
+            command_run_id=approved[-1].run_id if approved else None,
             command_status=("approval_denied" if isinstance(error, CommandPermissionDeniedError)
                             else "policy_blocked" if isinstance(error, CommandPolicyError)
                             # Refused before approval; nothing ran, and there is no host fallback.

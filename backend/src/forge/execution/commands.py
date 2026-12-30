@@ -5,7 +5,7 @@ import signal
 import subprocess
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import Protocol
 
@@ -170,7 +170,14 @@ class CommandRunner:
             )
             raise CommandPermissionDeniedError("Command was not approved")
 
-        return await self.backend.execute(proposal, max_output_bytes=self.max_output_bytes)
+        result = await self.backend.execute(proposal, max_output_bytes=self.max_output_bytes)
+        return replace(
+            result,
+            backend=proposal.backend.name,
+            run_id=proposal.run_id,
+            isolation=proposal.backend.isolation.value,
+            image_id=proposal.backend.image_id,
+        )
 
     @staticmethod
     def _validate_arguments(argv: Sequence[str]) -> list[str]:
@@ -252,6 +259,8 @@ class HostBackend:
     process tree is contained (a Windows job, or the POSIX process group)
     so nothing it starts outlives it, except what leaves the group on POSIX.
     """
+
+    name = "host"
 
     def locate(self, name: str, workspace_root: Path) -> PurePath:
         executable = find_on_path(name, exclude=(Path.cwd(), workspace_root))

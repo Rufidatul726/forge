@@ -47,16 +47,5 @@ class ToolDispatcher:
 
         # Execute handler
         result = await tool.handler(validated_args, self._context)
-        return ToolResult(
-            call_id=tool_call.id,
-            name=result.name,
-            ok=result.ok,
-            content=result.content,
-            observed_paths=result.observed_paths,
-            command_exit_code=result.command_exit_code,
-            command_timed_out=result.command_timed_out,
-            command_output_truncated=result.command_output_truncated,
-            command_status=result.command_status,
-            write_changed=result.write_changed,
-            write_denied=result.write_denied,
-        )
+        # Copy every field, so a field added to ToolResult is never dropped here.
+        return result.model_copy(update={"call_id": tool_call.id})

@@ -31,7 +31,6 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath
-from uuid import uuid4
 
 from forge.config import forge_directory
 from forge.context.workspace import (
@@ -58,6 +57,7 @@ DEFAULT_SANDBOX_IMAGE = "forge-sandbox:latest"
 # can never be taken for a docker CLI option.
 _IMAGE_REFERENCE = re.compile(r"[a-z0-9][a-z0-9._/-]{0,254}(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?")
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
+_RUN_ID = re.compile(r"[0-9a-f]{32}")
 SANDBOX_IMAGE_LABEL = "org.forge.sandbox"
 MAX_MASKS = 256
 MAX_MASK_SCAN_ENTRIES = 100_000
@@ -262,6 +262,8 @@ def check_image_settings(image: str, image_id: str | None) -> None:
 class DockerSandboxBackend:
     """One hardened container per approved command (§4.7)."""
 
+    name = "docker"
+
     def __init__(
         self,
         *,
@@ -327,6 +329,9 @@ class DockerSandboxBackend:
         image_id = proposal.backend.image_id
         if proposal.backend.name != "docker" or not image_id:
             raise SandboxUnavailableError("Sandbox refused: the proposal was not prepared for the Docker sandbox")
+        # The run ID names the container and labels it: only the runner's hex form.
+        if not _RUN_ID.fullmatch(proposal.run_id):
+            raise CommandExecutionError("Sandbox refused: malformed run id")
         async with self._slots:
             return await self._run(proposal, image_id, max_output_bytes)
 
@@ -339,7 +344,7 @@ class DockerSandboxBackend:
         # Forge creates .forge itself, so the container runtime never creates
         # the mount point (on Linux it would be root-owned).
         forge_directory(root).mkdir(exist_ok=True)
-        run_id = uuid4().hex
+        run_id = proposal.run_id
         name = f"forge-exec-{run_id}"
         cleanup_errors: list[str] = []
         with tempfile.TemporaryDirectory(prefix="forge-sandbox-") as scratch:

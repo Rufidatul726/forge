@@ -219,6 +219,42 @@ def _backend_config(root: Path, sandbox: str | None) -> ExecutionBackendConfig:
     return config
 
 
+def _tool_outcome_record(outcome: Any) -> dict[str, object]:
+    """The session record of one agent tool call.
+
+    For a command it says where the command ran (or would have): the backend,
+    its isolation, the image ID and the run ID, which the logs and a sandbox
+    container's label carry too. Never the arguments or the output.
+    """
+    record: dict[str, object] = {"name": outcome.name, "ok": outcome.ok}
+    if outcome.name == "run_command":
+        record.update(
+            status=outcome.command_status,
+            backend=outcome.command_backend,
+            isolation=outcome.command_isolation,
+            image_id=outcome.command_image_id,
+            run_id=outcome.command_run_id,
+        )
+    return record
+
+
+def _describe_command_record(record: dict[str, object]) -> str:
+    backend = record.get("backend")
+    if backend is None:
+        # Recorded before M6.3, or refused before any backend was chosen.
+        where = "backend not recorded"
+    elif record.get("isolation") is None:
+        # Refused before the backend reported what it enforces.
+        where = f"{backend} selected"
+    elif record.get("isolation") == "none":
+        where = f"{backend} (not sandboxed)"
+    else:
+        where = f"{backend} ({record.get('isolation')}, image {record.get('image_id')})"
+    status = record.get("status") or ("ok" if record.get("ok") else "failed")
+    run = f", run {record['run_id']}" if record.get("run_id") else ""
+    return f"{status}: {where}{run}"
+
+
 def _check_sandbox_option(sandbox: str | None) -> None:
     if sandbox is not None and sandbox not in BACKEND_NAMES:
         raise typer.BadParameter(f"--sandbox must be one of: {', '.join(BACKEND_NAMES)}")
@@ -496,7 +532,7 @@ def main(
             # One transaction for the whole exchange: the turns are never
             # stored without the outcomes that describe them.
             exchange_outcomes: list[tuple[str, dict[str, object]]] = [
-                ("agent_tool", {"name": outcome.name, "ok": outcome.ok}) for outcome in result.tool_outcomes
+                ("agent_tool", _tool_outcome_record(outcome)) for outcome in result.tool_outcomes
             ]
             exchange_outcomes.append(("research", result.research_diagnostics))
             if result.recovery_limit_reached:
@@ -695,6 +731,14 @@ def show_session(
         console.print(Text(f"{turn.role}: {turn.content}"))
     if not session.turns:
         console.print("[dim]No conversation turns.[/]")
+    commands = [
+        outcome.payload for outcome in session.outcomes
+        if outcome.kind == "agent_tool" and outcome.payload.get("name") == "run_command"
+    ]
+    if commands:
+        console.print("[bold]Commands:[/]")
+        for record in commands:
+            console.print(Text(f"  {_describe_command_record(record)}", overflow="fold"))
 
 
 @sessions_app.command("delete")

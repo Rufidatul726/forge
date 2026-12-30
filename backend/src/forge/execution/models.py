@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path, PurePath
+from uuid import uuid4
 
 
 class CommandError(Exception):
@@ -92,6 +93,9 @@ class CommandProposal:
     working_directory: Path
     timeout_seconds: float
     backend: BackendCapabilities = HOST_CAPABILITIES
+    # Identifies this run in the session record, the logs and (for a
+    # container backend) the container's name and label.
+    run_id: str = field(default_factory=lambda: uuid4().hex)
 
 
 @dataclass(frozen=True)
@@ -110,3 +114,8 @@ class CommandResult:
     # Cleanup that failed, such as a container that could not be removed.
     # Never ignored silently: callers can show it, and it is logged.
     cleanup_errors: tuple[str, ...] = ()
+    # Stamped by CommandRunner from the approved proposal, so the result says
+    # what ran it whichever backend built it.
+    run_id: str | None = None
+    isolation: str = "none"
+    image_id: str | None = None
