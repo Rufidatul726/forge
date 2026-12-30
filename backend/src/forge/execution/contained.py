@@ -20,6 +20,7 @@ import os
 import signal
 import subprocess
 import threading
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -118,8 +119,11 @@ def _supervise(
     finally:
         # Exited or timed out: end it and everything it left behind.
         _end_tree(process, job)
+    # One deadline for both readers: joining each with its own limit would
+    # wait twice as long when an escaped process holds both pipes.
+    deadline = time.monotonic() + OUTPUT_DRAIN_SECONDS
     for reader in readers:
-        reader.join(timeout=OUTPUT_DRAIN_SECONDS)
+        reader.join(timeout=max(0.0, deadline - time.monotonic()))
     for reader, sink in zip(readers, sinks):
         if reader.is_alive():
             # An escaped process still holds the pipe; keep what was read.

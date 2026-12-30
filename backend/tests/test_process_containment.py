@@ -77,6 +77,24 @@ def _run(runner, argv, **kwargs):
     return asyncio.run(runner.run(argv, approve=_approve, **kwargs))
 
 
+def _assert_escaped_and_end_it(stdout: str) -> None:
+    """Record that the setsid() grandchild survived (the documented limit), then end it."""
+    escaped = int(stdout.split()[1])
+    try:
+        os.kill(escaped, 0)  # POSIX: signal 0 only checks that it exists.
+    except ProcessLookupError:
+        pytest.fail("the setsid() grandchild was ended; update the documented limit")
+    finally:
+        _end_escaped(escaped)
+
+
+def _end_escaped(pid: int) -> None:
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 def test_leftover_grandchild_ends_when_command_exits(tmp_path):
     marker = tmp_path / "marker.txt"
     code = _grandchild_code(marker, flags=LEFTOVER_FLAGS)
@@ -250,20 +268,13 @@ def test_escaped_grandchild_cannot_hold_the_runner(tmp_path):
     result = _run(CommandRunner(tmp_path), ["python", "-c", code], timeout_seconds=1)
     elapsed = time.monotonic() - started
 
-    assert result.timed_out is True
-    assert elapsed < 1 + 1 + 2 * OUTPUT_DRAIN_SECONDS + 3
     assert result.stdout.startswith("started"), result.stdout
-    assert result.stdout_truncated is True
-    escaped = int(result.stdout.split()[1])
     try:
-        os.kill(escaped, 0)  # POSIX: signal 0 only checks that it exists.
-    except ProcessLookupError:
-        pytest.fail("the setsid() grandchild was ended; update the documented limit")
+        assert result.timed_out is True
+        assert elapsed < 1 + 1 + 2 * OUTPUT_DRAIN_SECONDS + 3, elapsed
+        assert result.stdout_truncated is True
     finally:
-        try:
-            os.kill(escaped, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        _assert_escaped_and_end_it(result.stdout)
 
 
 # --- Synchronous runner used by the benchmark and verifier (M6.1 A-6) -------
@@ -374,15 +385,10 @@ def test_contained_run_escaped_grandchild_cannot_hold_it(tmp_path):
     result = contained.run_contained([sys.executable, "-c", code], timeout=20, max_output_bytes=1024)
     elapsed = time.monotonic() - started
 
-    assert elapsed < contained.OUTPUT_DRAIN_SECONDS + 5
-    assert result.returncode == 0 and result.stdout_truncated is True
-    escaped = int(result.stdout.split()[1])
+    assert result.stdout.startswith(b"started"), result.stdout
     try:
-        os.kill(escaped, 0)  # POSIX: signal 0 only checks that it exists.
-    except ProcessLookupError:
-        pytest.fail("the setsid() grandchild was ended; update the documented limit")
+        # One shared drain deadline: holding both pipes must not double it.
+        assert elapsed < contained.OUTPUT_DRAIN_SECONDS + 3, elapsed
+        assert result.returncode == 0 and result.stdout_truncated is True
     finally:
-        try:
-            os.kill(escaped, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        _assert_escaped_and_end_it(result.stdout.decode())
