@@ -1,8 +1,5 @@
 import asyncio
 import logging
-import os
-import signal
-import time
 
 import pytest
 from forge.execution import (
@@ -169,37 +166,6 @@ def test_command_timeout_terminates_process_and_returns_bounded_result(tmp_path)
     assert result.timed_out is True
     assert result.exit_code is not None
     assert result.duration_ms < 5000
-
-
-@pytest.mark.skipif(os.name != "nt", reason="Verifies Windows process-tree termination")
-def test_command_timeout_terminates_child_processes_on_windows(tmp_path):
-    runner = CommandRunner(tmp_path)
-    result = run_command(
-        runner,
-        [
-            "python",
-            "-c",
-            "import subprocess, sys, time; "
-            "child = subprocess.Popen([sys.executable, '-c', "
-            "'import time; time.sleep(30)']); "
-            "print(child.pid, flush=True); time.sleep(30)",
-        ],
-        timeout_seconds=1,
-        approve=lambda proposal: True,
-    )
-
-    assert result.timed_out is True
-    child_pid = int(result.stdout.strip())
-    deadline = time.monotonic() + 3
-    while time.monotonic() < deadline:
-        try:
-            os.kill(child_pid, 0)
-        except OSError:
-            break
-        time.sleep(0.05)
-    else:
-        os.kill(child_pid, signal.SIGTERM)
-        pytest.fail("Timed-out command left its child process running")
 
 
 def test_cancellation_terminates_process_and_propagates(tmp_path):

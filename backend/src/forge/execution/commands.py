@@ -8,6 +8,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 
+from forge.execution.windows_job import CREATE_SUSPENDED, WindowsJob
+
 DEFAULT_TIMEOUT_SECONDS = 30.0
 MAX_TIMEOUT_SECONDS = 300.0
 DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024
@@ -15,6 +17,9 @@ MAX_ARGUMENTS = 64
 MAX_ARGUMENT_BYTES = 16 * 1024
 MAX_TOTAL_ARGUMENT_BYTES = 64 * 1024
 TERMINATION_GRACE_SECONDS = 1.0
+# How long to keep reading output after the command has ended or been killed.
+OUTPUT_DRAIN_SECONDS = 5.0
+EXIT_POLL_SECONDS = 0.05
 
 _DEFAULT_ALLOWED_EXECUTABLES = frozenset(
     {"git", "npm", "node", "python", "python3", "pytest", "ruff", "uv"}
@@ -78,10 +83,24 @@ class CommandResult:
     duration_ms: float
 
 
-@dataclass(frozen=True)
-class _CapturedOutput:
-    content: bytes
-    truncated: bool
+@dataclass
+class _OutputSink:
+    """Output read so far, kept even if reading is abandoned."""
+
+    chunks: list[bytes] = field(default_factory=list)
+    size: int = 0
+    truncated: bool = False
+
+    def add(self, chunk: bytes, limit: int) -> None:
+        remaining = limit - self.size
+        if remaining > 0:
+            self.chunks.append(chunk[:remaining])
+            self.size += min(len(chunk), remaining)
+        if len(chunk) > remaining:
+            self.truncated = True
+
+    def content(self) -> bytes:
+        return b"".join(self.chunks)
 
 
 class CommandRunner:
@@ -160,54 +179,89 @@ class CommandRunner:
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         environment["UV_OFFLINE"] = "1"
         creation_options: dict[str, object] = {}
+        job: WindowsJob | None = None
         if os.name == "nt":
-            creation_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            # Started suspended, so the command is inside its job before it
+            # can start any process of its own.
+            creation_options["creationflags"] = (
+                subprocess.CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED
+            )
+            try:
+                job = WindowsJob()
+            except OSError as exc:
+                self._log_containment_failure(proposal, exc)
+                raise CommandExecutionError(
+                    "Approved command was not started: a Windows job to contain it could not be created"
+                ) from exc
         else:
             creation_options["start_new_session"] = True
 
         try:
-            process = await asyncio.create_subprocess_exec(
-                executable,
-                *proposal.argv[1:],
-                cwd=proposal.working_directory,
-                env=environment,
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                **creation_options,
-            )
-        except OSError as exc:
-            logger.warning(
-                "command_start_failed root=%s executable=%s error_type=%s",
-                self.workspace_root,
-                proposal.executable,
-                type(exc).__name__,
-            )
-            raise CommandExecutionError(
-                "Approved command could not be started"
-            ) from exc
+            try:
+                process = await asyncio.create_subprocess_exec(
+                    executable,
+                    *proposal.argv[1:],
+                    cwd=proposal.working_directory,
+                    env=environment,
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    **creation_options,
+                )
+            except OSError as exc:
+                logger.warning(
+                    "command_start_failed root=%s executable=%s error_type=%s",
+                    self.workspace_root,
+                    proposal.executable,
+                    type(exc).__name__,
+                )
+                raise CommandExecutionError(
+                    "Approved command could not be started"
+                ) from exc
+            if job is not None:
+                try:
+                    job.assign(process.pid)
+                    job.resume(process.pid)
+                except OSError as exc:
+                    # Still suspended: it has run no code. End it unrun.
+                    if process.returncode is None:
+                        process.kill()
+                    await process.wait()
+                    self._log_containment_failure(proposal, exc)
+                    raise CommandExecutionError(
+                        "Approved command was not run: it could not be placed in a Windows job"
+                    ) from exc
+            return await self._supervise(proposal, process, job, started_at)
+        finally:
+            if job is not None:
+                # KILL_ON_JOB_CLOSE: anything still in the job ends here.
+                job.close()
 
+    async def _supervise(
+        self,
+        proposal: CommandProposal,
+        process: asyncio.subprocess.Process,
+        job: WindowsJob | None,
+        started_at: float,
+    ) -> CommandResult:
+        stdout = _OutputSink()
+        stderr = _OutputSink()
         process_wait_task = asyncio.create_task(process.wait())
-        stdout_task = asyncio.create_task(self._capture(process.stdout))
-        stderr_task = asyncio.create_task(self._capture(process.stderr))
-        timed_out = False
+        stdout_task = asyncio.create_task(self._capture(process.stdout, stdout))
+        stderr_task = asyncio.create_task(self._capture(process.stderr, stderr))
         try:
-            _, pending = await asyncio.wait(
-                {process_wait_task, stdout_task, stderr_task},
-                timeout=proposal.timeout_seconds,
-            )
-            if pending:
-                timed_out = True
-                await self._terminate(process)
-            _, stdout, stderr = await asyncio.gather(
-                process_wait_task,
-                stdout_task,
-                stderr_task,
-            )
+            # The command ends when its own process exits. Whatever it left
+            # behind is then ended too: the job on Windows, the process group
+            # on POSIX. Process.wait() cannot detect that exit, because it
+            # also waits for both pipes to close, which a leftover process
+            # holding them can delay indefinitely.
+            timed_out = not await self._exited(process, proposal.timeout_seconds)
+            await self._terminate(process, job)
+            await self._finish(process, process_wait_task, stdout_task, stderr_task, stdout, stderr)
         except asyncio.CancelledError:
-            await asyncio.shield(self._terminate(process))
+            await asyncio.shield(self._terminate(process, job))
             await asyncio.shield(
-                asyncio.gather(process_wait_task, stdout_task, stderr_task)
+                self._finish(process, process_wait_task, stdout_task, stderr_task, stdout, stderr)
             )
             duration_ms = (time.perf_counter() - started_at) * 1000
             logger.warning(
@@ -220,13 +274,14 @@ class CommandRunner:
             raise
 
         duration_ms = (time.perf_counter() - started_at) * 1000
+        stdout_content, stderr_content = stdout.content(), stderr.content()
         result = CommandResult(
             executable=proposal.executable,
             working_directory=proposal.working_directory.relative_to(self.workspace_root).as_posix()
             or ".",
             exit_code=process.returncode,
-            stdout=stdout.content.decode("utf-8", errors="replace"),
-            stderr=stderr.content.decode("utf-8", errors="replace"),
+            stdout=stdout_content.decode("utf-8", errors="replace"),
+            stderr=stderr_content.decode("utf-8", errors="replace"),
             stdout_truncated=stdout.truncated,
             stderr_truncated=stderr.truncated,
             timed_out=timed_out,
@@ -240,104 +295,145 @@ class CommandRunner:
             result.working_directory,
             result.exit_code,
             result.timed_out,
-            len(stdout.content),
-            len(stderr.content),
+            len(stdout_content),
+            len(stderr_content),
             stdout.truncated or stderr.truncated,
             result.duration_ms,
         )
         return result
 
-    async def _capture(self, stream: asyncio.StreamReader | None) -> _CapturedOutput:
+    @staticmethod
+    async def _exited(process: asyncio.subprocess.Process, timeout: float) -> bool:
+        """Whether the process itself exits within ``timeout``, pipes aside.
+
+        ``returncode`` is set as soon as the process ends, before its pipes
+        close.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while process.returncode is None:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return False
+            await asyncio.sleep(min(EXIT_POLL_SECONDS, remaining))
+        return True
+
+    async def _capture(self, stream: asyncio.StreamReader | None, sink: _OutputSink) -> None:
         if stream is None:
-            return _CapturedOutput(content=b"", truncated=False)
-
-        chunks: list[bytes] = []
-        size = 0
-        truncated = False
+            return
         while chunk := await stream.read(64 * 1024):
-            remaining = self.max_output_bytes - size
-            if remaining > 0:
-                chunks.append(chunk[:remaining])
-                size += min(len(chunk), remaining)
-            if len(chunk) > remaining:
-                truncated = True
-        return _CapturedOutput(content=b"".join(chunks), truncated=truncated)
+            sink.add(chunk, self.max_output_bytes)
 
-    async def _terminate(self, process: asyncio.subprocess.Process) -> None:
-        if os.name == "nt":
-            await self._terminate_windows_tree(process)
-            return
-
-        if process.returncode is not None:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            return
-
-        try:
-            os.killpg(process.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            return
-
-        try:
-            await asyncio.wait_for(process.wait(), timeout=TERMINATION_GRACE_SECONDS)
-        except TimeoutError:
-            pass
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        await process.wait()
-
-    async def _terminate_windows_tree(
-        self, process: asyncio.subprocess.Process
+    async def _drain(
+        self,
+        stdout_task: "asyncio.Task[None]",
+        stderr_task: "asyncio.Task[None]",
+        stdout: _OutputSink,
+        stderr: _OutputSink,
     ) -> None:
-        system_root = os.environ.get("SYSTEMROOT")
-        taskkill = (
-            Path(system_root) / "System32" / "taskkill.exe"
-            if system_root
-            else None
+        """Wait a bounded time for both pipes to close after the command ended.
+
+        A process that outlived the command and kept the pipes open (on
+        POSIX, one that left the process group) would otherwise hold the
+        runner until it exits. What was read is kept and marked truncated.
+        """
+        _, pending = await asyncio.wait(
+            {stdout_task, stderr_task}, timeout=OUTPUT_DRAIN_SECONDS
         )
-        tree_terminated = False
-        if taskkill is not None and taskkill.is_file():
-            killer: asyncio.subprocess.Process | None = None
+        if not pending:
+            return
+        logger.warning(
+            "command_output_left_open root=%s streams=%d",
+            self.workspace_root,
+            len(pending),
+        )
+        for task, sink in ((stdout_task, stdout), (stderr_task, stderr)):
+            if task in pending:
+                task.cancel()
+                sink.truncated = True
+        await asyncio.gather(*pending, return_exceptions=True)
+
+    async def _finish(
+        self,
+        process: asyncio.subprocess.Process,
+        process_wait_task: "asyncio.Task[int]",
+        stdout_task: "asyncio.Task[None]",
+        stderr_task: "asyncio.Task[None]",
+        stdout: _OutputSink,
+        stderr: _OutputSink,
+    ) -> None:
+        """Collect output and close the pipes, each within a bounded time."""
+        await self._drain(stdout_task, stderr_task, stdout, stderr)
+        if not process_wait_task.done():
+            # A process outside our reach still holds a pipe. Close our end
+            # so asyncio can finish the transport; there is no public API.
+            transport = getattr(process, "_transport", None)
+            if transport is not None:
+                transport.close()
+        _, pending = await asyncio.wait({process_wait_task}, timeout=OUTPUT_DRAIN_SECONDS)
+        if pending:
+            process_wait_task.cancel()
+            await asyncio.gather(process_wait_task, return_exceptions=True)
+
+    async def _terminate(
+        self, process: asyncio.subprocess.Process, job: WindowsJob | None
+    ) -> None:
+        """End the command and everything it started that is still reachable.
+
+        Called once the command's own process has exited or timed out, and on
+        cancellation. Never waits for the pipes, only for the process itself.
+        """
+        if job is not None:
             try:
-                killer = await asyncio.create_subprocess_exec(
-                    str(taskkill),
-                    "/PID",
-                    str(process.pid),
-                    "/T",
-                    "/F",
-                    stdin=asyncio.subprocess.DEVNULL,
-                    stdout=asyncio.subprocess.DEVNULL,
-                    stderr=asyncio.subprocess.DEVNULL,
-                    creationflags=subprocess.CREATE_NO_WINDOW,
-                )
-                await asyncio.wait_for(
-                    killer.wait(), timeout=TERMINATION_GRACE_SECONDS
-                )
-                tree_terminated = killer.returncode == 0
-            except (OSError, TimeoutError) as exc:
+                job.terminate()
+            except OSError as exc:
                 logger.warning(
-                    "command_tree_termination_failed pid=%d error_type=%s",
+                    "command_job_termination_failed pid=%d error_type=%s",
                     process.pid,
                     type(exc).__name__,
                 )
-                if killer is not None and killer.returncode is None:
-                    killer.kill()
-                    await killer.wait()
-        else:
-            logger.warning("command_tree_termination_unavailable pid=%d", process.pid)
+            if process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+            await self._exited(process, TERMINATION_GRACE_SECONDS * 5)
+            return
 
-        if not tree_terminated:
-            try:
-                os.kill(process.pid, signal.CTRL_BREAK_EVENT)
-            except OSError:
-                pass
-        if process.returncode is None:
-            process.kill()
-        await process.wait()
+        # POSIX: the command leads its own process group (start_new_session),
+        # so the group ID is its PID. Processes that called setsid() have left
+        # the group and are not reached; containing them needs the sandbox.
+        if process.returncode is not None:
+            # The leader has exited; end anything it left in its group.
+            self._kill_group(process.pid, signal.SIGKILL)
+            return
+
+        if not self._kill_group(process.pid, signal.SIGTERM):
+            return
+        await self._exited(process, TERMINATION_GRACE_SECONDS)
+        self._kill_group(process.pid, signal.SIGKILL)
+        await self._exited(process, TERMINATION_GRACE_SECONDS * 5)
+
+    @staticmethod
+    def _kill_group(process_group: int, signal_number: int) -> bool:
+        """Signal a process group; False when it no longer exists."""
+        try:
+            os.killpg(process_group, signal_number)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            logger.warning("command_group_signal_denied pgid=%d", process_group)
+            return False
+        return True
+
+    def _log_containment_failure(self, proposal: CommandProposal, exc: OSError) -> None:
+        logger.warning(
+            "command_containment_failed root=%s executable=%s error_type=%s winerror=%s",
+            self.workspace_root,
+            proposal.executable,
+            type(exc).__name__,
+            getattr(exc, "winerror", None) or exc.errno,
+        )
 
     @staticmethod
     def _validate_arguments(argv: Sequence[str]) -> list[str]:
