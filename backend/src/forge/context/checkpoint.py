@@ -14,6 +14,7 @@ from forge.context.workspace import (
     Workspace,
     WorkspacePathError,
     WorkspacePermissionDeniedError,
+    is_link,
 )
 
 logger = logging.getLogger("forge.checkpoint")
@@ -170,7 +171,7 @@ class CheckpointManager:
         # Reject symlinks in target and any existing ancestor components up to workspace root
         curr = self.workspace_root / p
         while curr != self.workspace_root and curr != curr.parent:
-            if curr.is_symlink() or os.path.islink(curr):
+            if is_link(curr):
                 raise WorkspacePathError(f"Symlink rejected in path: {rel_path}")
             curr = curr.parent
 
@@ -340,7 +341,7 @@ class CheckpointManager:
                     # The file existed originally, but user deleted it externally
                     conflicts.append(rel_path)
                     continue
-                if target.is_dir() or target.is_symlink() or os.path.islink(target):
+                if target.is_dir() or is_link(target):
                     conflicts.append(rel_path)
                     continue
 
@@ -377,7 +378,7 @@ class CheckpointManager:
                 if not target.exists():
                     skipped.append(rel_path)
                     continue
-                if target.is_dir() or target.is_symlink() or os.path.islink(target):
+                if target.is_dir() or is_link(target):
                     conflicts.append(rel_path)
                     continue
 

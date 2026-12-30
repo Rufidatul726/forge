@@ -87,7 +87,7 @@ Nothing else in `backend/src/forge` calls `subprocess`, `asyncio.create_subproce
 **None of these guards apply to EP-1.** An approved command can read `.env`, write `.git/hooks/pre-commit`, rewrite `.git/config` or edit `.forge/config.json`. It can also do the same anywhere else the user can.
 
 Two weaker points in the file tools themselves:
-- **(by inspection)** `_resolve_write_target` checks each path component with `is_symlink()`. On Windows that returns `False` for directory junctions. The later `resolve()` and containment checks still catch a junction that points outside the root, but no test covers it.
+- **(by inspection)** `_resolve_write_target` checks each path component with `is_symlink()`. On Windows that returns `False` for directory junctions. The later `resolve()` and containment checks still catch a junction that points outside the root, but no test covers it. **Tested and resolved in M6.1** (§7 item 5): those checks held, but junctions were otherwise treated as plain directories.
 - **(by inspection)** The checks and `os.replace` are not atomic with respect to other processes. Today the main source of a concurrent process in the workspace would be a leftover from EP-1 (see the orphan finding above). Ending orphans therefore also narrows this race.
 
 ### 1.7 Checkpoints
@@ -128,7 +128,7 @@ Checkpoints record files changed through `write_file` only. **Changes made by co
 | A-6 | Low | EP-5 and EP-8 kill only the direct child on timeout. | By inspection. **Resolved in M6.1** (§7). |
 | A-7 | Low | Command execution is not checkpointed and not summarised, so an approved command's file changes are invisible to `forge rollback` and to the user. | By inspection. |
 | A-8 | Low | The audit log omits argv by design. There is no per-execution identifier linking the log line, the session outcome and (later) a container. | By inspection (`command_completed` log line). |
-| A-9 | Info | Windows junction handling in workspace writes has no test (§1.6). | By inspection. |
+| A-9 | Info | Windows junction handling in workspace writes has no test (§1.6). | By inspection. **Resolved in M6.1** (§7): the outside-the-root checks held; junction traversal in listing, search, the scanner, checkpoints and benchmark state was fixed. |
 
 A-1 and A-2 sit outside the approval boundary, or let an approved action escape it in time, so they should be fixed in M6.1 before sandbox work begins (§7).
 
@@ -629,7 +629,13 @@ Review and accept or amend the threat model, boundary, mount policy and test mat
    - The tests for the normal-exit, pipe-holding, timeout and cancellation cases are cross-platform: on Windows the grandchild is fully detached, and on Linux and macOS it is an ordinary background child. POSIX-only tests: a grandchild ignoring SIGTERM is still ended after the command exits, and a `setsid` grandchild (T-PR-09) cannot hold the runner past the drain limit. That last test also asserts that the grandchild survives, so the documented limit is checked.
 3. **A-6 (done, 2026-12-30):** `execution/contained.py` `run_contained` is the synchronous form of the `CommandRunner` lifecycle (a Job Object on Windows, the process group on Linux and macOS; the tree is ended once the process exits or times out; output reads are bounded; containment failure refuses the run with `OSError`, which every caller already handles). The three runners now call it, with their names, signatures and results unchanged so existing test stubs still apply: `coding_benchmark._run_bounded_command` (EP-5/EP-6 fixture checks), `coding_benchmark._bounded_process` (Docker CLI calls in the EP-7 verifier) and `behavioural._bounded_run` (the EP-8 local hidden-check harness and the EP-7 batch run). Before, each killed only its direct child on timeout and nothing after a normal exit. Tests (T-PR-10) in `backend/tests/test_process_containment.py`: each runner with a leftover grandchild (all three fail on the previous code), timeout, a grandchild holding the pipe, output bounds, Windows job refusal and assignment refusal, and the POSIX `setsid` limit. This contains processes; it does not isolate them. EP-6 and EP-8 still run model-written code on the host (A-3), which M6.3 moves to the sandbox.
 4. **Label the host backend (done, 2026-12-30):** both command approval prompts (`forge run` and the agent's `run_command`) now go through one function, `cli.confirm_command`, which prints "Not sandboxed: commands run with your user account's access to files, the network and credentials, and can run any code in this repository." before asking. The autonomous-mode warning adds the same line when `run_command` runs without approval. No behaviour change. Tests: `test_run_command_shows_exact_proposal_and_requires_approval` and `test_autonomous_warning_says_commands_are_not_sandboxed` in `backend/tests/test_cli.py`.
-5. **A-9:** junction test for workspace writes (T-LN-06), with a fix only if it fails.
+5. **A-9 (done, 2026-12-30):** T-LN-06 in `backend/tests/test_windows_junctions.py`, using junctions made as `mklink /J` makes them (no privilege needed). Reads and writes through a junction to a directory outside the workspace, or to `.git`, were already refused by the resolve-and-contain checks, and nothing outside changed; those tests pass on the previous code and pin it. Treating junctions as plain directories did fail elsewhere, because `Path.is_symlink()` and `os.path.islink()` are False for them and `os.walk`, `Path.rglob` and `DirEntry.is_dir(follow_symlinks=False)` descend into them:
+   - A write through a junction to another directory inside the workspace succeeded, where the same write through a symlink is refused.
+   - Listing, search and the repository scanner descended into junctions. One junction back to the workspace root repeated every file 64 times, up to the Windows path length limit (7 s for a one-file scan, and more junctions multiply it).
+   - Checkpoint path validation and rollback accepted paths through a junction.
+   - The benchmark state capture read files through a junction a fixture command had planted, including outside the fixture.
+
+   Fix: `context.workspace.is_link()` (a symlink or a junction) replaces the symlink checks in all of these, so junctions are handled exactly as symlinks: writes through them are refused, walks do not descend into them, reads still resolve and must land inside the root. Five of the ten tests fail on the previous code. POSIX has no junctions; bind mounts there are outside Forge's control, as in §3.
 
 ### M6.2: Docker sandbox backend, opt-in (see §8)
 

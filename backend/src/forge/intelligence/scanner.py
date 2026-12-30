@@ -14,7 +14,7 @@ from git import InvalidGitRepositoryError, Repo
 from git.exc import GitError
 from git.refs.symbolic import SymbolicReference
 
-from forge.context.workspace import Workspace
+from forge.context.workspace import Workspace, is_link
 from forge.intelligence.models import (
     GitMetadata,
     ProjectManifest,
@@ -217,7 +217,8 @@ class RepoScanner:
         manifests: list[ProjectManifest] = []
         truncated = False
 
-        # Walk workspace directory safely without following symlinks
+        # Walk without following links. os.walk's followlinks=False still
+        # descends into Windows junctions, so those are pruned below too.
         for root, dirs, files in os.walk(self.workspace_root, followlinks=False):
             current_dir = Path(root)
             try:
@@ -233,7 +234,7 @@ class RepoScanner:
                     dirs.clear()
                     continue
                 # Reject symlink directories
-                if current_dir.is_symlink() or os.path.islink(current_dir):
+                if is_link(current_dir):
                     dirs.clear()
                     continue
                 directories.add(rel_dir_posix)
@@ -243,8 +244,7 @@ class RepoScanner:
                 d
                 for d in dirs
                 if not self._workspace._is_excluded(rel_dir / d)
-                and not (current_dir / d).is_symlink()
-                and not os.path.islink(current_dir / d)
+                and not is_link(current_dir / d)
             ]
             dirs.sort()
 
@@ -262,7 +262,7 @@ class RepoScanner:
                     continue
 
                 full_path = current_dir / file_name
-                if full_path.is_symlink() or os.path.islink(full_path):
+                if is_link(full_path):
                     continue
 
                 try:

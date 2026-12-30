@@ -438,11 +438,11 @@ def _write_fixture_file(root: Path, raw_path: str, content: str) -> None:
     current = root
     for part in relative.parts[:-1]:
         current = current / part
-        if current.exists() and current.is_symlink():
-            raise BenchmarkSafetyError("Candidate path traverses a symlink")
+        if _is_link(current):
+            raise BenchmarkSafetyError("Candidate path traverses a symlink or junction")
         current.mkdir(exist_ok=True)
         _contained(root, current, must_exist=True)
-    if destination.exists() and (destination.is_symlink() or not destination.is_file()):
+    if _is_link(destination) or (destination.exists() and not destination.is_file()):
         raise BenchmarkSafetyError("Candidate may only replace regular files")
     _contained(root, destination.parent, must_exist=True)
     # Write exactly the dataset text. Translating newlines (the Windows
@@ -456,7 +456,7 @@ def _delete_fixture_file(root: Path, raw_path: str) -> None:
     target = root / _safe_relative_path(raw_path)
     if not target.exists(): return
     resolved = _contained(root, target, must_exist=True)
-    if target.is_symlink() or not resolved.is_file():
+    if _is_link(target) or not resolved.is_file():
         raise BenchmarkSafetyError("Candidate may only delete regular fixture files")
     target.unlink()
 
@@ -676,11 +676,30 @@ def _materialize(root: Path, files: dict[str, str], attempt: CandidateAttempt) -
     for path, content in attempt.changes.items(): _write_fixture_file(root, path, content)
 
 
+def _is_link(path: Path) -> bool:
+    # Path.is_symlink() is False for a Windows junction, which also redirects.
+    return path.is_symlink() or os.path.isjunction(path)
+
+
+def _fixture_entries(root: Path):
+    """Yield every file and link under `root` without descending into links.
+
+    Path.rglob and os.walk both descend into Windows junctions, so a command
+    that planted one pointing outside the fixture had its target read here.
+    """
+    for dirpath, dirnames, filenames in os.walk(root):
+        current = Path(dirpath)
+        links = [name for name in dirnames if _is_link(current / name)]
+        dirnames[:] = [name for name in dirnames if name not in links]
+        for name in links + filenames:
+            yield current / name
+
+
 def _state(root: Path) -> dict[str, str]:
     files: dict[str, str] = {}
-    for item in root.rglob("*"):
+    for item in _fixture_entries(root):
         path = item.relative_to(root).as_posix()
-        if item.is_symlink():
+        if _is_link(item):
             # Record the link itself without opening its target, including when
             # it points outside the fixture. Such a path cannot match expected
             # text content and is visible as a modification.

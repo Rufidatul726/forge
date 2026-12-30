@@ -11,6 +11,16 @@ from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
+
+def is_link(path: str | os.PathLike[str]) -> bool:
+    """Whether `path` is a symbolic link or a Windows directory junction.
+
+    ``Path.is_symlink()`` and ``os.path.islink()`` are False for junctions,
+    which also redirect a path elsewhere and need no privilege to create.
+    """
+    return Path(path).is_symlink() or os.path.isjunction(path)
+
+
 MAX_FILE_BYTES = 1024 * 1024
 MAX_LIST_LIMIT = 1000
 MAX_SEARCH_LIMIT = 1000
@@ -325,6 +335,7 @@ class Workspace:
                     for d in dirnames
                     if d.casefold() not in _IGNORED_DIRECTORIES
                     and d.casefold() not in _SENSITIVE_DIRECTORIES
+                    and not os.path.isjunction(os.path.join(dirpath, d))  # os.walk follows these
                 ]
                 dirnames.sort()
                 current_p = Path(dirpath)
@@ -604,7 +615,7 @@ class Workspace:
         start_relative = Path(*base_parts) if base_parts else Path(".")
         start = self.root / start_relative
         if base_parts:
-            if self._is_excluded(start_relative) or start.is_symlink() or not start.is_dir():
+            if self._is_excluded(start_relative) or is_link(start) or not start.is_dir():
                 return
             try:
                 if not self._is_inside_root(start.resolve(strict=True)):
@@ -628,6 +639,8 @@ class Workspace:
             except OSError:
                 continue
             relative = Path(entry.path).relative_to(self.root)
+            if is_directory and entry.is_junction():
+                continue  # a link like a directory symlink, which is not followed either
             if is_directory:
                 if not self._is_excluded(relative):
                     stack.append(iter(self._sorted_entries(Path(entry.path))))
@@ -899,8 +912,8 @@ class Workspace:
         current = self.root
         for part in path.parts:
             current = current / part
-            if current.is_symlink():
-                raise WorkspacePathError("Workspace writes cannot follow symbolic links")
+            if is_link(current):
+                raise WorkspacePathError("Workspace writes cannot follow symbolic links or junctions")
 
         if self._is_excluded(relative):
             raise WorkspacePathError("Workspace path is outside the allowed writable files")
@@ -916,8 +929,8 @@ class Workspace:
             raise WorkspacePathError("Workspace path is outside the allowed writable files")
 
         target = parent / candidate.name
-        if target.is_symlink():
-            raise WorkspacePathError("Workspace writes cannot follow symbolic links")
+        if is_link(target):
+            raise WorkspacePathError("Workspace writes cannot follow symbolic links or junctions")
         try:
             resolved = target.resolve(strict=target.exists())
         except (OSError, RuntimeError) as exc:
