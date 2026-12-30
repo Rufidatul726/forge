@@ -20,10 +20,10 @@ import secrets
 import subprocess
 import sys
 import tempfile
-import threading
 from typing import Any, Literal
 from uuid import uuid4
 
+from forge.execution.contained import run_contained
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 HARNESS_PATH = Path(__file__).with_name("behavioural_harness.py")
@@ -210,26 +210,12 @@ def parse_harness_output(stdout: str, nonce: str, checks: list[dict[str, Any]], 
 
 def _bounded_run(argv: list[str], *, timeout: float, cwd: Path | None = None, env: dict[str, str] | None = None,
                  limit: int = MAX_HARNESS_OUTPUT_BYTES) -> tuple[bool, str]:
-    """Run with stdout kept up to ``limit`` bytes and stderr discarded."""
-    process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    buffer = bytearray()
+    """Run with stdout kept up to ``limit`` bytes and stderr discarded.
 
-    def drain() -> None:
-        assert process.stdout is not None
-        while chunk := process.stdout.read(65536):
-            buffer.extend(chunk[: max(0, limit - len(buffer))])
-
-    reader = threading.Thread(target=drain, daemon=True)
-    reader.start()
-    timed_out = False
-    try:
-        process.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        process.kill()
-        process.wait()
-    reader.join(timeout=2)
-    return timed_out, buffer.decode("utf-8", errors="replace")
+    Every process the harness starts ends with it (``run_contained``).
+    """
+    result = run_contained(argv, timeout=timeout, max_output_bytes=limit, cwd=cwd, env=env, capture_stderr=False)
+    return result.timed_out, result.stdout.decode("utf-8", errors="replace")
 
 
 def run_hidden_checks_locally(files: dict[str, str], checks: list[dict[str, Any]], *, timeout_seconds: float = HIDDEN_TIMEOUT_SECONDS) -> tuple[HiddenCheckOutcome, ...]:

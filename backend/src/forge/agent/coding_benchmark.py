@@ -26,6 +26,7 @@ from types import SimpleNamespace
 from typing import Any, Literal
 from uuid import uuid4
 
+from forge.execution.contained import run_contained
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 DATASET_PATH = Path(__file__).parent / "benchmarks" / "m5_coding.json"
@@ -641,39 +642,12 @@ def reference_attempt(case: dict[str, Any]) -> CandidateAttempt:
 def _run_bounded_command(
     argv: tuple[str, ...], *, root: Path, environment: dict[str, str], timeout_seconds: float,
 ) -> tuple[int | None, bool, str, str, bool, bool]:
-    """Run a command while draining both pipes without retaining unbounded output."""
-    process = subprocess.Popen(
-        argv, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE, env=environment,
+    """Run a command with bounded output; every process it starts ends with it."""
+    result = run_contained(
+        argv, timeout=timeout_seconds, max_output_bytes=MAX_COMMAND_OUTPUT_BYTES, cwd=root, env=environment,
     )
-    buffers = [bytearray(), bytearray()]
-    truncated = [False, False]
-
-    def drain(stream: Any, output: bytearray, index: int) -> None:
-        while chunk := stream.read(65536):
-            remaining = MAX_COMMAND_OUTPUT_BYTES - len(output)
-            if remaining > 0:
-                output.extend(chunk[:remaining])
-            if len(chunk) > remaining:
-                truncated[index] = True
-
-    readers = [
-        threading.Thread(target=drain, args=(stream, output, index), daemon=True)
-        for index, (stream, output) in enumerate(zip((process.stdout, process.stderr), buffers))
-    ]
-    for reader in readers:
-        reader.start()
-    timed_out = False
-    try:
-        process.wait(timeout=timeout_seconds)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        process.kill()
-        process.wait()
-    for reader in readers:
-        reader.join(timeout=2)
-    stdout, stderr = (buffer.decode("utf-8", errors="replace") for buffer in buffers)
-    return process.returncode, timed_out, stdout, stderr, truncated[0], truncated[1]
+    stdout, stderr = (value.decode("utf-8", errors="replace") for value in (result.stdout, result.stderr))
+    return result.returncode, result.timed_out, stdout, stderr, result.stdout_truncated, result.stderr_truncated
 
 
 def _run(root: Path, commands: list[list[str]], *, timeout_seconds: float = DEFAULT_COMMAND_TIMEOUT_SECONDS) -> tuple[bool, tuple[CommandOutcome, ...]]:
@@ -1093,27 +1067,9 @@ def evaluate_attempt_record(case: dict[str, Any], record: CodingAttemptRecord) -
 
 
 def _bounded_process(argv: list[str], *, timeout: float, cwd: Path | None = None) -> tuple[int | None, bool, str, str]:
-    """Drain both pipes while retaining at most MAX_COMMAND_OUTPUT_BYTES each."""
-    process = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    buffers = [bytearray(), bytearray()]
-
-    def drain(stream: Any, output: bytearray) -> None:
-        while chunk := stream.read(65536):
-            remaining = MAX_COMMAND_OUTPUT_BYTES - len(output)
-            if remaining > 0:
-                output.extend(chunk[:remaining])
-
-    readers = [threading.Thread(target=drain, args=(stream, buffer), daemon=True) for stream, buffer in zip((process.stdout, process.stderr), buffers)]
-    for reader in readers: reader.start()
-    timed_out = False
-    try:
-        process.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        process.kill()
-        process.wait()
-    for reader in readers: reader.join(timeout=2)
-    return process.returncode, timed_out, *(buffer.decode("utf-8", errors="replace") for buffer in buffers)
+    """Run with at most MAX_COMMAND_OUTPUT_BYTES kept per stream; every process it starts ends with it."""
+    result = run_contained(argv, timeout=timeout, max_output_bytes=MAX_COMMAND_OUTPUT_BYTES, cwd=cwd)
+    return result.returncode, result.timed_out, *(value.decode("utf-8", errors="replace") for value in (result.stdout, result.stderr))
 
 
 VERIFIER_OWNER_LABEL = "forge.m5.owner"

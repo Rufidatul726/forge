@@ -264,3 +264,125 @@ def test_escaped_grandchild_cannot_hold_the_runner(tmp_path):
             os.kill(escaped, signal.SIGKILL)
         except ProcessLookupError:
             pass
+
+
+# --- Synchronous runner used by the benchmark and verifier (M6.1 A-6) -------
+#
+# The benchmark's fixture commands, the hidden-check harness and the Docker CLI
+# calls run through forge.execution.contained.run_contained. Before it, they
+# killed only the direct child on timeout, and nothing after a normal exit.
+
+from forge.agent import behavioural, coding_benchmark  # noqa: E402
+from forge.execution import contained  # noqa: E402
+
+
+def _wrapper_runs(argv: list[str], root: Path):
+    """Each benchmark runner, called the way its callers call it."""
+    return {
+        "coding_benchmark._run_bounded_command": lambda: coding_benchmark._run_bounded_command(
+            tuple(argv), root=root, environment=dict(os.environ), timeout_seconds=20),
+        "coding_benchmark._bounded_process": lambda: coding_benchmark._bounded_process(argv, timeout=20, cwd=root),
+        "behavioural._bounded_run": lambda: behavioural._bounded_run(argv, timeout=20, cwd=root),
+    }
+
+
+@pytest.mark.parametrize("runner_name", list(_wrapper_runs([], Path("."))))
+def test_benchmark_runners_end_leftover_grandchildren(tmp_path, runner_name):
+    marker = tmp_path / "marker.txt"
+    argv = [sys.executable, "-c", _grandchild_code(marker, flags=LEFTOVER_FLAGS)]
+
+    _wrapper_runs(argv, tmp_path)[runner_name]()
+
+    assert _never_written(marker), f"{runner_name} left a grandchild running"
+
+
+def test_contained_run_timeout_ends_the_whole_tree(tmp_path):
+    marker = tmp_path / "marker.txt"
+    code = _grandchild_code(marker, flags=LEFTOVER_FLAGS, then="import time; time.sleep(30)")
+
+    result = contained.run_contained([sys.executable, "-c", code], timeout=1, max_output_bytes=1024)
+
+    assert result.timed_out is True
+    assert _never_written(marker)
+
+
+def test_contained_run_is_not_held_by_a_grandchild_holding_the_pipe(tmp_path):
+    marker = tmp_path / "marker.txt"
+    code = _grandchild_code(marker, inherit_output=True)
+
+    started = time.monotonic()
+    result = contained.run_contained([sys.executable, "-c", code], timeout=20, max_output_bytes=1024)
+
+    assert time.monotonic() - started < GRANDCHILD_DELAY_SECONDS - 1
+    assert result.timed_out is False and result.returncode == 0
+    assert result.stdout.startswith(b"started")
+    assert _never_written(marker)
+
+
+def test_contained_run_bounds_output_and_can_discard_stderr(tmp_path):
+    code = "import sys; sys.stdout.write('o' * 5000); sys.stderr.write('e' * 10)"
+
+    kept = contained.run_contained([sys.executable, "-c", code], timeout=20, max_output_bytes=100)
+    discarded = contained.run_contained([sys.executable, "-c", code], timeout=20, max_output_bytes=100,
+                                        capture_stderr=False)
+
+    assert kept.stdout == b"o" * 100 and kept.stdout_truncated is True
+    assert kept.stderr == b"e" * 10 and kept.stderr_truncated is False
+    assert discarded.stderr == b"" and discarded.stdout_truncated is True
+
+
+@windows_only
+def test_contained_run_is_refused_when_no_job_can_be_created(tmp_path, monkeypatch):
+    marker = tmp_path / "marker.txt"
+
+    def no_job():
+        raise OSError(5, "access denied")
+
+    monkeypatch.setattr(contained, "WindowsJob", no_job)
+
+    with pytest.raises(OSError):
+        contained.run_contained([sys.executable, "-c", f"open({str(marker)!r}, 'w')"], timeout=20,
+                                max_output_bytes=1024)
+    time.sleep(0.5)
+    assert not marker.exists()
+
+
+@windows_only
+def test_contained_run_that_cannot_be_assigned_never_runs(tmp_path, monkeypatch):
+    marker = tmp_path / "marker.txt"
+
+    def refuse_assign(self, pid):
+        raise OSError(5, "access denied")
+
+    monkeypatch.setattr(contained.WindowsJob, "assign", refuse_assign)
+
+    with pytest.raises(OSError):
+        contained.run_contained([sys.executable, "-c", f"open({str(marker)!r}, 'w')"], timeout=20,
+                                max_output_bytes=1024)
+    time.sleep(0.5)
+    assert not marker.exists(), "the suspended process ran before it was contained"
+
+
+@posix_only
+def test_contained_run_escaped_grandchild_cannot_hold_it(tmp_path):
+    """A setsid() grandchild is not contained (documented); it cannot hold the run."""
+    marker = tmp_path / "marker.txt"
+    code = _grandchild_code(marker, inherit_output=True, new_session=True,
+                            delay=contained.OUTPUT_DRAIN_SECONDS + 20)
+
+    started = time.monotonic()
+    result = contained.run_contained([sys.executable, "-c", code], timeout=20, max_output_bytes=1024)
+    elapsed = time.monotonic() - started
+
+    assert elapsed < contained.OUTPUT_DRAIN_SECONDS + 5
+    assert result.returncode == 0 and result.stdout_truncated is True
+    escaped = int(result.stdout.split()[1])
+    try:
+        os.kill(escaped, 0)  # POSIX: signal 0 only checks that it exists.
+    except ProcessLookupError:
+        pytest.fail("the setsid() grandchild was ended; update the documented limit")
+    finally:
+        try:
+            os.kill(escaped, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
