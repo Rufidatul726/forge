@@ -21,6 +21,7 @@ from forge.context import (
     WriteProposal,
 )
 from forge.execution import CommandError, CommandProposal, CommandRunner
+from forge.execution.git import GitUnavailableError, hardened_diff
 from forge.agent import (
     AgentService,
     AgentTaskRequest,
@@ -856,7 +857,13 @@ def diff(workspace: Path = typer.Argument(Path("."), help="Repository to inspect
         console.print(f"[red]Not a Git repository:[/] {root}")
         raise typer.Exit(code=1) from None
 
-    output = repo.git.diff()
+    # Run git so the repository's configuration cannot choose a program
+    # (fsmonitor, filters, external diff, textconv) for this read command.
+    try:
+        output = hardened_diff(Path(repo.working_tree_dir or root)).rstrip("\n")
+    except GitUnavailableError as error:
+        console.print(f"[red]Could not read the diff:[/] {error}")
+        raise typer.Exit(code=1) from None
     if output:
         console.print(output)
     else:

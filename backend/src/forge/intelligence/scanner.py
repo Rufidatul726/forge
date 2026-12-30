@@ -5,12 +5,14 @@ import json
 import logging
 import os
 import re
+import stat
 import time
 from collections import defaultdict
 from pathlib import Path
 
 from git import InvalidGitRepositoryError, Repo
 from git.exc import GitError
+from git.refs.symbolic import SymbolicReference
 
 from forge.context.workspace import Workspace
 from forge.intelligence.models import (
@@ -25,6 +27,86 @@ logger = logging.getLogger("forge.intelligence.scanner")
 
 DEFAULT_MAX_FILES = 5000
 DEFAULT_MAX_FILE_BYTES = 1024 * 1024  # 1 MiB
+
+# Bounds for comparing the git index with the working tree in-process.
+GIT_MAX_INDEX_ENTRIES = 20_000
+GIT_MAX_HASHED_FILE_BYTES = 8 * 1024 * 1024
+GIT_MAX_HASHED_TOTAL_BYTES = 128 * 1024 * 1024
+_GIT_REGULAR_FILE_MODES = frozenset({0o100644, 0o100755})
+
+
+def _safe_index_path(path: str) -> bool:
+    """Reject index paths that could leave the working tree (a crafted index)."""
+    if not path or "\x00" in path or "\\" in path or path.startswith("/"):
+        return False
+    parts = path.split("/")
+    if any(part in ("", ".", "..") for part in parts) or ":" in parts[0]:
+        return False
+    return parts[0].casefold() != ".git"
+
+
+def _blob_sha1(content: bytes) -> bytes:
+    digest = hashlib.sha1(b"blob %d\x00" % len(content), usedforsecurity=False)
+    digest.update(content)
+    return digest.digest()
+
+
+def _unstaged_changes(repo: Repo, root: Path) -> list[str]:
+    """Paths whose working-tree file differs from its index entry, like ``git diff --name-only``.
+
+    A matching size and mtime means unchanged, as in git, unless the file is
+    no older than the index ("racily clean"); otherwise the content is hashed
+    as a blob. When ``core.autocrlf`` is ``true`` or ``input``, a CRLF/LF-only
+    difference counts as unchanged, as git converts line endings before
+    comparing (``.gitattributes`` eol settings are not consulted). Work is
+    bounded: entries past the limits are not compared. Configuration is read
+    in-process.
+    """
+    try:
+        autocrlf = str(repo.config_reader().get_value("core", "autocrlf", "false")).casefold()
+    except Exception:  # noqa: BLE001 - unreadable configuration means no conversion
+        autocrlf = "false"
+    normalize_line_endings = autocrlf in {"true", "input", "yes", "on", "1"}
+    index_mtime_ns = os.stat(repo.index.path).st_mtime_ns
+    modified: list[str] = []
+    hashed_bytes = 0
+    for count, ((path, stage), entry) in enumerate(sorted(repo.index.entries.items())):
+        if count >= GIT_MAX_INDEX_ENTRIES:
+            logger.debug("Git index comparison stopped at %d entries", count)
+            break
+        if stage != 0 or entry.mode not in _GIT_REGULAR_FILE_MODES or not _safe_index_path(path):
+            continue
+        try:
+            status = os.lstat(root / path)
+        except (FileNotFoundError, NotADirectoryError):
+            modified.append(path)
+            continue
+        if not stat.S_ISREG(status.st_mode):
+            modified.append(path)
+            continue
+        seconds, nanoseconds = entry.mtime
+        file_seconds, file_nanoseconds = divmod(status.st_mtime_ns, 1_000_000_000)
+        same_stat = (
+            status.st_size == entry.size
+            and file_seconds == seconds
+            and (nanoseconds == 0 or file_nanoseconds == nanoseconds)
+        )
+        if same_stat and status.st_mtime_ns < index_mtime_ns:
+            continue
+        if status.st_size > GIT_MAX_HASHED_FILE_BYTES:
+            modified.append(path)
+            continue
+        if hashed_bytes + status.st_size > GIT_MAX_HASHED_TOTAL_BYTES:
+            logger.debug("Git index comparison stopped after hashing %d bytes", hashed_bytes)
+            break
+        hashed_bytes += status.st_size
+        content = (root / path).read_bytes()
+        if _blob_sha1(content) == entry.binsha:
+            continue
+        if normalize_line_endings and b"\r\n" in content and _blob_sha1(content.replace(b"\r\n", b"\n")) == entry.binsha:
+            continue
+        modified.append(path)
+    return sorted(set(modified))
 
 EXTENSION_LANGUAGE_MAP: dict[str, str] = {
     ".py": "python",
@@ -252,38 +334,45 @@ class RepoScanner:
         return hasher.hexdigest()
 
     def _get_git_metadata(self) -> GitMetadata | None:
+        """Read branch, commit and unstaged changes without starting git.
+
+        Running git here would let the workspace's ``.git/config`` choose a
+        program (``core.fsmonitor``, clean filters) on a path that is meant to
+        be read-only, including the HTTP agent routes. Everything is read
+        in-process: HEAD and refs from their files, and the index compared
+        with the working tree by size, mtime and blob hash. Objects are never
+        read, so staged-only changes are not reported, and files handled by
+        a clean filter (such as git-lfs) may be reported as modified.
+        """
         try:
             repo = Repo(self.workspace_root, search_parent_directories=True)
-            branch = None
-            try:
-                branch = repo.active_branch.name
-            except (TypeError, ValueError):
-                try:
-                    branch = repo.head.commit.hexsha[:7]
-                except (ValueError, GitError) as exc:
-                    logger.debug("No branch or commit for git metadata: %s", type(exc).__name__)
-
             commit_sha = None
             try:
-                commit_sha = repo.head.commit.hexsha
-            except (ValueError, GitError) as exc:
+                commit_sha = SymbolicReference.dereference_recursive(repo, "HEAD")
+            except (ValueError, OSError, GitError) as exc:
                 logger.debug("No commit for git metadata: %s", type(exc).__name__)
 
-            is_dirty = repo.is_dirty(untracked_files=False)
-            modified_files: list[str] = []
+            branch = None
             try:
-                diff_index = repo.index.diff(None)
-                for item in diff_index:
-                    if item.a_path:
-                        modified_files.append(item.a_path.replace("\\", "/"))
-            except (ValueError, GitError) as exc:
-                logger.debug("Could not list modified files for git metadata: %s", type(exc).__name__)
+                if not repo.head.is_detached:
+                    branch = repo.head.reference.name
+            except (TypeError, ValueError, OSError, GitError) as exc:
+                logger.debug("No branch for git metadata: %s", type(exc).__name__)
+            if branch is None and commit_sha:
+                branch = commit_sha[:7]
+
+            modified_files: list[str] = []
+            if repo.working_tree_dir is not None:
+                try:
+                    modified_files = _unstaged_changes(repo, Path(repo.working_tree_dir))
+                except (ValueError, OSError, GitError) as exc:
+                    logger.debug("Could not list modified files for git metadata: %s", type(exc).__name__)
 
             return GitMetadata(
                 branch=branch,
                 commit_sha=commit_sha,
-                is_dirty=is_dirty,
-                modified_files=sorted(set(modified_files)),
+                is_dirty=bool(modified_files),
+                modified_files=modified_files,
             )
         except (InvalidGitRepositoryError, Exception):
             return None
