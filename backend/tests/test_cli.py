@@ -1,3 +1,4 @@
+import re
 import asyncio
 import json
 
@@ -409,8 +410,28 @@ def test_run_command_shows_exact_proposal_and_requires_approval(tmp_path):
     assert result.exit_code == 0
     assert "Command permission required" in result.stdout
     assert "Run this exact command?" in result.stdout
+    # The host runner is not a sandbox, and the prompt must say so (M6.1).
+    assert "Not sandboxed" in result.stdout
+    assert result.stdout.index("Not sandboxed") < result.stdout.index("Run this exact command?")
     assert repr(code) in result.stdout.replace("\n", "")
     assert marker.read_text(encoding="utf-8") == "ran"
+
+
+@pytest.mark.parametrize(("granted", "warned"), [("run_command", True), ("write_file", False)])
+def test_autonomous_warning_says_commands_are_not_sandboxed(tmp_path, monkeypatch, granted, warned):
+    from forge.providers import ProviderUnavailableError
+
+    def unavailable_provider(name, settings):
+        raise ProviderUnavailableError
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("forge.cli.get_provider", unavailable_provider)
+    result = runner.invoke(app, ["-p", "Hi", "--agent", "--policy", "autonomous", "--allow-tool", granted])
+
+    # The panel wraps its text inside box borders; compare the words only.
+    text = " ".join(re.sub("[\u2500-\u257f]", " ", result.stdout).split())
+    assert "WITHOUT asking for approval" in text
+    assert ("Not sandboxed" in text) is warned
 
 
 def test_run_command_defaults_to_denial_and_preserves_nonzero_exit(tmp_path):

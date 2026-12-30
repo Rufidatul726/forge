@@ -184,6 +184,28 @@ def _write_acceptance_record(
     return resolved
 
 
+# Commands run through the host runner: application policy, not an OS
+# sandbox (docs/M6_EXECUTION_ISOLATION_DESIGN.md). Say so wherever a command
+# is approved, until a sandboxing backend exists.
+UNSANDBOXED_NOTICE = (
+    "Not sandboxed: commands run with your user account's access to files, "
+    "the network and credentials, and can run any code in this repository."
+)
+
+
+def confirm_command(proposal: CommandProposal) -> bool:
+    """Show the exact command and ask for approval, defaulting to no."""
+    console.print("[yellow]Command permission required[/]")
+    console.print(Text(f"Executable: {proposal.executable_path}", overflow="fold"))
+    console.print("Arguments:")
+    for index, argument in enumerate(proposal.argv):
+        console.print(Text(f"  [{index}] {argument!r}", overflow="fold"))
+    console.print(Text(f"Working directory: {proposal.working_directory}", overflow="fold"))
+    console.print(f"Timeout: {proposal.timeout_seconds:g}s")
+    console.print(Text(UNSANDBOXED_NOTICE, style="bold red"))
+    return typer.confirm("Run this exact command?", default=False)
+
+
 @app.callback(invoke_without_command=True)
 def main(
     ctx: typer.Context,
@@ -254,6 +276,7 @@ def main(
                 Text(
                     "Autonomous policy is active. These tools will run WITHOUT asking for approval: "
                     + ", ".join(sorted(unapproved_tools))
+                    + (f"\n{UNSANDBOXED_NOTICE}" if "run_command" in unapproved_tools else "")
                 ),
                 title="Approval disabled",
                 border_style="red",
@@ -362,16 +385,6 @@ def main(
                     )
                     return typer.confirm("Apply this exact change?", default=False)
 
-                def approve_command(proposal: CommandProposal) -> bool:
-                    console.print("[yellow]Command permission required[/]")
-                    console.print(Text(f"Executable: {proposal.executable_path}", overflow="fold"))
-                    console.print("Arguments:")
-                    for index, argument in enumerate(proposal.argv):
-                        console.print(Text(f"  [{index}] {argument!r}", overflow="fold"))
-                    console.print(Text(f"Working directory: {proposal.working_directory}", overflow="fold"))
-                    console.print(f"Timeout: {proposal.timeout_seconds:g}s")
-                    return typer.confirm("Run this exact command?", default=False)
-
                 def approve_revision(candidate: ImplementationPlan) -> bool:
                     console.print(Panel(Text(candidate.model_dump_json(indent=2)), title="Proposed plan revision", border_style="cyan"))
                     return typer.confirm("Approve this plan revision?", default=False)
@@ -381,7 +394,7 @@ def main(
                     agent_service.run_autonomous(
                         task,
                         approve_write=approve_write,
-                        approve_command=approve_command,
+                        approve_command=confirm_command,
                         policy=policy_config.policy,
                         policy_config=policy_config,
                         on_plan=lambda text: console.print(Panel(Text(text), title="Proposed plan", border_style="cyan")),
@@ -803,29 +816,11 @@ def run_command(
     root = resolve_workspace(workspace)
     runner = CommandRunner(root)
 
-    def request_approval(proposal: CommandProposal) -> bool:
-        console.print(
-            "[yellow]Command permission required[/]",
-        )
-        console.print(
-            Text(f"Executable: {proposal.executable_path}", overflow="fold")
-        )
-        console.print("Arguments:")
-        for index, argument in enumerate(proposal.argv):
-            console.print(Text(f"  [{index}] {argument!r}", overflow="fold"))
-        console.print(
-            Text(f"Working directory: {proposal.working_directory}", overflow="fold")
-        )
-        console.print(
-            f"Timeout: {proposal.timeout_seconds:g}s",
-        )
-        return typer.confirm("Run this exact command?", default=False)
-
     try:
         result = asyncio.run(
             runner.run(
                 command,
-                approve=request_approval,
+                approve=confirm_command,
                 cwd=cwd,
                 timeout_seconds=timeout,
             )
