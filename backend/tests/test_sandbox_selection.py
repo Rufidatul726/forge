@@ -308,7 +308,8 @@ def test_sandbox_flag_requires_agent(tmp_path, monkeypatch, fake_sandbox):
     _unavailable_provider(monkeypatch)
     result = cli.invoke(app, ["-p", "Hi", "--sandbox", "docker"])
     assert result.exit_code == 2
-    assert "--agent" in result.output
+    # CI forces colour, which puts escape codes inside the error box.
+    assert "requires --agent" in _words(re.sub(r"\x1b\[[0-9;]*m", "", result.output))
 
 
 def test_agent_refuses_to_start_when_sandbox_unavailable(tmp_path, monkeypatch, fake_sandbox):
