@@ -46,10 +46,11 @@ def _approve(proposal):
 
 
 def _grandchild_code(marker: Path, *, flags: int = 0, inherit_output: bool = False,
-                     new_session: bool = False, then: str = "") -> str:
-    """Python for argv[2]: start a grandchild that writes ``marker`` later, then run ``then``."""
+                     new_session: bool = False, then: str = "",
+                     delay: float = GRANDCHILD_DELAY_SECONDS) -> str:
+    """Python for argv[2]: start a grandchild that writes ``marker`` after ``delay``, then run ``then``."""
     sleeper = (
-        f"import time, pathlib; time.sleep({GRANDCHILD_DELAY_SECONDS}); "
+        f"import time, pathlib; time.sleep({delay}); "
         f"pathlib.Path({str(marker)!r}).write_text('alive')"
     )
     output = "" if inherit_output else "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, "
@@ -240,7 +241,10 @@ def test_escaped_grandchild_cannot_hold_the_runner(tmp_path):
     The test records that limit, so a change in behaviour is noticed.
     """
     marker = tmp_path / "marker.txt"
-    code = _grandchild_code(marker, inherit_output=True, new_session=True, then="import time; time.sleep(30)")
+    # It must outlive the drain limit, or the pipe closes on its own and the
+    # limit is never exercised.
+    code = _grandchild_code(marker, inherit_output=True, new_session=True,
+                            delay=OUTPUT_DRAIN_SECONDS + 20, then="import time; time.sleep(30)")
 
     started = time.monotonic()
     result = _run(CommandRunner(tmp_path), ["python", "-c", code], timeout_seconds=1)
