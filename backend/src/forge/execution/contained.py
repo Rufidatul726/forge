@@ -16,6 +16,7 @@ This is process containment, not isolation: everything still runs with the
 user's permissions.
 """
 
+import io
 import os
 import signal
 import subprocess
@@ -24,7 +25,6 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
 
 from forge.execution.windows_job import CREATE_SUSPENDED, WindowsJob
 
@@ -48,8 +48,11 @@ class _Sink:
         self.buffer = bytearray()
         self.truncated = False
 
-    def drain(self, stream: IO[bytes]) -> None:
-        while chunk := stream.read(65536):
+    def drain(self, stream: io.BufferedReader) -> None:
+        # read1, not read: on a buffered pipe read(n) blocks until it has n
+        # bytes or EOF, so output held open by an escaped process would
+        # never be handed over.
+        while chunk := stream.read1(65536):
             remaining = self.limit - len(self.buffer)
             if remaining > 0:
                 self.buffer.extend(chunk[:remaining])
