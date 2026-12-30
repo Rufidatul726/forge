@@ -268,7 +268,7 @@ def test_every_hardening_flag_is_present_and_no_weakening_flag_is(monkeypatch, t
                       "--device", "docker.sock", "--volume", "-v"):
         assert forbidden not in arguments and f"{forbidden}=" not in joined, forbidden
     assert f"type=bind,src={tmp_path / '.git'},dst=/workspace/.git,readonly" in arguments
-    assert "type=tmpfs,dst=/workspace/.forge,tmpfs-size=1048576" in arguments
+    assert "type=tmpfs,dst=/workspace/.forge,tmpfs-size=1048576,tmpfs-mode=1777" in arguments
     assert "type=tmpfs,dst=/workspace/.ssh,readonly" in arguments
     assert f"type=bind,src={tmp_path / 'empty'},dst=/workspace/.env,readonly" in arguments
     environment = [arguments[index + 1] for index, value in enumerate(arguments) if value == "--env"]

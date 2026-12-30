@@ -57,6 +57,7 @@ jobs:
         env:
           FORGE_REDIS_TEST_URL: redis://127.0.0.1:6379/15
         run: |
+          set -o pipefail
           uv run --locked --project backend --extra dev --extra redis \
             pytest backend/tests/test_shared_rate_limit_and_concurrency.py -v -rs | tee redis-tests.log
           if grep -q "SKIPPED" redis-tests.log; then echo "Redis tests were skipped"; exit 1; fi
@@ -112,6 +113,7 @@ jobs:
         # FORGE_M5_CONTAINER_TEST=1 un-skips every real-Docker test; a skip
         # here would mean missing coverage, so fail the job on any skip.
         run: |
+          set -o pipefail
           uv run --locked --project backend --extra dev env FORGE_M5_CONTAINER_TEST=1 \
             pytest backend/tests/test_m5_container_verification.py backend/tests/test_m54_behavioural_benchmark.py backend/tests/test_m54_rescoring.py -v -rs | tee docker-tests.log
           if grep -q "SKIPPED" docker-tests.log; then echo "Docker tests were skipped"; exit 1; fi
@@ -123,8 +125,10 @@ jobs:
       - name: Sandbox acceptance suite (M6.2)
         # Every isolation claim of the Docker sandbox backend rests on these
         # tests passing here and on Windows Docker Desktop; a skip would be a
-        # missing claim, so fail the job on any skip.
+        # missing claim, so fail the job on any skip. pipefail keeps a test
+        # failure from being hidden by the pipe into tee.
         run: |
+          set -o pipefail
           uv run --locked --project backend --extra dev env FORGE_SANDBOX_TEST=1 \
             pytest backend/tests/test_docker_sandbox.py -v -rs | tee sandbox-tests.log
           if grep -q "SKIPPED" sandbox-tests.log; then echo "Sandbox tests were skipped"; exit 1; fi

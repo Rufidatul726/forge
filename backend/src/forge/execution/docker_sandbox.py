@@ -219,7 +219,7 @@ def docker_create_arguments(
     ]
     if git.exists():
         arguments += ["--mount", f"type=bind,src={_mount_value(git)},dst={CONTAINER_WORKSPACE}/.git,readonly"]
-    arguments += ["--mount", f"type=tmpfs,dst={CONTAINER_WORKSPACE}/.forge,tmpfs-size=1048576"]
+    arguments += ["--mount", f"type=tmpfs,dst={CONTAINER_WORKSPACE}/.forge,tmpfs-size=1048576,tmpfs-mode=1777"]
     for mask in masks:
         destination = _mount_value(CONTAINER_WORKSPACE / mask.relative)
         if mask.directory:
