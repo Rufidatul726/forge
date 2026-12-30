@@ -22,6 +22,14 @@ from forge.context import (
 )
 from forge.execution import CommandError, CommandProposal, CommandRunner
 from forge.execution.git import GitUnavailableError, hardened_diff
+from forge.execution.models import CommandResult, SandboxUnavailableError
+from forge.execution.selection import (
+    BACKEND_NAMES,
+    ExecutionBackendConfig,
+    ExecutionConfigError,
+    create_backend,
+    load_execution_backend_config,
+)
 from forge.agent import (
     AgentService,
     AgentTaskRequest,
@@ -184,13 +192,43 @@ def _write_acceptance_record(
     return resolved
 
 
-# Commands run through the host runner: application policy, not an OS
-# sandbox (docs/M6_EXECUTION_ISOLATION_DESIGN.md). Say so wherever a command
-# is approved, until a sandboxing backend exists.
+# Commands run through the host backend: application policy, not an OS
+# sandbox (docs/M6_EXECUTION_ISOLATION_DESIGN.md). Say so wherever such a
+# command is approved.
 UNSANDBOXED_NOTICE = (
     "Not sandboxed: commands run with your user account's access to files, "
     "the network and credentials, and can run any code in this repository."
 )
+SANDBOX_WORKSPACE_NOTICE = (
+    "The command can change files in this workspace, and those changes are not "
+    "checkpointed. .git is read-only; .forge and credential files are hidden."
+)
+SANDBOX_OPTION_HELP = "Where approved commands run: docker (sandboxed) or host (not sandboxed)."
+NO_FALLBACK_HINT = "Forge does not fall back to the host. To run it unsandboxed, re-run with --sandbox host."
+
+
+def _backend_config(root: Path, sandbox: str | None) -> ExecutionBackendConfig:
+    """Read the backend choice, refusing a configuration it cannot apply."""
+    try:
+        config = load_execution_backend_config(root, cli_backend=sandbox)
+    except ExecutionConfigError as error:
+        console.print(Text(f"Execution configuration error: {error}", style="red"))
+        raise typer.Exit(code=1) from None
+    for notice in config.notices:
+        console.print(Text(f"Warning: {notice}", style="yellow"))
+    return config
+
+
+def _check_sandbox_option(sandbox: str | None) -> None:
+    if sandbox is not None and sandbox not in BACKEND_NAMES:
+        raise typer.BadParameter(f"--sandbox must be one of: {', '.join(BACKEND_NAMES)}")
+
+
+def _report_run_details(result: CommandResult) -> None:
+    if result.oom_killed:
+        console.print("[red]The command was killed: it reached the sandbox memory limit.[/]")
+    for error in result.cleanup_errors:
+        console.print(Text(f"Warning: sandbox cleanup failed: {error}", style="yellow"))
 
 
 def confirm_command(proposal: CommandProposal) -> bool:
@@ -202,7 +240,18 @@ def confirm_command(proposal: CommandProposal) -> bool:
         console.print(Text(f"  [{index}] {argument!r}", overflow="fold"))
     console.print(Text(f"Working directory: {proposal.working_directory}", overflow="fold"))
     console.print(f"Timeout: {proposal.timeout_seconds:g}s")
-    console.print(Text(UNSANDBOXED_NOTICE, style="bold red"))
+    backend = proposal.backend
+    if backend.sandboxed:
+        # Only what the backend reported it enforces for this run.
+        console.print(Text(f"Sandbox: {backend.name} container", style="bold green"))
+        if backend.image:
+            console.print(Text(f"  Image: {backend.image} ({backend.image_id})", overflow="fold"))
+        console.print(f"  Network: {backend.network}")
+        if backend.limits:
+            console.print(f"  Limits: {backend.limits.describe()}")
+        console.print(Text(f"  {SANDBOX_WORKSPACE_NOTICE}", overflow="fold"))
+    else:
+        console.print(Text(UNSANDBOXED_NOTICE, style="bold red"))
     return typer.confirm("Run this exact command?", default=False)
 
 
@@ -217,6 +266,7 @@ def main(
     planned: bool = typer.Option(False, "--planned", help="Prepare and approve a plan before agent execution."),
     policy: str | None = typer.Option(None, "--policy", help="Execution policy: plan, normal, or autonomous."),
     allow_tool: list[str] | None = typer.Option(None, "--allow-tool", help="Allow specific tool autonomously without interactive prompt."),
+    sandbox: str | None = typer.Option(None, "--sandbox", help=SANDBOX_OPTION_HELP),
     research_details: bool = typer.Option(False, "--research-details", help="Show research queries, evidence eligibility, and citations after a task."),
     fresh_research: bool = typer.Option(False, "--fresh-research", help="Bypass eligible report reuse and document cache for this task's research."),
     acceptance_record: Path | None = typer.Option(None, "--acceptance-record", help="Write a JSON artifact for manual live-acceptance review."),
@@ -269,6 +319,28 @@ def main(
     )
     for notice in policy_config.notices:
         console.print(Text(f"Warning: {notice}", style="yellow"))
+    _check_sandbox_option(sandbox)
+    if sandbox is not None and not agent:
+        raise typer.BadParameter("--sandbox requires --agent: only the agent runs commands")
+    command_runner = None
+    command_notice = UNSANDBOXED_NOTICE
+    if agent:
+        backend_config = _backend_config(root, sandbox)
+        backend = create_backend(backend_config)
+        if backend_config.backend == "docker":
+            # Refuse now rather than on every command the model proposes.
+            try:
+                capabilities = asyncio.run(backend.preflight(root))
+            except SandboxUnavailableError as error:
+                console.print(Text(str(error), style="red"))
+                console.print(Text(NO_FALLBACK_HINT, style="yellow"))
+                raise typer.Exit(code=1) from None
+            command_notice = (
+                f"Commands run in the Docker sandbox: image {capabilities.image_id}, "
+                f"network {capabilities.network}."
+            )
+            console.print(Text(command_notice, style="green"))
+        command_runner = CommandRunner(root, backend=backend)
     unapproved_tools = policy_config.unapproved_mutating_tools
     if agent and unapproved_tools:
         console.print(
@@ -276,7 +348,7 @@ def main(
                 Text(
                     "Autonomous policy is active. These tools will run WITHOUT asking for approval: "
                     + ", ".join(sorted(unapproved_tools))
-                    + (f"\n{UNSANDBOXED_NOTICE}" if "run_command" in unapproved_tools else "")
+                    + (f"\n{command_notice}" if "run_command" in unapproved_tools else "")
                 ),
                 title="Approval disabled",
                 border_style="red",
@@ -331,7 +403,7 @@ def main(
                 max_tokens=512,
                 research_fresh=fresh_research,
             )
-            agent_service = AgentService(root, provider, settings=settings)
+            agent_service = AgentService(root, provider, command_runner=command_runner, settings=settings)
             verification_candidates = []
             planning_seconds = None
             execution_seconds = None
@@ -812,9 +884,11 @@ def run_command(
     timeout: float = typer.Option(
         30.0, min=0.1, max=300.0, help="Command timeout in seconds."
     ),
+    sandbox: str | None = typer.Option(None, "--sandbox", help=SANDBOX_OPTION_HELP),
 ) -> None:
+    _check_sandbox_option(sandbox)
     root = resolve_workspace(workspace)
-    runner = CommandRunner(root)
+    runner = CommandRunner(root, backend=create_backend(_backend_config(root, sandbox)))
 
     try:
         result = asyncio.run(
@@ -827,6 +901,8 @@ def run_command(
         )
     except CommandError as error:
         console.print(f"[red]Command was not run:[/] {error}")
+        if isinstance(error, SandboxUnavailableError):
+            console.print(Text(NO_FALLBACK_HINT, style="yellow"))
         raise typer.Exit(code=1) from error
 
     if result.stdout:
@@ -837,6 +913,7 @@ def run_command(
         console.print(
             "[yellow]Command output was truncated at the configured limit.[/]"
         )
+    _report_run_details(result)
     if result.timed_out:
         console.print("[red]Command exceeded its timeout and was terminated.[/]")
         raise typer.Exit(code=124)

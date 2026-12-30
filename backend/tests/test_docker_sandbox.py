@@ -728,3 +728,32 @@ def test_t_mal_04_an_approved_git_config_change_cannot_persist(sandbox) -> None:
     assert result.exit_code != 0
     assert "read-only" in result.stderr.lower() or "could not lock" in result.stderr.lower(), result.stderr
     assert (sandbox.root / ".git" / "config").read_bytes() == before
+
+
+@requires_sandbox
+def test_cli_project_config_runs_the_command_in_the_real_sandbox(sandbox) -> None:
+    """M6.2 step 2 end to end: the project selects docker, and `forge run`
+    shows the real image ID for approval and runs the command in it."""
+    from typer.testing import CliRunner
+
+    from forge.cli import app
+
+    (sandbox.root / ".forge" / "config.json").write_text(json.dumps({"execution": {"backend": "docker"}}), encoding="utf-8")
+    image_id = subprocess.run(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", "forge-sandbox:latest"],
+        capture_output=True, text=True, timeout=30, check=True,
+    ).stdout.strip()
+    code = "import os; print('uid', os.getuid(), 'env', repr(open('/workspace/.env').read()))"
+
+    result = CliRunner().invoke(
+        app, ["run", "--workspace", str(sandbox.root), "--", "python", "-c", code], input="y\n"
+    )
+
+    flat = result.stdout.replace("\n", "")
+    assert result.exit_code == 0, result.stdout
+    assert "Sandbox: docker container" in result.stdout
+    assert f"({image_id})" in flat
+    assert "Network: none" in result.stdout
+    assert "Not sandboxed" not in result.stdout
+    assert "env ''" in result.stdout
+    assert sandbox.token not in result.stdout

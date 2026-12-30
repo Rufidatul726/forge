@@ -24,6 +24,7 @@ import asyncio
 import logging
 import math
 import os
+import re
 import sys
 import tempfile
 import time
@@ -53,6 +54,10 @@ from forge.execution.models import (
 logger = logging.getLogger("forge.execution")
 
 DEFAULT_SANDBOX_IMAGE = "forge-sandbox:latest"
+# A local image name[:tag][@digest]: starts with a letter or digit, so it
+# can never be taken for a docker CLI option.
+_IMAGE_REFERENCE = re.compile(r"[a-z0-9][a-z0-9._/-]{0,254}(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?")
+_IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 SANDBOX_IMAGE_LABEL = "org.forge.sandbox"
 MAX_MASKS = 256
 MAX_MASK_SCAN_ENTRIES = 100_000
@@ -245,6 +250,15 @@ def _container_executable(name: str) -> str:
     return path.stem if path.suffix.casefold() in _WINDOWS_EXECUTABLE_SUFFIXES else name
 
 
+def check_image_settings(image: str, image_id: str | None) -> None:
+    """Raise ValueError unless the image reference and pin are well formed."""
+    # The reference is a docker CLI argument: never let it read as a flag.
+    if not _IMAGE_REFERENCE.fullmatch(image):
+        raise ValueError(f"Not a local Docker image reference: {image!r}")
+    if image_id is not None and not _IMAGE_ID.fullmatch(image_id):
+        raise ValueError("A sandbox image pin must be a full image ID: sha256: and 64 hex digits")
+
+
 class DockerSandboxBackend:
     """One hardened container per approved command (§4.7)."""
 
@@ -258,6 +272,7 @@ class DockerSandboxBackend:
     ) -> None:
         if max_concurrent_runs < 1:
             raise ValueError("At least one concurrent sandbox run is required")
+        check_image_settings(image, image_id)
         self.image = image
         self.pinned_image_id = image_id
         self.limits = limits or ResourceLimits()

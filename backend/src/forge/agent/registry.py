@@ -22,6 +22,7 @@ from forge.context.checkpoint import CheckpointKeyError
 from forge.context.workspace import WriteProposal
 from forge.execution import CommandError, CommandProposal, CommandRunner
 from forge.execution.commands import CommandExecutionError, CommandPermissionDeniedError, CommandPolicyError, CommandValidationError
+from forge.execution.models import SandboxUnavailableError
 from forge.providers.models import ToolDefinition, ToolResult
 from forge.research import (
     FetcherError,
@@ -260,8 +261,12 @@ async def _handle_run_command(args: RunCommandArgs, ctx: ToolExecutionContext) -
         )
         stdout = result.stdout[:31_000]
         stderr = result.stderr[:31_000]
+        # An out-of-memory kill is still a run that exited nonzero (it may
+        # have changed files), so it keeps that status; the model is told why.
         result_text = (
-            f"exit_code={result.exit_code}; timed_out={str(result.timed_out).lower()}\n"
+            f"exit_code={result.exit_code}; timed_out={str(result.timed_out).lower()}"
+            + ("; oom_killed=true (the sandbox memory limit was reached)" if result.oom_killed else "")
+            + "\n"
             f"stdout:\n{stdout}\n"
             f"stderr:\n{stderr}"
         )
@@ -281,6 +286,8 @@ async def _handle_run_command(args: RunCommandArgs, ctx: ToolExecutionContext) -
             content=getattr(error, "public_message", str(error)),
             command_status=("approval_denied" if isinstance(error, CommandPermissionDeniedError)
                             else "policy_blocked" if isinstance(error, CommandPolicyError)
+                            # Refused before approval; nothing ran, and there is no host fallback.
+                            else "sandbox_unavailable" if isinstance(error, SandboxUnavailableError)
                             else "start_failed" if isinstance(error, CommandExecutionError)
                             else "invalid_request" if isinstance(error, (CommandValidationError, ValueError))
                             else "not_started"),
