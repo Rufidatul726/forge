@@ -207,6 +207,18 @@ Sources record the requested version, any single version detected in a `v`-prefi
 
 ## Tests and builds
 
+### Docker sandbox acceptance suite (M6.2)
+
+The sandbox backend's isolation claims rest on `backend/tests/test_docker_sandbox.py`. Without Docker only its unit tests run; the acceptance tests skip. To run them (Docker Desktop on Windows, or Docker Engine on Linux):
+
+```bash
+docker build -t forge-sandbox:latest deploy/sandbox
+cd backend
+FORGE_SANDBOX_TEST=1 uv run pytest tests/test_docker_sandbox.py -v -rs
+```
+
+PowerShell: `$env:FORGE_SANDBOX_TEST = "1"` before `uv run pytest ...`. Each test plants canaries (a file outside the workspace, secrets in it, a host environment variable, a host TCP listener) and fails if any is seen. On Windows the planted-symlink test skips unless the account can create symlinks (Developer Mode). `docker ps -a --filter label=forge.exec=1` lists any container a run left behind; there should be none.
+
 ### M4.5 implementation planning
 
 `AgentService.prepare_implementation_plan()` uses the existing bounded repository-context and optional research preparation paths, but does not dispatch tools or grant execution permission. It accepts one strict JSON plan, validates referenced paths against the supplied context manifest, and allows one no-tools correction. A returned plan remains advisory until later execution work preserves the existing policy and approval boundaries.

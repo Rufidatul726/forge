@@ -87,6 +87,29 @@ _SENSITIVE_SUFFIXES = {
 logger = logging.getLogger("forge.context")
 
 
+def is_sensitive_directory_name(name: str) -> bool:
+    """Whether a directory with this name holds credentials (`.ssh`, `.aws`, ...)."""
+    return name.casefold() in _SENSITIVE_DIRECTORIES
+
+
+def is_sensitive_file_name(name: str) -> bool:
+    """Whether a file with this name is treated as a credential or secret."""
+    filename = name.casefold()
+    if filename.startswith(".env"):
+        return not any(filename.endswith(suffix) for suffix in _SAFE_ENV_SUFFIXES)
+    if filename in _SENSITIVE_FILENAMES:
+        return True
+    tokens = re.split(r"[^a-z0-9]+", filename)
+    if any(token in {"credential", "credentials", "secret", "secrets"} for token in tokens):
+        return True
+    return Path(filename).suffix.casefold() in _SENSITIVE_SUFFIXES
+
+
+def is_ignored_directory_name(name: str) -> bool:
+    """Generated or tool-owned directories that Forge never reads (`node_modules`, `.git`, ...)."""
+    return name.casefold() in _IGNORED_DIRECTORIES
+
+
 class WorkspaceError(Exception):
     """Base exception for workspace access errors."""
 
@@ -1034,12 +1057,7 @@ class Workspace:
         filename = parts[-1] if parts else ""
         if filename.startswith(".env"):
             return not any(filename.endswith(suffix) for suffix in _SAFE_ENV_SUFFIXES)
-        if filename in _SENSITIVE_FILENAMES:
-            return True
-        tokens = re.split(r"[^a-z0-9]+", filename)
-        if any(token in {"credential", "credentials", "secret", "secrets"} for token in tokens):
-            return True
-        if Path(filename).suffix.casefold() in _SENSITIVE_SUFFIXES:
+        if is_sensitive_file_name(filename):
             return True
 
         # Use full Git-compatible ignore matcher if available

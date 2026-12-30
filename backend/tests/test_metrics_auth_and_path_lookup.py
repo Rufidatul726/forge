@@ -137,6 +137,7 @@ def test_command_runner_never_resolves_into_the_workspace(dirs, monkeypatch) -> 
     # The workspace itself is on PATH, first, as an absolute entry.
     monkeypatch.setenv("PATH", os.pathsep.join([str(repo), str(trusted)]))
 
-    resolved = CommandRunner(repo)._resolve_executable("git")
+    runner = CommandRunner(repo)
+    resolved = runner.backend.locate("git", runner.workspace_root)
 
     assert Path(resolved).parent == trusted.resolve()

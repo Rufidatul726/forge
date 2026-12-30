@@ -119,3 +119,15 @@ jobs:
         run: |
           ! docker ps -a --format '{{.Names}}' | grep -E 'forge-m5-(stage|check)-'
           ! docker images --format '{{.Repository}}' | grep 'forge-m5-snapshot-'
+      - run: docker build -t forge-sandbox:latest deploy/sandbox
+      - name: Sandbox acceptance suite (M6.2)
+        # Every isolation claim of the Docker sandbox backend rests on these
+        # tests passing here and on Windows Docker Desktop; a skip would be a
+        # missing claim, so fail the job on any skip.
+        run: |
+          uv run --locked --project backend --extra dev env FORGE_SANDBOX_TEST=1 \
+            pytest backend/tests/test_docker_sandbox.py -v -rs | tee sandbox-tests.log
+          if grep -q "SKIPPED" sandbox-tests.log; then echo "Sandbox tests were skipped"; exit 1; fi
+      - name: Sandbox containers were cleaned up
+        run: |
+          ! docker ps -a --format '{{.Names}}' | grep 'forge-exec-'

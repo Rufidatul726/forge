@@ -6,9 +6,35 @@ import subprocess
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePath, PureWindowsPath
+from typing import Protocol
 
+from forge.execution.models import (
+    HOST_CAPABILITIES,
+    BackendCapabilities,
+    CommandError,
+    CommandExecutionError,
+    CommandPermissionDeniedError,
+    CommandPolicyError,
+    CommandProposal,
+    CommandResult,
+    CommandValidationError,
+)
 from forge.execution.windows_job import CREATE_SUSPENDED, WindowsJob
+
+__all__ = [
+    "CommandError",
+    "CommandExecutionError",
+    "CommandPermissionDeniedError",
+    "CommandPolicyError",
+    "CommandProposal",
+    "CommandResult",
+    "CommandRunner",
+    "CommandValidationError",
+    "ExecutionBackend",
+    "HostBackend",
+    "find_on_path",
+]
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 MAX_TIMEOUT_SECONDS = 300.0
@@ -40,49 +66,6 @@ _ENVIRONMENT_ALLOWLIST = (
 logger = logging.getLogger("forge.execution")
 
 
-class CommandError(Exception):
-    """Base exception for controlled command execution."""
-
-
-class CommandValidationError(CommandError):
-    """The command request is malformed or exceeds configured limits."""
-
-
-class CommandPolicyError(CommandError):
-    """The requested executable is not permitted by the command policy."""
-
-
-class CommandExecutionError(CommandError):
-    """An approved command could not be started."""
-
-
-class CommandPermissionDeniedError(CommandError):
-    """The requested command was not explicitly approved."""
-
-
-@dataclass(frozen=True)
-class CommandProposal:
-    argv: tuple[str, ...] = field(repr=False)
-    executable: str
-    executable_path: Path
-    workspace_root: Path
-    working_directory: Path
-    timeout_seconds: float
-
-
-@dataclass(frozen=True)
-class CommandResult:
-    executable: str
-    working_directory: str
-    exit_code: int | None
-    stdout: str
-    stderr: str
-    stdout_truncated: bool
-    stderr_truncated: bool
-    timed_out: bool
-    duration_ms: float
-
-
 @dataclass
 class _OutputSink:
     """Output read so far, kept even if reading is abandoned."""
@@ -103,6 +86,26 @@ class _OutputSink:
         return b"".join(self.chunks)
 
 
+class ExecutionBackend(Protocol):
+    """Where an approved command runs. The runner's checks apply to every backend."""
+
+    def locate(self, name: str, workspace_root: Path) -> PurePath:
+        """The executable that will run for an allowed command name."""
+        ...
+
+    async def preflight(self, workspace_root: Path) -> BackendCapabilities:
+        """Confirm the backend can run here, before the user is asked.
+
+        Raises SandboxUnavailableError when it cannot. Returns what will
+        enforce the run, which the approval prompt shows.
+        """
+        ...
+
+    async def execute(self, proposal: CommandProposal, *, max_output_bytes: int) -> CommandResult:
+        """Run an approved proposal exactly as it was shown."""
+        ...
+
+
 class CommandRunner:
     """Run explicitly approved development commands without invoking a shell."""
 
@@ -112,6 +115,7 @@ class CommandRunner:
         *,
         allowed_executables: frozenset[str] = _DEFAULT_ALLOWED_EXECUTABLES,
         max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+        backend: ExecutionBackend | None = None,
     ) -> None:
         try:
             root = workspace_root.expanduser().resolve(strict=True)
@@ -126,6 +130,7 @@ class CommandRunner:
             name.casefold() for name in allowed_executables
         )
         self.max_output_bytes = max_output_bytes
+        self.backend: ExecutionBackend = backend or HostBackend()
 
     async def run(
         self,
@@ -141,15 +146,20 @@ class CommandRunner:
                 "Command timeout must be greater than 0 and at most "
                 f"{MAX_TIMEOUT_SECONDS:g} seconds"
             )
-        executable = self._resolve_executable(arguments[0])
+        self._check_executable_name(arguments[0])
+        executable = self.backend.locate(arguments[0], self.workspace_root)
         working_directory = self._resolve_working_directory(cwd)
+        # Before approval: a backend that cannot run the command is refused
+        # without asking, and the prompt shows what will enforce the run.
+        capabilities = await self.backend.preflight(self.workspace_root)
         proposal = CommandProposal(
             argv=tuple(arguments),
-            executable=Path(executable).name,
-            executable_path=Path(executable),
+            executable=executable.name,
+            executable_path=executable,
             workspace_root=self.workspace_root,
             working_directory=working_directory,
             timeout_seconds=timeout_seconds,
+            backend=capabilities,
         )
         if approve(proposal) is not True:
             logger.warning(
@@ -160,7 +170,109 @@ class CommandRunner:
             )
             raise CommandPermissionDeniedError("Command was not approved")
 
-        return await self._execute(proposal, executable)
+        return await self.backend.execute(proposal, max_output_bytes=self.max_output_bytes)
+
+    @staticmethod
+    def _validate_arguments(argv: Sequence[str]) -> list[str]:
+        if isinstance(argv, (str, bytes)) or not argv or len(argv) > MAX_ARGUMENTS:
+            raise CommandValidationError(
+                f"Command must contain between 1 and {MAX_ARGUMENTS} separate arguments"
+            )
+        arguments = list(argv)
+        if any(
+            not isinstance(argument, str) or "\x00" in argument
+            for argument in arguments
+        ):
+            raise CommandValidationError("Command arguments must be valid strings")
+        try:
+            argument_sizes = [len(argument.encode("utf-8")) for argument in arguments]
+        except UnicodeEncodeError as exc:
+            raise CommandValidationError(
+                "Command arguments must be valid UTF-8 strings"
+            ) from exc
+        if any(size > MAX_ARGUMENT_BYTES for size in argument_sizes):
+            raise CommandValidationError("A command argument exceeds the size limit")
+        if sum(argument_sizes) > MAX_TOTAL_ARGUMENT_BYTES:
+            raise CommandValidationError(
+                "Command arguments exceed the total size limit"
+            )
+        if not arguments[0].strip() or arguments[0] != arguments[0].strip():
+            raise CommandValidationError(
+                "Command executable must not be empty or contain surrounding whitespace"
+            )
+        return arguments
+
+    def _check_executable_name(self, name: str) -> None:
+        path = PureWindowsPath(name)
+        if "/" in name or "\\" in name or path.drive or path.is_absolute():
+            raise CommandPolicyError(
+                "Executable paths are not permitted; use an allowed command name"
+            )
+        if Path(name).stem.casefold() not in self.allowed_executables:
+            raise CommandPolicyError(
+                "Executable is not allowed by the workspace command policy"
+            )
+
+    def _resolve_working_directory(self, cwd: str | Path) -> Path:
+        path_text = str(cwd)
+        relative = Path(path_text)
+        windows_path = PureWindowsPath(path_text)
+        if (
+            not path_text
+            or "\x00" in path_text
+            or relative.is_absolute()
+            or windows_path.is_absolute()
+            or windows_path.drive
+            or any(part == ".." for part in relative.parts)
+        ):
+            raise CommandValidationError(
+                "Working directory must be relative to the workspace"
+            )
+        try:
+            resolved = (self.workspace_root / relative).resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            raise CommandValidationError("Working directory does not exist") from exc
+        if not resolved.is_dir():
+            raise CommandValidationError("Working directory must be a directory")
+        try:
+            resolved.relative_to(self.workspace_root)
+        except ValueError as exc:
+            raise CommandPolicyError(
+                "Working directory must remain inside the workspace"
+            ) from exc
+        return resolved
+
+
+
+class HostBackend:
+    """Runs the command as a host process, with the user's own access.
+
+    Application policy, not a sandbox: the command can read and write
+    anything the user can, use the network, and start other programs. The
+    process tree is contained (a Windows job, or the POSIX process group)
+    so nothing it starts outlives it, except what leaves the group on POSIX.
+    """
+
+    def locate(self, name: str, workspace_root: Path) -> PurePath:
+        executable = find_on_path(name, exclude=(Path.cwd(), workspace_root))
+        if executable is None:
+            raise CommandExecutionError("Allowed executable was not found on PATH")
+        return executable.resolve()
+
+    async def preflight(self, workspace_root: Path) -> BackendCapabilities:
+        return HOST_CAPABILITIES
+
+    async def execute(self, proposal: CommandProposal, *, max_output_bytes: int) -> CommandResult:
+        run = _HostRun(proposal.workspace_root, max_output_bytes)
+        return await run._execute(proposal, str(proposal.executable_path))
+
+
+class _HostRun:
+    """One host execution: start, contain, supervise and end the process tree."""
+
+    def __init__(self, workspace_root: Path, max_output_bytes: int) -> None:
+        self.workspace_root = workspace_root
+        self.max_output_bytes = max_output_bytes
 
     async def _execute(
         self, proposal: CommandProposal, executable: str
@@ -434,81 +546,6 @@ class CommandRunner:
             type(exc).__name__,
             getattr(exc, "winerror", None) or exc.errno,
         )
-
-    @staticmethod
-    def _validate_arguments(argv: Sequence[str]) -> list[str]:
-        if isinstance(argv, (str, bytes)) or not argv or len(argv) > MAX_ARGUMENTS:
-            raise CommandValidationError(
-                f"Command must contain between 1 and {MAX_ARGUMENTS} separate arguments"
-            )
-        arguments = list(argv)
-        if any(
-            not isinstance(argument, str) or "\x00" in argument
-            for argument in arguments
-        ):
-            raise CommandValidationError("Command arguments must be valid strings")
-        try:
-            argument_sizes = [len(argument.encode("utf-8")) for argument in arguments]
-        except UnicodeEncodeError as exc:
-            raise CommandValidationError(
-                "Command arguments must be valid UTF-8 strings"
-            ) from exc
-        if any(size > MAX_ARGUMENT_BYTES for size in argument_sizes):
-            raise CommandValidationError("A command argument exceeds the size limit")
-        if sum(argument_sizes) > MAX_TOTAL_ARGUMENT_BYTES:
-            raise CommandValidationError(
-                "Command arguments exceed the total size limit"
-            )
-        if not arguments[0].strip() or arguments[0] != arguments[0].strip():
-            raise CommandValidationError(
-                "Command executable must not be empty or contain surrounding whitespace"
-            )
-        return arguments
-
-    def _resolve_executable(self, name: str) -> str:
-        path = PureWindowsPath(name)
-        if "/" in name or "\\" in name or path.drive or path.is_absolute():
-            raise CommandPolicyError(
-                "Executable paths are not permitted; use an allowed command name"
-            )
-        command_name = Path(name).stem.casefold()
-        if command_name not in self.allowed_executables:
-            raise CommandPolicyError(
-                "Executable is not allowed by the workspace command policy"
-            )
-        executable = find_on_path(name, exclude=(Path.cwd(), self.workspace_root))
-        if executable is None:
-            raise CommandExecutionError("Allowed executable was not found on PATH")
-        return str(executable.resolve())
-
-    def _resolve_working_directory(self, cwd: str | Path) -> Path:
-        path_text = str(cwd)
-        relative = Path(path_text)
-        windows_path = PureWindowsPath(path_text)
-        if (
-            not path_text
-            or "\x00" in path_text
-            or relative.is_absolute()
-            or windows_path.is_absolute()
-            or windows_path.drive
-            or any(part == ".." for part in relative.parts)
-        ):
-            raise CommandValidationError(
-                "Working directory must be relative to the workspace"
-            )
-        try:
-            resolved = (self.workspace_root / relative).resolve(strict=True)
-        except (OSError, RuntimeError) as exc:
-            raise CommandValidationError("Working directory does not exist") from exc
-        if not resolved.is_dir():
-            raise CommandValidationError("Working directory must be a directory")
-        try:
-            resolved.relative_to(self.workspace_root)
-        except ValueError as exc:
-            raise CommandPolicyError(
-                "Working directory must remain inside the workspace"
-            ) from exc
-        return resolved
 
 
 def find_on_path(name: str, *, exclude: Sequence[Path] = ()) -> Path | None:
