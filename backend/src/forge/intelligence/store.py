@@ -17,10 +17,15 @@ from forge.intelligence.models import (
     ScannedFile,
     SymbolKind,
 )
+from forge.sqlite_support import enable_wal, is_corruption
 
 logger = logging.getLogger("forge.intelligence.store")
 
 SCHEMA_VERSION = 1
+
+
+class _IntegrityCheckFailed(sqlite3.DatabaseError):
+    """PRAGMA integrity_check reported damage."""
 
 
 @dataclass(frozen=True)
@@ -59,7 +64,6 @@ class IndexStore:
         try:
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys = ON;")
-            conn.execute("PRAGMA journal_mode = WAL;")
             return conn
         except Exception:
             conn.close()
@@ -77,17 +81,27 @@ class IndexStore:
     def _initialize(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with self._session() as conn:
-                check = conn.execute("PRAGMA integrity_check;").fetchone()
-                if not check or check[0] != "ok":
-                    raise sqlite3.DatabaseError(f"Integrity check failed: {check}")
-                self._apply_migrations(conn)
-                self._recover_interrupted_runs(conn)
+            self._prepare()
         except sqlite3.DatabaseError as exc:
+            # Only damage justifies discarding the index. Lock contention and
+            # other errors propagate: wiping the files then would destroy a
+            # healthy index under connections other threads still hold.
+            if not (isinstance(exc, _IntegrityCheckFailed) or is_corruption(exc)):
+                raise
             logger.warning("Corrupted index database detected (%s). Recreating fresh index.", exc)
             self._wipe_database_files()
-            with self._session() as conn:
-                self._apply_migrations(conn)
+            self._prepare()
+
+    def _prepare(self) -> None:
+        with self._session() as conn:
+            # The journal mode is stored in the file, so this switches it
+            # once; later calls only read it.
+            enable_wal(conn)
+            check = conn.execute("PRAGMA integrity_check;").fetchone()
+            if not check or check[0] != "ok":
+                raise _IntegrityCheckFailed(f"Integrity check failed: {check}")
+            self._apply_migrations(conn)
+            self._recover_interrupted_runs(conn)
 
     def _wipe_database_files(self) -> None:
         for p in self.db_path.parent.glob("index.sqlite3*"):
@@ -190,12 +204,11 @@ class IndexStore:
             CREATE INDEX IF NOT EXISTS idx_deps_repo ON dependencies(repo_id);
             """
         )
-        row = conn.execute("SELECT version FROM schema_migrations WHERE version = ?", (SCHEMA_VERSION,)).fetchone()
-        if not row:
-            conn.execute(
-                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
-                (SCHEMA_VERSION, _now_iso()),
-            )
+        # OR IGNORE: concurrent initializers may both find the row missing.
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+            (SCHEMA_VERSION, _now_iso()),
+        )
 
     def _recover_interrupted_runs(self, conn: sqlite3.Connection) -> None:
         conn.execute(

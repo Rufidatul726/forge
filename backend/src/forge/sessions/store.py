@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from forge.config import LOCAL_OWNER, forge_directory
 from forge.providers.models import ChatMessage
+from forge.sqlite_support import enable_wal
 
 
 _INITIALIZATION_LOCK = Lock()
@@ -324,6 +325,10 @@ def _migrate(database_path: Path) -> None:
     connection = sqlite3.connect(database_path, timeout=30.0, isolation_level=None)
     try:
         connection.execute("PRAGMA busy_timeout = 30000")
+        # WAL lets readers proceed while one request writes. Switch before
+        # the schema transaction, so no process uses the store in rollback
+        # mode; enable_wal retries the lock contention busy_timeout misses.
+        enable_wal(connection)
         if _schema_version(connection) < _CURRENT_SCHEMA_VERSION:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -337,10 +342,6 @@ def _migrate(database_path: Path) -> None:
             except BaseException:
                 connection.execute("ROLLBACK")
                 raise
-        # WAL lets readers proceed while one request writes. The mode is
-        # stored in the database file, so this only changes it once.
-        if connection.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
-            connection.execute("PRAGMA journal_mode = WAL")
     finally:
         connection.close()
 
