@@ -54,7 +54,7 @@ def local_container(monkeypatch):
 
     def batch(items, *, base_image, **kwargs):
         assert base_image == FAKE_DIGEST
-        return [behavioural.run_hidden_checks_locally(files, checks) for files, checks in items], {"image_digest": FAKE_DIGEST, "cleanup_failures": []}
+        return [behavioural.run_hidden_checks_locally(files, checks, trusted_reference=True) for files, checks in items], {"image_digest": FAKE_DIGEST, "cleanup_failures": []}
 
     monkeypatch.setattr(behavioural, "run_hidden_checks_in_container_batch", batch)
 

@@ -862,7 +862,8 @@ def run_reference_coding_benchmark(version: str | None = None, *, verify_contain
             results, metadata = run_hidden_checks_in_container_batch(items, base_image=container_image)
             behaviour = {"behaviour_runner": "container", "verification_image_digests": [metadata["image_digest"]]}
         else:
-            results = [run_hidden_checks_locally(files, checks) for files, checks in items]
+            # Reference solutions from the dataset, not model output.
+            results = [run_hidden_checks_locally(files, checks, trusted_reference=True) for files, checks in items]
             behaviour = {"behaviour_runner": "local_interpreter"}
         outcomes = [apply_behavioural_scoring(case, outcome, result) for case, outcome, result in zip(dataset["cases"], outcomes, results)]
     report = summarize_coding_outcomes(outcomes)
@@ -1644,6 +1645,7 @@ async def run_live_coding_benchmark(
     checkpoint_path: Path | None = None,
     resume: bool = False,
     dataset_version: str | None = None,
+    command_backend: Any = None,
 ) -> dict[str, Any]:
     """Run the actual planned-agent workflow in isolated M5 fixtures.
 
@@ -1651,8 +1653,15 @@ async def run_live_coding_benchmark(
     benchmark-owned and approvals are confined to that temporary directory.
     Container verification, when selected, evaluates the captured final
     snapshot independently from the agent's own command reports.
+
+    The agent's commands run model-written code. ``command_backend`` is where
+    they run (an ``ExecutionBackend``); None is the host, where the temporary
+    fixture directory is not a boundary. A sandboxing backend is checked
+    before any provider call, and an unavailable one stops the run
+    (``SandboxUnavailableError``): there is no fallback to the host.
     """
     from forge.agent.service import AgentService, AgentTaskRequest
+    from forge.execution import CommandRunner
     from forge.providers.errors import ProviderError
     from forge.providers.models import ChatMessage
 
@@ -1670,6 +1679,11 @@ async def run_live_coding_benchmark(
         raise ValueError("Unknown benchmark task IDs: " + ", ".join(sorted(unknown)))
     if not cases:
         raise ValueError("No benchmark tasks selected")
+    command_capabilities = None
+    if command_backend is not None:
+        # Before any provider call or checkpoint: refused, not degraded.
+        with tempfile.TemporaryDirectory(prefix="forge-m5-preflight-") as raw:
+            command_capabilities = await command_backend.preflight(Path(raw).resolve())
     configuration = {
         "dataset_version": dataset["version"], "dataset_checksum": _dataset_checksum(dataset["version"]),
         "task_ids": [case["id"] for case in cases], "provider": provider_name,
@@ -1680,6 +1694,11 @@ async def run_live_coding_benchmark(
         "verify_container": verify_container, "container_image": container_image,
         "verification_timeout_seconds": CONTAINER_TIMEOUT_SECONDS if verify_container else None,
     }
+    if command_capabilities is not None and command_capabilities.sandboxed:
+        # Only when sandboxed, so host-run checkpoints from before this field
+        # still resume; a run never mixes backends or sandbox images.
+        configuration["command_backend"] = command_capabilities.name
+        configuration["command_image_id"] = command_capabilities.image_id
     if resume:
         if checkpoint_path is None:
             raise ValueError("A checkpoint path is required to resume a live evaluation")
@@ -1829,6 +1848,7 @@ async def run_live_coding_benchmark(
             service = AgentService(
                 fixture.root,
                 provider,
+                command_runner=CommandRunner(fixture.root, backend=command_backend) if command_backend is not None else None,
                 provider_total_budget_seconds=provider_total_budget_seconds,
                 provider_request_timeout_seconds=provider_timeout_seconds,
                 provider_observer=lambda kind, entry: store.observe_provider(kind, entry | {"configuration": configuration_id}),
@@ -1998,6 +2018,13 @@ async def run_live_coding_benchmark(
             "verification_timeout_seconds": CONTAINER_TIMEOUT_SECONDS if verify_container else None,
         },
         "verification_image": container_image if verify_container else None,
+        # Where the agent's own commands (model-written code) ran.
+        "command_execution": {
+            "backend": command_capabilities.name if command_capabilities else "host",
+            "isolation": command_capabilities.isolation.value if command_capabilities else "none",
+            "image_id": command_capabilities.image_id if command_capabilities else None,
+            "network": command_capabilities.network if command_capabilities else "host",
+        },
         "verification_image_digests": sorted({
             item["image_digest"] for item in verification_details if item and item.get("image_digest")
         }),

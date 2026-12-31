@@ -218,13 +218,25 @@ def _bounded_run(argv: list[str], *, timeout: float, cwd: Path | None = None, en
     return result.timed_out, result.stdout.decode("utf-8", errors="replace")
 
 
-def run_hidden_checks_locally(files: dict[str, str], checks: list[dict[str, Any]], *, timeout_seconds: float = HIDDEN_TIMEOUT_SECONDS) -> tuple[HiddenCheckOutcome, ...]:
+def run_hidden_checks_locally(files: dict[str, str], checks: list[dict[str, Any]], *, trusted_reference: bool = False,
+                              timeout_seconds: float = HIDDEN_TIMEOUT_SECONDS) -> tuple[HiddenCheckOutcome, ...]:
     """Run hidden checks against a text snapshot in a local isolated interpreter.
 
     The checks file is written beside, not inside, the snapshot. Used where
     Docker is unavailable; ``run_hidden_checks_in_container`` is the verifier
     path and runs the same harness the same way.
+
+    Not a sandbox: the harness imports the snapshot on the host, with the
+    user's access ("-I" isolates the interpreter's paths, nothing else). So it
+    runs only snapshots the caller vouches for, the dataset's own reference
+    solutions, with ``trusted_reference=True``. Model-written snapshots go to
+    the container verifier.
     """
+    if trusted_reference is not True:
+        raise ValueError(
+            "Hidden checks run on the host only for trusted reference snapshots; "
+            "verify model-written snapshots in the container (--verify-container)"
+        )
     from forge.agent.coding_benchmark import _write_fixture_file
 
     with tempfile.TemporaryDirectory(prefix="forge-m5-hidden-") as raw:

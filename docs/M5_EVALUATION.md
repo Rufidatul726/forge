@@ -183,6 +183,23 @@ performance. Reference solutions are used only by kind 2, never as agent output.
    the evaluator.
 7. **Report.** JSON plus a concise text view, with provenance and metrics below.
 
+**Where the agent's commands run.** During a live run the agent's own
+`run_command` calls execute model-written code. With `--verify-container`
+they run in the Docker sandbox (`forge-sandbox` image, no network; build it
+with `docker build -t forge-sandbox:latest deploy/sandbox`) unless
+`--sandbox host` is given. Without `--verify-container` they follow the
+configured backend, which defaults to the host. If the sandbox is unavailable,
+the run stops before any provider call and does not fall back to the host. The
+report's `command_execution` field records the backend, isolation, image ID and
+network. A sandboxed run stores its backend and image ID in the checkpoint
+configuration, so a run never resumes on another backend or image. A
+`--verify-container` run started before sandboxing ran its commands on the
+host and resumes only with `--sandbox host`.
+
+Hidden behavioural checks run on the host only for the reference suite, whose
+snapshots are the dataset's own solutions. Model-written snapshots are checked
+only in the container verifier.
+
 ## Running
 
 ### M5.2 recovery behavior and evidence boundary

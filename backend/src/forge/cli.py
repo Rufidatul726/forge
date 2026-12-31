@@ -1396,6 +1396,11 @@ def evaluate_coding_command(
     run_id: str | None = typer.Option(None, "--run-id", help="Stable ID for a new durable live evaluation run."),
     resume: str | None = typer.Option(None, "--resume", help="Resume the named live evaluation run from .forge/evaluations."),
     dataset: str | None = typer.Option(None, "--dataset", help="Benchmark dataset version (default m5-coding-2). m5-coding-3 is scored by hidden behavioural checks and requires --verify-container for live runs."),
+    sandbox: str | None = typer.Option(
+        None, "--sandbox",
+        help="Where the agent's commands run in a live run: docker (sandboxed) or host (not sandboxed). "
+        "Default: docker with --verify-container, otherwise the configured backend.",
+    ),
 ) -> None:
     """Run reference fixtures or an opt-in live planned-agent M5 evaluation."""
     from forge.agent.coding_benchmark import (render_coding_report, run_live_coding_benchmark,
@@ -1403,11 +1408,26 @@ def evaluate_coding_command(
 
     if resume is not None and not live:
         raise typer.BadParameter("--resume requires --live", param_hint="--resume")
+    _check_sandbox_option(sandbox)
+    if sandbox is not None and not live:
+        raise typer.BadParameter(
+            "--sandbox requires --live: the reference suite runs only the dataset's own solutions",
+            param_hint="--sandbox",
+        )
     if run_id is not None and resume is not None:
         raise typer.BadParameter("Choose --run-id for a new run or --resume, not both", param_hint="--run-id")
     if (run_id or resume) and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", run_id or resume or ""):
         raise typer.BadParameter("Run ID must contain only letters, digits, underscores or hyphens", param_hint="--run-id/--resume")
     if live:
+        # The agent's commands run model-written code. With --verify-container
+        # Docker is already required, so they run in the sandbox unless the
+        # user explicitly chooses the host.
+        backend_config = _backend_config(Path.cwd(), sandbox or ("docker" if verify_container else None))
+        command_backend = create_backend(backend_config)
+        if backend_config.backend == "docker":
+            console.print(Text("The agent's commands run in the Docker sandbox (network: none).", style="green"))
+        else:
+            console.print(Text("The agent's commands run on the host. " + UNSANDBOXED_NOTICE, style="bold red"))
         settings = ForgeSettings()
         if model:
             settings.default_model = model
@@ -1428,10 +1448,22 @@ def evaluate_coding_command(
                 checkpoint_path=(Path(".forge") / "evaluations" / f"{resume or run_id}.json") if (resume or run_id) else None,
                 resume=resume is not None,
                 dataset_version=dataset,
+                command_backend=command_backend,
             ))
+        except SandboxUnavailableError as error:
+            console.print(Text(f"Could not run live coding evaluation: {error}", style="red"))
+            console.print(Text(NO_FALLBACK_HINT, style="yellow"))
+            raise typer.Exit(code=1) from error
         except (ProviderError, ValueError, RuntimeError) as error:
             console.print(f"[red]Could not run live coding evaluation:[/] {getattr(error, 'public_message', str(error))}")
+            if "command_backend" in str(error) or "command_image_id" in str(error):
+                console.print(Text(
+                    "This run's commands ran on another backend or sandbox image; a run never mixes them. "
+                    "Resume with the --sandbox it started with (runs started before sandboxing ran on the host).",
+                    style="yellow",
+                ))
             raise typer.Exit(code=1) from error
+        _report_reclaim(command_backend)
     else:
         try:
             report = run_reference_coding_benchmark(dataset, verify_container=verify_container, container_image=container_image)

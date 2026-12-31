@@ -130,7 +130,8 @@ jobs:
         run: |
           set -o pipefail
           uv run --locked --project backend --extra dev env FORGE_SANDBOX_TEST=1 \
-            pytest backend/tests/test_docker_sandbox.py backend/tests/test_sandbox_reclaim.py -v -rs | tee sandbox-tests.log
+            pytest backend/tests/test_docker_sandbox.py backend/tests/test_sandbox_reclaim.py \
+            backend/tests/test_evaluation_sandbox.py -v -rs | tee sandbox-tests.log
           if grep -q "SKIPPED" sandbox-tests.log; then echo "Sandbox tests were skipped"; exit 1; fi
       - name: Sandbox containers were cleaned up
         run: |

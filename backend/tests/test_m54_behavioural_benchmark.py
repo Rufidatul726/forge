@@ -20,13 +20,18 @@ import pytest
 from forge.agent import behavioural, coding_benchmark
 from forge.agent.behavioural import (HiddenCheckError, HiddenCheckFile, HiddenCheckOutcome, behaviour_verdict,
     load_hidden_checks, parse_batch_output, parse_harness_output, run_hidden_checks_in_container,
-    run_hidden_checks_in_container_batch, run_hidden_checks_locally, summarize_hidden_outcomes)
+    run_hidden_checks_in_container_batch, summarize_hidden_outcomes)
 from forge.agent.coding_benchmark import (CandidateAttempt, _attempt_passes_checks, _dataset_checksum,
     hidden_checks_for, load_coding_dataset)
 from forge.agent.coding_benchmark import (apply_behavioural_scoring, evaluate_coding_task, render_coding_report,
     run_live_coding_benchmark, run_reference_coding_benchmark)
 from forge.agent.failure_analysis import classify_attempt
 from forge.providers.models import GenerationResult, ToolCall
+
+
+def run_hidden_checks_locally(files, checks, **kwargs):
+    """These snapshots are written by the tests or the dataset, not a model."""
+    return behavioural.run_hidden_checks_locally(files, checks, trusted_reference=True, **kwargs)
 
 USE_DOCKER = os.environ.get("FORGE_M5_CONTAINER_TEST") == "1"
 docker = pytest.mark.skipif(not USE_DOCKER, reason="opt-in Docker integration")
