@@ -39,6 +39,10 @@ class ToolResult(BaseModel):
     command_isolation: str | None = Field(default=None, exclude=True)
     command_image_id: str | None = Field(default=None, exclude=True)
     command_run_id: str | None = Field(default=None, exclude=True)
+    # What the command changed in the workspace (M6.3). The model sees the
+    # listed paths in ``content``; these carry the counts. None: unknown.
+    command_changed_path_count: int | None = Field(default=None, exclude=True)
+    command_outside_link_count: int | None = Field(default=None, exclude=True)
     write_changed: bool | None = Field(default=None, exclude=True)
     # True only when the user declined a proposed write; nothing was written.
     write_denied: bool = Field(default=False, exclude=True)

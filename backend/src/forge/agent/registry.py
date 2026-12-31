@@ -23,6 +23,7 @@ from forge.context.workspace import WriteProposal
 from forge.execution import CommandError, CommandProposal, CommandRunner
 from forge.execution.commands import CommandExecutionError, CommandPermissionDeniedError, CommandPolicyError, CommandValidationError
 from forge.execution.audit import audit_context
+from forge.execution.changes import describe as describe_changes
 from forge.execution.models import SandboxUnavailableError
 from forge.providers.models import ToolDefinition, ToolResult
 from forge.research import (
@@ -276,13 +277,17 @@ async def _handle_run_command(args: RunCommandArgs, ctx: ToolExecutionContext) -
             )
         stdout = result.stdout[:31_000]
         stderr = result.stderr[:31_000]
+        # Bounded, so the result stays inside the tool content limit.
+        change_text = describe_changes(result.changes, max_chars=1500) if result.changes else ""
+        known = result.changes is not None and result.changes.available
         # An out-of-memory kill is still a run that exited nonzero (it may
         # have changed files), so it keeps that status; the model is told why.
         result_text = (
             f"exit_code={result.exit_code}; timed_out={str(result.timed_out).lower()}"
             + ("; oom_killed=true (the sandbox memory limit was reached)" if result.oom_killed else "")
             + "\n"
-            f"stdout:\n{stdout}\n"
+            + (f"{change_text}\n" if change_text else "")
+            + f"stdout:\n{stdout}\n"
             f"stderr:\n{stderr}"
         )
         return ToolResult(
@@ -297,6 +302,8 @@ async def _handle_run_command(args: RunCommandArgs, ctx: ToolExecutionContext) -
             command_isolation=result.isolation,
             command_image_id=result.image_id,
             command_run_id=result.run_id,
+            command_changed_path_count=result.changes.changed_count if known else None,
+            command_outside_link_count=len(result.changes.outside_links) if known else None,
         )
     except (CommandError, ValueError) as error:
         proposed = proposals[-1].backend if proposals else None

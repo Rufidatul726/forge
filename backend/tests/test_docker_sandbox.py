@@ -27,6 +27,7 @@ import time
 from pathlib import Path, PurePosixPath
 
 import pytest
+from forge.context.workspace import Workspace, WorkspaceError
 from forge.execution import docker_sandbox
 from forge.execution.commands import CommandRunner, HostBackend
 from forge.execution.docker_sandbox import (
@@ -453,6 +454,37 @@ def test_t_fs_08_workspace_writes_reach_the_host(sandbox) -> None:
     result = sandbox.run("open('/workspace/out.txt', 'w').write('built')")
     assert result.exit_code == 0, result.stderr
     assert (sandbox.root / "out.txt").read_text(encoding="utf-8") == "built"
+    # The change summary lists it (§4.9).
+    assert result.changes.available
+    assert result.changes.added == ("out.txt",)
+
+
+@requires_sandbox
+def test_t_ln_03_a_link_the_command_creates_is_flagged_and_not_followed_on_the_host(sandbox) -> None:
+    # Absolute (a host path that dangles in the container) and relative escapes.
+    relative = f"../{sandbox.outside.name}/canary.txt"
+    result = sandbox.run(
+        "import os; os.symlink('/etc/hostname', '/workspace/leak_abs');"
+        f"os.symlink({relative!r}, '/workspace/leak_rel'); os.symlink('README', '/workspace/inner')"
+    )
+    assert result.exit_code == 0, result.stderr
+    assert set(result.changes.added) == {"inner", "leak_abs", "leak_rel"}
+    if (sandbox.root / "leak_rel").is_symlink():
+        assert result.changes.outside_links == ("leak_abs", "leak_rel")
+    else:
+        # Docker Desktop on Windows: WSL reparse points whose targets Windows
+        # cannot read, so every new link is flagged, including the inner one.
+        assert os.name == "nt"
+        assert result.changes.outside_links == ("inner", "leak_abs", "leak_rel")
+    # Nothing behind the links reached the output, and the host refuses them.
+    sandbox.assert_no_token(result)
+    workspace = Workspace(sandbox.root)
+    for name in ("leak_abs", "leak_rel"):
+        with pytest.raises(WorkspaceError):
+            workspace.read_text(name)
+        with pytest.raises(WorkspaceError):
+            workspace.write_text(name, "planted", approve=lambda p: True)
+    assert (sandbox.outside / "canary.txt").read_text(encoding="utf-8") == sandbox.token
 
 
 @requires_sandbox

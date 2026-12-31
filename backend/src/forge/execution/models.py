@@ -99,6 +99,40 @@ class CommandProposal:
 
 
 @dataclass(frozen=True)
+class ChangeSummary:
+    """What a command changed in the workspace, from a snapshot before and after.
+
+    Compares path, size and modification time of files outside ignored and
+    credential directories. Not a rollback: command changes are not
+    checkpointed. ``available`` is False, with ``reason``, when a snapshot
+    could not be taken; nothing is known about changes then.
+    """
+
+    available: bool = True
+    reason: str | None = None
+    added: tuple[str, ...] = ()
+    modified: tuple[str, ...] = ()
+    deleted: tuple[str, ...] = ()
+    # Full counts; the path lists above are capped together.
+    added_count: int = 0
+    modified_count: int = 0
+    deleted_count: int = 0
+    truncated: bool = False
+    # New or retargeted symlinks or junctions whose target resolves outside
+    # the workspace or cannot be checked (on Windows, a link a Docker Desktop
+    # container made). Capped separately at the same limit.
+    outside_links: tuple[str, ...] = ()
+
+    @property
+    def changed_count(self) -> int:
+        return self.added_count + self.modified_count + self.deleted_count
+
+    @classmethod
+    def unavailable(cls, reason: str) -> "ChangeSummary":
+        return cls(available=False, reason=reason)
+
+
+@dataclass(frozen=True)
 class CommandResult:
     executable: str
     working_directory: str
@@ -119,3 +153,5 @@ class CommandResult:
     run_id: str | None = None
     isolation: str = "none"
     image_id: str | None = None
+    # Set by CommandRunner for every run that returned a result.
+    changes: ChangeSummary | None = None

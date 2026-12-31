@@ -214,11 +214,19 @@ def test_session_records_a_host_command(tmp_path, monkeypatch):
     assert (record["backend"], record["isolation"], record["image_id"]) == ("host", "none", None)
     assert RUN_ID.fullmatch(record["run_id"])
     # Arguments and output never go into the record.
-    assert set(record) == {"name", "ok", "status", "backend", "isolation", "image_id", "run_id"}
+    assert set(record) == {
+        "name", "ok", "status", "backend", "isolation", "image_id", "run_id",
+        "changed_path_count", "outside_link_count",
+    }
+    # The command only printed; Forge's own .forge directory is not walked.
+    assert (record["changed_path_count"], record["outside_link_count"]) == (0, 0)
     assert "secret-output" not in repr(record)
 
     shown = cli.invoke(app, ["sessions", "show", session_id, "--workspace", str(tmp_path)])
-    assert f"passed: host (not sandboxed), run {record['run_id']}" in shown.stdout.replace("\n", "")
+    assert (
+        f"passed: host (not sandboxed), run {record['run_id']}, 0 workspace file(s) changed"
+        in shown.stdout.replace("\n", "")
+    )
 
 
 def test_session_records_a_sandboxed_command(tmp_path, monkeypatch):

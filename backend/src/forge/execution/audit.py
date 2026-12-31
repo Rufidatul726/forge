@@ -152,6 +152,13 @@ def command_finished(
             cleanup_ok=not result.cleanup_errors,
             cleanup_errors=list(result.cleanup_errors),
         )
+        changes = result.changes
+        known = changes is not None and changes.available
+        # None: the change summary is unavailable, not "no changes".
+        fields.update(
+            changed_path_count=changes.changed_count if known else None,
+            outside_link_count=len(changes.outside_links) if known else None,
+        )
     if error_type is not None:
         fields["error_type"] = error_type
     _emit(logging.INFO, "command_finished", fields)

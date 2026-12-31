@@ -150,6 +150,10 @@ class AgentToolOutcome(BaseModel):
     command_isolation: str | None = None
     command_image_id: str | None = None
     command_run_id: str | None = None
+    # Files the command added, modified or deleted, and new links pointing
+    # outside the workspace. None: not run, or the summary was unavailable.
+    command_changed_path_count: int | None = None
+    command_outside_link_count: int | None = None
     command_argv: list[str] | None = None
     command_cwd: str | None = None
     command_timeout_seconds: float | None = None
@@ -1008,6 +1012,8 @@ class AgentService:
                         command_isolation=tool_result.command_isolation,
                         command_image_id=tool_result.command_image_id,
                         command_run_id=tool_result.command_run_id,
+                        command_changed_path_count=tool_result.command_changed_path_count,
+                        command_outside_link_count=tool_result.command_outside_link_count,
                         command_argv=call.arguments.get("argv") if call.name == "run_command" and isinstance(call.arguments.get("argv"), list) and all(isinstance(item, str) for item in call.arguments["argv"]) else None,
                         command_cwd=call.arguments.get("cwd", ".") if call.name == "run_command" and isinstance(call.arguments.get("cwd", "."), str) else None,
                         command_timeout_seconds=float(call.arguments.get("timeout_seconds", 30.0)) if call.name == "run_command" and isinstance(call.arguments.get("timeout_seconds", 30.0), (int, float)) and not isinstance(call.arguments.get("timeout_seconds", 30.0), bool) else None,

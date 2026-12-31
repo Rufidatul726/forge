@@ -21,6 +21,7 @@ from forge.context import (
     WriteProposal,
 )
 from forge.execution import CommandError, CommandProposal, CommandRunner
+from forge.execution.changes import describe as describe_changes
 from forge.execution.git import GitUnavailableError, hardened_diff
 from forge.execution.models import CommandResult, SandboxUnavailableError
 from forge.execution.selection import (
@@ -234,6 +235,8 @@ def _tool_outcome_record(outcome: Any) -> dict[str, object]:
             isolation=outcome.command_isolation,
             image_id=outcome.command_image_id,
             run_id=outcome.command_run_id,
+            changed_path_count=outcome.command_changed_path_count,
+            outside_link_count=outcome.command_outside_link_count,
         )
     return record
 
@@ -252,7 +255,12 @@ def _describe_command_record(record: dict[str, object]) -> str:
         where = f"{backend} ({record.get('isolation')}, image {record.get('image_id')})"
     status = record.get("status") or ("ok" if record.get("ok") else "failed")
     run = f", run {record['run_id']}" if record.get("run_id") else ""
-    return f"{status}: {where}{run}"
+    changed = record.get("changed_path_count")
+    changes = f", {changed} workspace file(s) changed" if isinstance(changed, int) else ""
+    outside = record.get("outside_link_count")
+    if isinstance(outside, int) and outside:
+        changes += f", {outside} new link(s) outside the workspace"
+    return f"{status}: {where}{run}{changes}"
 
 
 def _check_sandbox_option(sandbox: str | None) -> None:
@@ -265,6 +273,9 @@ def _report_run_details(result: CommandResult) -> None:
         console.print("[red]The command was killed: it reached the sandbox memory limit.[/]")
     for error in result.cleanup_errors:
         console.print(Text(f"Warning: sandbox cleanup failed: {error}", style="yellow"))
+    if result.changes is not None:
+        style = "bold red" if result.changes.outside_links else "cyan"
+        console.print(Text(describe_changes(result.changes, max_chars=8000), style=style, overflow="fold"))
 
 
 def confirm_command(proposal: CommandProposal) -> bool:

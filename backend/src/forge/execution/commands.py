@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import Protocol
 
-from forge.execution import audit
+from forge.execution import audit, changes
 from forge.execution.models import (
     HOST_CAPABILITIES,
     BackendCapabilities,
@@ -19,6 +19,7 @@ from forge.execution.models import (
     CommandPolicyError,
     CommandProposal,
     CommandResult,
+    ChangeSummary,
     CommandValidationError,
     SandboxUnavailableError,
 )
@@ -181,6 +182,8 @@ class CommandRunner:
             )
             raise CommandPermissionDeniedError("Command was not approved")
 
+        # Before the start event: if this is cancelled, nothing ran.
+        before = await self._snapshot()
         audit.command_started(proposal, context)
         started_at = time.perf_counter()
 
@@ -213,11 +216,43 @@ class CommandRunner:
             isolation=proposal.backend.isolation.value,
             image_id=proposal.backend.image_id,
         )
+        try:
+            summary = await self._summarize(before)
+        except asyncio.CancelledError:
+            # The command has run; its end event must still be written.
+            result = replace(result, changes=ChangeSummary.unavailable("cancelled before the workspace was checked"))
+            audit.command_finished(
+                proposal, context, status=audit.finish_status(result), duration_ms=result.duration_ms,
+                result=result,
+            )
+            raise
+        result = replace(result, changes=summary)
         audit.command_finished(
             proposal, context, status=audit.finish_status(result), duration_ms=result.duration_ms,
             result=result,
         )
         return result
+
+    async def _snapshot(self) -> "changes.Snapshot | str":
+        """A workspace snapshot, or why one could not be taken.
+
+        Never stops a run: without a snapshot, the change summary says the
+        changes are unknown.
+        """
+        try:
+            return await asyncio.to_thread(changes.snapshot, self.workspace_root)
+        except changes.SnapshotError as exc:
+            # INFO: the CLI and the model are already told the changes are unknown.
+            logger.info("command_snapshot_failed root=%s reason=%s", self.workspace_root, exc)
+            return str(exc)
+
+    async def _summarize(self, before: "changes.Snapshot | str") -> ChangeSummary:
+        if isinstance(before, str):
+            return ChangeSummary.unavailable(before)
+        after = await self._snapshot()
+        if isinstance(after, str):
+            return ChangeSummary.unavailable(after)
+        return changes.compare(before, after)
 
     @staticmethod
     def _validate_arguments(argv: Sequence[str]) -> list[str]:
