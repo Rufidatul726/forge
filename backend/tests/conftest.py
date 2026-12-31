@@ -17,3 +17,11 @@ def isolated_execution_config(tmp_path_factory, monkeypatch):
     path = tmp_path_factory.mktemp("forge-global") / "config.json"
     monkeypatch.setattr("forge.execution.selection.default_global_config_path", lambda: path)
     return path
+
+
+@pytest.fixture(autouse=True)
+def isolated_sandbox_owner(tmp_path_factory, monkeypatch):
+    """Keep the sandbox owner ID out of the real ~/.forge during tests."""
+    path = tmp_path_factory.mktemp("forge-owner") / "sandbox-owner"
+    monkeypatch.setattr("forge.execution.docker_sandbox.default_owner_path", lambda: path)
+    return path

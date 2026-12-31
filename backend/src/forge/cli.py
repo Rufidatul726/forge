@@ -278,6 +278,27 @@ def _report_run_details(result: CommandResult) -> None:
         console.print(Text(describe_changes(result.changes, max_chars=8000), style=style, overflow="fold"))
 
 
+def _report_reclaim(backend: object) -> None:
+    """Say what the sandbox's first-use sweep removed or could not remove."""
+    report = getattr(backend, "last_reclaim", None)
+    if report is None:
+        return
+    if report.removed:
+        console.print(Text(
+            f"Removed {len(report.removed)} sandbox container(s) left by an earlier Forge run.", style="yellow"
+        ))
+    for error in report.errors:
+        console.print(Text(f"Warning: leftover sandbox containers could not be checked or removed: {error}",
+                           style="yellow"))
+    if report.unowned:
+        console.print(Text(
+            f"{report.unowned} sandbox container(s) without an owner label were left alone (made by an older "
+            "Forge, or by another user). List them with "
+            "docker ps -a --filter label=forge.exec=1 and remove yours with docker rm -f <name>.",
+            style="dim", overflow="fold",
+        ))
+
+
 def confirm_command(proposal: CommandProposal) -> bool:
     """Show the exact command and ask for approval, defaulting to no."""
     console.print("[yellow]Command permission required[/]")
@@ -382,6 +403,7 @@ def main(
                 console.print(Text(str(error), style="red"))
                 console.print(Text(NO_FALLBACK_HINT, style="yellow"))
                 raise typer.Exit(code=1) from None
+            _report_reclaim(backend)
             command_notice = (
                 f"Commands run in the Docker sandbox: image {capabilities.image_id}, "
                 f"network {capabilities.network}."
@@ -955,11 +977,13 @@ def run_command(
             )
         )
     except CommandError as error:
+        _report_reclaim(runner.backend)
         console.print(f"[red]Command was not run:[/] {error}")
         if isinstance(error, SandboxUnavailableError):
             console.print(Text(NO_FALLBACK_HINT, style="yellow"))
         raise typer.Exit(code=1) from error
 
+    _report_reclaim(runner.backend)
     if result.stdout:
         console.print(Text(result.stdout), end="")
     if result.stderr:

@@ -12,7 +12,8 @@ The boundary (docs/M6_EXECUTION_ISOLATION_DESIGN.md §4.3-§4.7):
 - The environment is built here, never copied from the host.
 - The container is killed and removed on timeout, cancellation and when the
   docker client dies, and inside the container a watchdog kills the command
-  shortly after its timeout in case Forge itself dies.
+  shortly after its timeout in case Forge itself dies. A container left by a
+  Forge process that died is removed by the next sandbox use (``reclaim``).
 
 If any of this cannot be set up, the command is refused. There is no
 fallback to the host.
@@ -29,8 +30,10 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path, PurePath, PurePosixPath
+from uuid import uuid4
 
 from forge.config import forge_directory
 from forge.context.workspace import (
@@ -39,7 +42,7 @@ from forge.context.workspace import (
     is_sensitive_directory_name,
     is_sensitive_file_name,
 )
-from forge.execution.commands import OUTPUT_DRAIN_SECONDS, _OutputSink, find_on_path
+from forge.execution.commands import MAX_TIMEOUT_SECONDS, OUTPUT_DRAIN_SECONDS, _OutputSink, find_on_path
 from forge.execution.models import (
     BackendCapabilities,
     CommandExecutionError,
@@ -72,6 +75,19 @@ WATCHDOG_MARGIN_SECONDS = 10
 DOCKER_CALL_TIMEOUT_SECONDS = 30.0
 EXIT_POLL_SECONDS = 0.05
 CONTAINER_WORKSPACE = PurePosixPath("/workspace")
+# Every sandbox container carries the owner label of the Forge installation
+# that made it, so the sweep never touches another installation's (another
+# user's) containers on a shared daemon.
+OWNER_LABEL = "forge.exec.owner"
+_OWNER_ID = re.compile(r"[0-9a-f]{32}")
+_CONTAINER_NAME = re.compile(r"forge-exec-[0-9a-f]{32}")
+# No run can last this long: the longest timeout, then the watchdog, with a
+# wide margin. A container this old is left over, whichever Forge process
+# on this installation made it, so concurrent processes never remove each
+# other's live runs.
+RECLAIM_MIN_AGE_SECONDS = MAX_TIMEOUT_SECONDS + WATCHDOG_MARGIN_SECONDS + 290
+# Containers of runs in progress in this process, never reclaimed.
+_LIVE_CONTAINERS: set[str] = set()
 _WINDOWS_EXECUTABLE_SUFFIXES = {".exe", ".cmd", ".bat", ".com"}
 
 # Constructed, never filtered from the host environment (§4.6).
@@ -194,6 +210,7 @@ def docker_create_arguments(
     masks: list[Mask],
     empty_file: Path,
     user: str,
+    owner: str,
 ) -> list[str]:
     """The complete `docker create` argument list, after the docker executable."""
     git = workspace_root / ".git"
@@ -204,6 +221,7 @@ def docker_create_arguments(
         "--name", name,
         "--label", "forge.exec=1",
         "--label", f"forge.exec.run={run_id}",
+        "--label", f"{OWNER_LABEL}={owner}",
         "--pull=never",
         "--network=none",
         "--read-only",
@@ -281,6 +299,9 @@ class DockerSandboxBackend:
         self._slots = asyncio.Semaphore(max_concurrent_runs)
         # Test seam: called with the docker client's PID once it has started.
         self._client_started: Callable[[int], None] | None = None
+        self.owner = installation_owner()
+        # The sweep runs once, on the first preflight that reaches Docker.
+        self.last_reclaim: ReclaimReport | None = None
 
     # --- ExecutionBackend ---------------------------------------------------------
 
@@ -314,6 +335,8 @@ class DockerSandboxBackend:
             raise SandboxUnavailableError(
                 f"Sandbox refused: {self.image} is {image_id}, not the configured {self.pinned_image_id}"
             )
+        if self.last_reclaim is None:
+            self.last_reclaim = await self.reclaim(docker)
         return BackendCapabilities(
             name="docker",
             isolation=IsolationLevel.CONTAINER,
@@ -363,12 +386,15 @@ class DockerSandboxBackend:
                 masks=masks,
                 empty_file=empty_file,
                 user=container_user(),
+                owner=self.owner,
             )
+            _LIVE_CONTAINERS.add(name)
             try:
                 return await self._create_and_start(
                     proposal, docker, name, run_id, arguments, max_output_bytes, cleanup_errors
                 )
             finally:
+                _LIVE_CONTAINERS.discard(name)
                 # Every path, including cancellation and errors: never leave
                 # a container behind, and never hide a failure to remove one.
                 await asyncio.shield(self._remove(docker, name, cleanup_errors))
@@ -457,6 +483,74 @@ class DockerSandboxBackend:
         )
         return result
 
+    async def reclaim(self, docker: str) -> "ReclaimReport":
+        """Remove this installation's sandbox containers that no run can still own.
+
+        Only containers named and labelled as Forge sandbox runs, with this
+        installation's owner label, older than RECLAIM_MIN_AGE_SECONDS by the
+        daemon's own clock, and not running in this process. Containers
+        without an owner label (made before the label existed) are counted,
+        never removed: on a shared daemon they may be another user's.
+        Never raises: a failure is reported and the run goes ahead.
+        """
+        report = ReclaimReport()
+        try:
+            await self._reclaim(docker, report)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - housekeeping must not block a run
+            report.errors.append(f"sweep: {type(exc).__name__}")
+        if report.removed:
+            logger.info("sandbox_reclaimed count=%d names=%s", len(report.removed), ",".join(report.removed))
+        if report.errors:
+            logger.info("sandbox_reclaim_failed errors=%s", "; ".join(report.errors))
+        return report
+
+    async def _reclaim(self, docker: str, report: "ReclaimReport") -> None:
+        code, stdout, _ = await _call(
+            docker, "ps", "--all", "--no-trunc", "--filter", "label=forge.exec=1",
+            "--format", '{{.Names}}|{{.Label "' + OWNER_LABEL + '"}}',
+        )
+        if code != 0:
+            report.errors.append(f"docker ps: exit {code}")
+            return
+        candidates = []
+        for line in stdout.splitlines():
+            name, _, owner = line.strip().partition("|")
+            if not name:
+                continue
+            if not owner:
+                report.unowned += 1
+            elif owner == self.owner and _CONTAINER_NAME.fullmatch(name) and name not in _LIVE_CONTAINERS:
+                candidates.append(name)
+        if not candidates:
+            return
+        code, stdout, _ = await _call(docker, "info", "--format", "{{.SystemTime}}")
+        now = _parse_docker_time(stdout) if code == 0 else None
+        if now is None:
+            report.errors.append("docker info: the daemon time could not be read")
+            return
+        code, stdout, _ = await _call(
+            docker, "inspect", "--format",
+            '{{.Name}}|{{.Created}}|{{index .Config.Labels "' + OWNER_LABEL + '"}}', *candidates,
+        )
+        # A container removed since listing makes inspect fail; parse the rest.
+        for line in stdout.splitlines():
+            name, created_text, owner = (line.strip().split("|") + ["", "", ""])[:3]
+            name = name.lstrip("/")
+            created = _parse_docker_time(created_text)
+            if name not in candidates or owner != self.owner or created is None:
+                continue
+            if now - created < timedelta(seconds=RECLAIM_MIN_AGE_SECONDS):
+                report.recent += 1
+                continue
+            errors: list[str] = []
+            await self._remove(docker, name, errors)
+            if errors:
+                report.errors.extend(errors)
+            else:
+                report.removed.append(name)
+
     async def _container_state(self, docker: str, name: str) -> "_ContainerState":
         code, stdout, _ = await _call(
             docker, "inspect", "--format",
@@ -489,6 +583,66 @@ class DockerSandboxBackend:
         if docker is None:
             raise SandboxUnavailableError("Sandbox refused: the Docker CLI was not found on PATH")
         return str(docker)
+
+
+@dataclass
+class ReclaimReport:
+    removed: list[str] = field(default_factory=list)
+    recent: int = 0  # this installation's, too young to be certainly left over
+    unowned: int = 0  # no owner label: made before it existed, or elsewhere
+    errors: list[str] = field(default_factory=list)
+
+
+def default_owner_path() -> Path:
+    return Path.home() / ".forge" / "sandbox-owner"
+
+
+def installation_owner(path: Path | None = None) -> str:
+    """This Forge installation's sandbox owner ID, created on first use.
+
+    When the file cannot be read or written, or holds something else, a
+    per-process ID is used instead and nothing is overwritten: containers
+    left behind then are not reclaimed by later runs, which is logged.
+    """
+    path = path or default_owner_path()
+    for _ in range(2):
+        try:
+            text = path.read_text(encoding="ascii").strip()
+        except FileNotFoundError:
+            pass
+        except (OSError, UnicodeDecodeError) as exc:
+            return _ephemeral_owner(f"{path} could not be read ({type(exc).__name__})")
+        else:
+            if _OWNER_ID.fullmatch(text):
+                return text
+            return _ephemeral_owner(f"{path} does not hold an owner ID")
+        owner = uuid4().hex
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # Exclusive: two processes creating it at once agree on one ID.
+            with path.open("x", encoding="ascii") as handle:
+                handle.write(owner + "\n")
+            return owner
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            return _ephemeral_owner(f"{path} could not be written ({type(exc).__name__})")
+    return _ephemeral_owner(f"{path} could not be read")
+
+
+def _ephemeral_owner(reason: str) -> str:
+    logger.warning(
+        "sandbox_owner_ephemeral reason=%s: containers left by this process will not be reclaimed later", reason
+    )
+    return uuid4().hex
+
+
+def _parse_docker_time(text: str) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(text.strip())
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
 
 
 def _detail(text: str) -> str:

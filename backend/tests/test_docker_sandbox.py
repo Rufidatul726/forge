@@ -249,7 +249,7 @@ def _arguments(tmp_path: Path, **overrides) -> list[str]:
         name="forge-exec-x", run_id="x", image_id=IMAGE_ID, workspace_root=tmp_path,
         working_directory=tmp_path, argv=("python", "-c", "pass"), timeout_seconds=30.0,
         limits=ResourceLimits(), masks=[Mask(PurePosixPath(".env"), False), Mask(PurePosixPath(".ssh"), True)],
-        empty_file=tmp_path / "empty", user="1000:1000",
+        empty_file=tmp_path / "empty", user="1000:1000", owner="0" * 32,
     )
     values.update(overrides)
     return docker_create_arguments(**values)
