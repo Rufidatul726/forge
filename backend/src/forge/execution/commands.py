@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import Protocol
 
+from forge.execution import audit
 from forge.execution.models import (
     HOST_CAPABILITIES,
     BackendCapabilities,
@@ -19,6 +20,7 @@ from forge.execution.models import (
     CommandProposal,
     CommandResult,
     CommandValidationError,
+    SandboxUnavailableError,
 )
 from forge.execution.windows_job import CREATE_SUSPENDED, WindowsJob
 
@@ -149,9 +151,16 @@ class CommandRunner:
         self._check_executable_name(arguments[0])
         executable = self.backend.locate(arguments[0], self.workspace_root)
         working_directory = self._resolve_working_directory(cwd)
+        context = audit.current_context()
         # Before approval: a backend that cannot run the command is refused
         # without asking, and the prompt shows what will enforce the run.
-        capabilities = await self.backend.preflight(self.workspace_root)
+        try:
+            capabilities = await self.backend.preflight(self.workspace_root)
+        except SandboxUnavailableError:
+            audit.command_refused(
+                getattr(self.backend, "name", None), "sandbox_unavailable", context.task_id
+            )
+            raise
         proposal = CommandProposal(
             argv=tuple(arguments),
             executable=executable.name,
@@ -163,21 +172,52 @@ class CommandRunner:
         )
         if approve(proposal) is not True:
             logger.warning(
-                "command_denied root=%s executable=%s cwd=%s",
+                "command_denied root=%s executable=%s cwd=%s backend=%s task_id=%s",
                 self.workspace_root,
                 proposal.executable,
                 working_directory.relative_to(self.workspace_root),
+                proposal.backend.name,
+                context.task_id,
             )
             raise CommandPermissionDeniedError("Command was not approved")
 
-        result = await self.backend.execute(proposal, max_output_bytes=self.max_output_bytes)
-        return replace(
+        audit.command_started(proposal, context)
+        started_at = time.perf_counter()
+
+        def elapsed_ms() -> float:
+            return (time.perf_counter() - started_at) * 1000
+
+        # Every path out of the backend has an end event, so a start event
+        # without one means Forge itself stopped during the run.
+        try:
+            result = await self.backend.execute(proposal, max_output_bytes=self.max_output_bytes)
+        except asyncio.CancelledError:
+            audit.command_finished(proposal, context, status="cancelled", duration_ms=elapsed_ms())
+            raise
+        except CommandError as exc:
+            audit.command_finished(
+                proposal, context, status="start_failed", duration_ms=elapsed_ms(),
+                error_type=type(exc).__name__,
+            )
+            raise
+        except Exception as exc:
+            audit.command_finished(
+                proposal, context, status="failed", duration_ms=elapsed_ms(),
+                error_type=type(exc).__name__,
+            )
+            raise
+        result = replace(
             result,
             backend=proposal.backend.name,
             run_id=proposal.run_id,
             isolation=proposal.backend.isolation.value,
             image_id=proposal.backend.image_id,
         )
+        audit.command_finished(
+            proposal, context, status=audit.finish_status(result), duration_ms=result.duration_ms,
+            result=result,
+        )
+        return result
 
     @staticmethod
     def _validate_arguments(argv: Sequence[str]) -> list[str]:

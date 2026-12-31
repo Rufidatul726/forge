@@ -22,6 +22,7 @@ from forge.context.checkpoint import CheckpointKeyError
 from forge.context.workspace import WriteProposal
 from forge.execution import CommandError, CommandProposal, CommandRunner
 from forge.execution.commands import CommandExecutionError, CommandPermissionDeniedError, CommandPolicyError, CommandValidationError
+from forge.execution.audit import audit_context
 from forge.execution.models import SandboxUnavailableError
 from forge.providers.models import ToolDefinition, ToolResult
 from forge.research import (
@@ -252,11 +253,8 @@ async def _handle_run_command(args: RunCommandArgs, ctx: ToolExecutionContext) -
     # unavailable sandbox) still names the selected backend.
     proposals: list[CommandProposal] = []
     approved: list[CommandProposal] = []
-    decide = (
-        ctx.approve_command
-        if ctx.policy_config.requires_approval("run_command", read_only=False)
-        else (lambda p: True)
-    )
+    requires_approval = ctx.policy_config.requires_approval("run_command", read_only=False)
+    decide = ctx.approve_command if requires_approval else (lambda p: True)
 
     def approve(proposal: CommandProposal) -> bool:
         proposals.append(proposal)
@@ -266,12 +264,16 @@ async def _handle_run_command(args: RunCommandArgs, ctx: ToolExecutionContext) -
         return decision
 
     try:
-        result = await ctx.command_runner.run(
-            args.argv,
-            approve=approve,
-            cwd=args.cwd,
-            timeout_seconds=args.timeout_seconds,
-        )
+        with audit_context(
+            approval="interactive_approved" if requires_approval else "autonomous_grant",
+            task_id=ctx.task_id,
+        ):
+            result = await ctx.command_runner.run(
+                args.argv,
+                approve=approve,
+                cwd=args.cwd,
+                timeout_seconds=args.timeout_seconds,
+            )
         stdout = result.stdout[:31_000]
         stderr = result.stderr[:31_000]
         # An out-of-memory kill is still a run that exited nonzero (it may

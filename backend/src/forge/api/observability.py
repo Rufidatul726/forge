@@ -108,6 +108,10 @@ class JsonLogFormatter(logging.Formatter):
         ):
             if hasattr(record, attr):
                 payload[attr] = getattr(record, attr)
+        # Command audit events (forge.execution.audit) as a JSON object.
+        execution = getattr(record, "execution", None)
+        if isinstance(execution, dict):
+            payload["execution"] = execution
 
         if record.exc_info and not record.exc_text:
             record.exc_text = self.formatException(record.exc_info)
