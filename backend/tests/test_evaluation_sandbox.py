@@ -12,6 +12,7 @@ Design: docs/M6_EXECUTION_ISOLATION_DESIGN.md §7 (closes A-3).
 
 import asyncio
 import os
+import re
 from pathlib import PurePosixPath
 
 import pytest
@@ -224,7 +225,8 @@ def test_sandbox_needs_a_live_run(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     shown = cli.invoke(app, ["evaluate-coding", "--sandbox", "docker"])
     assert shown.exit_code == 2
-    assert "--live" in shown.output
+    # CI forces colour, which puts escape codes inside the error box.
+    assert "requires --live" in re.sub(r"\x1b\[[0-9;]*m", "", shown.output)
 
 
 def test_a_resume_refused_for_another_backend_says_how_to_resume(captured_live, tmp_path, monkeypatch):
